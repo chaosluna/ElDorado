@@ -16,7 +16,11 @@ export type InteractableKind =
   | 'hg_obs_stele'
   | 'hg_guide_stele'
   | 'hg_freq_stele'
-  | 'hg_tower_scroll';
+  | 'hg_tower_scroll'
+  | 'comet_obs_stele'
+  | 'comet_freq_stele'
+  | 'echo_core_console'
+  | 'comet_exit_switch';
 
 export interface PlanetInteractable {
   id: string;

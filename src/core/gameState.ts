@@ -9,11 +9,22 @@ export interface SupernovaState {
   reason: string;
 }
 
+export interface EndingState {
+  elapsed: number;
+  loopCount: number;
+  runSeconds: number;
+  discoveredCount: number;
+  totalCount: number;
+  isOneLoopSpeedrun: boolean;
+  isFullLog: boolean;
+}
+
 export class GameStateMachine {
   public mode: GameMode = 'PLANET';
   public shipUnlocked = false;
   public transition: TransitionState | null = null;
   public supernova: SupernovaState | null = null;
+  public ending: EndingState | null = null;
   public memoryPulseTimer = 0;
 
   public readonly log: ShipLog;
@@ -35,7 +46,7 @@ export class GameStateMachine {
   }
 
   public beginTransition(to: 'PLANET' | 'SPACE', label: string, targetPlanetId?: PlanetId): void {
-    if (this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA') return;
+    if (this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
     const from = this.mode === 'SPACE' ? 'SPACE' : 'PLANET';
     this.transition = {
       from,
@@ -50,7 +61,7 @@ export class GameStateMachine {
   }
 
   public triggerSupernova(reason = '恒星超新星爆发 — 记忆回溯至篝火营地'): void {
-    if (this.mode === 'SUPERNOVA') return;
+    if (this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
     this.transition = null;
     this.supernova = {
       progress: 0,
@@ -58,6 +69,35 @@ export class GameStateMachine {
       reason,
     };
     this.mode = 'SUPERNOVA';
+  }
+
+  public triggerEnding(): void {
+    if (this.mode === 'ENDING') return;
+    this.transition = null;
+    this.supernova = null;
+    const discoveredCount = this.log.getDiscoveredCount();
+    const totalCount = this.log.getTotalCount();
+    this.ending = {
+      elapsed: 0,
+      loopCount: this.log.loopCount,
+      runSeconds: Math.round(this.loop.elapsed),
+      discoveredCount,
+      totalCount,
+      isOneLoopSpeedrun: this.log.loopCount === 1,
+      isFullLog: discoveredCount >= totalCount,
+    };
+    this.mode = 'ENDING';
+  }
+
+  public exitEndingContinue(): void {
+    if (this.mode !== 'ENDING') return;
+    this.ending = null;
+    this.supernova = null;
+    this.transition = null;
+    this.mode = 'PLANET';
+    this.shipUnlocked = this.log.launchCodeKnown || this.log.shipUnlocked;
+    this.loop.reset(this.log.hasLinkedStatue);
+    this.onWorldReset();
   }
 
   public triggerManualReset(): void {
@@ -75,6 +115,11 @@ export class GameStateMachine {
   public update(dt: number, paused: boolean): void {
     if (this.memoryPulseTimer > 0) {
       this.memoryPulseTimer = Math.max(0, this.memoryPulseTimer - dt);
+    }
+
+    if (this.mode === 'ENDING' && this.ending) {
+      this.ending.elapsed += dt;
+      return;
     }
 
     if (paused) return;
@@ -126,6 +171,7 @@ export class GameStateMachine {
     this.log.resetAllProgress();
     this.supernova = null;
     this.transition = null;
+    this.ending = null;
     this.mode = 'PLANET';
     this.shipUnlocked = false;
     this.loop.reset(false);

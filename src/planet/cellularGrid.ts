@@ -54,6 +54,7 @@ export class CellularGrid {
   public waterLavaReactionsThisStep = 0;
 
   private readonly stamp: Uint8Array;
+  private readonly thickIceInChunk: Uint16Array;
   private activeChunks: Uint8Array;
   private nextActiveChunks: Uint8Array;
   private skyRowBuf: Uint32Array | null = null;
@@ -71,6 +72,7 @@ export class CellularGrid {
     this.chunksX = Math.ceil(width / CHUNK_SIZE);
     this.chunksY = Math.ceil(height / CHUNK_SIZE);
     const totalChunks = this.chunksX * this.chunksY;
+    this.thickIceInChunk = new Uint16Array(totalChunks);
     this.activeChunks = new Uint8Array(totalChunks);
     this.nextActiveChunks = new Uint8Array(totalChunks);
   }
@@ -84,6 +86,7 @@ export class CellularGrid {
     this.colorVar.fill(0);
     this.life.fill(0);
     this.stamp.fill(0);
+    this.thickIceInChunk.fill(0);
     this.activeChunks.fill(0);
     this.nextActiveChunks.fill(0);
     this.simTick = 0;
@@ -119,7 +122,25 @@ export class CellularGrid {
     this.stamp.fill(0);
     this.simTick = 0;
     this.waterLavaReactionsThisStep = 0;
+    this.rebuildThickIceChunkCounts();
     this.wakeAllChunks();
+  }
+
+  private rebuildThickIceChunkCounts(): void {
+    this.thickIceInChunk.fill(0);
+    const w = this.width;
+    const h = this.height;
+    const cxs = this.chunksX;
+    for (let y = 0; y < h; y++) {
+      const cy = (y / CHUNK_SIZE) | 0;
+      const chunkRowOff = cy * cxs;
+      const rowOff = y * w;
+      for (let x = 0; x < w; x++) {
+        if (this.cells[rowOff + x] === Material.THICK_ICE) {
+          this.thickIceInChunk[chunkRowOff + ((x / CHUNK_SIZE) | 0)]++;
+        }
+      }
+    }
   }
 
   public wakeAllChunks(): void {
@@ -200,6 +221,15 @@ export class CellularGrid {
     if (y < 0 || y >= this.height) return;
     const wx = this.wrapX(x);
     const idx = y * this.width + wx;
+    const prev = this.cells[idx] as Material;
+    if (prev !== mat) {
+      const chunkIdx = ((y / CHUNK_SIZE) | 0) * this.chunksX + ((wx / CHUNK_SIZE) | 0);
+      if (prev === Material.THICK_ICE && this.thickIceInChunk[chunkIdx] > 0) {
+        this.thickIceInChunk[chunkIdx]--;
+      } else if (mat === Material.THICK_ICE) {
+        this.thickIceInChunk[chunkIdx]++;
+      }
+    }
     this.cells[idx] = mat;
     this.colorVar[idx] =
       colorV !== undefined
@@ -285,15 +315,21 @@ export class CellularGrid {
     for (let i = 0; i < curActive.length; i++) {
       if (curActive[i]) activeCount++;
     }
-    this.lastActiveChunkCount = activeCount;
-    if (activeCount === 0 && ambientHeat < 0.65) {
-      return;
+
+    // If ambientHeat >= 0.65 (e.g. Ice Comet perihelion), wake ONLY chunks containing THICK_ICE
+    // so the rest of the planet preserves high Active Chunk dormancy!
+    if (ambientHeat >= 0.65) {
+      for (let i = 0; i < curActive.length; i++) {
+        if (this.thickIceInChunk[i] > 0 && !curActive[i]) {
+          curActive[i] = 1;
+          activeCount++;
+        }
+      }
     }
 
-    // If ambientHeat >= 0.65 (e.g. Ice Comet perihelion), ensure chunks with exposed THICK_ICE stay awake
-    if (ambientHeat >= 0.65) {
-      curActive.fill(1);
-      this.lastActiveChunkCount = curActive.length;
+    this.lastActiveChunkCount = activeCount;
+    if (activeCount === 0) {
+      return;
     }
 
     // Pass 1: Bottom-to-top for gravity-driven materials (SAND, WATER, LAVA) & ice phase logic
@@ -344,8 +380,17 @@ export class CellularGrid {
                   this.wakeCell(x, y);
                 }
               }
-            } else if (mat === Material.THICK_ICE && ambientHeat >= 0.65) {
-              this.updateThickIce(x, y, idx, curStamp, ambientHeat);
+            } else if (mat === Material.THICK_ICE) {
+              if (ambientHeat >= 0.65) {
+                this.updateThickIce(x, y, idx, curStamp, ambientHeat);
+              } else if (this.life[idx] > 0) {
+                if ((this.simTick & 3) === 0) {
+                  this.life[idx] -= 1;
+                }
+                if (this.life[idx] > 0) {
+                  this.wakeCell(x, y);
+                }
+              }
             }
           }
         }
@@ -681,20 +726,34 @@ export class CellularGrid {
     ambientHeat: number
   ): void {
     const w = this.width;
+    const upM = y > 0 ? (this.cells[(y - 1) * w + x] as Material) : Material.EMPTY;
+    const dnM = this.cells[(y + 1) * w + x] as Material;
+    const ltM = this.cells[y * w + this.fastWrapX(x - 1)] as Material;
+    const rtM = this.cells[y * w + this.fastWrapX(x + 1)] as Material;
+
     const exposed =
-      (y > 0 && (this.cells[(y - 1) * w + x] === Material.EMPTY || this.cells[(y - 1) * w + x] === Material.WATER)) ||
-      this.cells[(y + 1) * w + x] === Material.EMPTY ||
-      this.cells[y * w + this.fastWrapX(x - 1)] === Material.EMPTY ||
-      this.cells[y * w + this.fastWrapX(x + 1)] === Material.EMPTY;
+      upM === Material.EMPTY ||
+      upM === Material.WATER ||
+      dnM === Material.EMPTY ||
+      dnM === Material.WATER ||
+      ltM === Material.EMPTY ||
+      ltM === Material.WATER ||
+      rtM === Material.EMPTY ||
+      rtM === Material.WATER;
     if (!exposed) return;
 
-    const rate = Math.max(1, Math.round((ambientHeat - 0.6) * 14));
+    // Calibrated so a ~22px thick THICK_ICE plug melts cleanly in ~10–15s upon entering perihelion (ambientHeat >= 0.65)
+    const rate = Math.min(8, Math.max(2, Math.round(2 + (ambientHeat - 0.65) * 14)));
     if (((this.simTick * 31 + x * 17 + y * 11) & 7) < rate) {
-      const next = this.life[idx] + 4;
+      const next = this.life[idx] + 5;
       if (next >= 100) {
         this.cells[idx] = Material.WATER;
         this.life[idx] = 0;
         this.stamp[idx] = curStamp;
+        const chunkIdx = ((y / CHUNK_SIZE) | 0) * this.chunksX + ((x / CHUNK_SIZE) | 0);
+        if (this.thickIceInChunk[chunkIdx] > 0) {
+          this.thickIceInChunk[chunkIdx]--;
+        }
       } else {
         this.life[idx] = next;
       }

@@ -115,23 +115,23 @@ export class SolarSystem {
         id: 'comet',
         name: '冰彗星',
         shortName: '冰彗星',
-        subtitle: '椭圆轨道 · 近星点 (1:05–2:05) 融冰',
+        subtitle: '椭圆轨道 · 近星点 (1:05–2:05) 融冰 · 可着陆',
         orbitRx: 255,
         orbitRy: 118,
         orbitTilt: 0.35,
-        angularSpeed: 0.0175,
-        initialAngle: -0.092,
+        angularSpeed: 0.01223,
+        initialAngle: 0.409,
         radius: 8,
         interactRadius: 34,
         colorCore: '#8eeeff',
         colorAccent: '#d9fbff',
-        landable: false,
+        landable: true,
         scanClue: 'comet_surface',
         x: 0,
         y: 0,
         vx: 0,
         vy: 0,
-        angle: -0.092,
+        angle: 0.409,
       },
     ];
 
@@ -322,17 +322,25 @@ export class SolarSystem {
       // Register planet disc click hitbox
       this.lastClickTargets.push({ planet: p, sx: px, sy: py, hitRadius: p.radius + 16 });
 
-      // Comet icy tail pointing directly away from Sun
+      // Comet icy tail pointing directly away from Sun (dramatically intensifies near perihelion!)
       if (p.id === 'comet') {
         const dSun = Math.hypot(p.x, p.y) || 1;
+        const heat = this.getPlanetAmbientHeat('comet');
         const awayX = p.x / dSun;
         const awayY = p.y / dSun;
-        const tailLen = 28 + Math.max(0, 180 - dSun) * 0.25;
+        const tailLen = 28 + heat * 36;
         const grad = ctx.createLinearGradient(px, py, px + awayX * tailLen, py + awayY * tailLen);
-        grad.addColorStop(0, 'rgba(155, 245, 255, 0.65)');
+        grad.addColorStop(
+          0,
+          heat >= 0.65 ? 'rgba(215, 252, 255, 0.92)' : 'rgba(155, 245, 255, 0.65)'
+        );
+        grad.addColorStop(
+          0.45,
+          heat >= 0.65 ? 'rgba(120, 232, 255, 0.48)' : 'rgba(120, 210, 255, 0.25)'
+        );
         grad.addColorStop(1, 'rgba(120, 210, 255, 0)');
         ctx.strokeStyle = grad;
-        ctx.lineWidth = 7;
+        ctx.lineWidth = heat >= 0.65 ? 9.5 : 7;
         ctx.beginPath();
         ctx.moveTo(px, py);
         ctx.lineTo(px + awayX * tailLen, py + awayY * tailLen);
@@ -362,12 +370,14 @@ export class SolarSystem {
       ctx.arc(px + p.radius * 0.25, py - p.radius * 0.15, p.radius * 0.45, 0, Math.PI * 2);
       ctx.fill();
 
-      // Landable ring halo (emerald-cyan for Homeworld, warm gold for Hourglass)
+      // Landable ring halo (emerald-cyan for Homeworld, warm gold for Hourglass, frost cyan for Ice Comet)
       if (p.landable) {
         ctx.strokeStyle =
           p.id === 'hourglass'
             ? 'rgba(255, 214, 118, 0.68)'
-            : 'rgba(130, 238, 255, 0.55)';
+            : p.id === 'comet'
+              ? 'rgba(126, 246, 255, 0.78)'
+              : 'rgba(130, 238, 255, 0.55)';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(px, py, p.radius + 2.5, 0, Math.PI * 2);

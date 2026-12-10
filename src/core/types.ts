@@ -1,4 +1,4 @@
-export type GameMode = 'PLANET' | 'SPACE' | 'TRANSITION' | 'SUPERNOVA';
+export type GameMode = 'PLANET' | 'SPACE' | 'TRANSITION' | 'SUPERNOVA' | 'ENDING';
 
 export type LoopPhase = 'PRELUDE' | 'ACTIVE';
 

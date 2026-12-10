@@ -8,8 +8,11 @@ import { SamplingGun } from './entities/samplingGun';
 import { InputManager } from './input/inputManager';
 import { PlanetId, PlanetInteractable } from './planet/planetTypes';
 import { PlanetWorld, VIEW_H, VIEW_W } from './planet/planetWorld';
+import { EndingScene } from './space/endingScene';
 import { PlanetBody, SolarSystem } from './space/solarSystem';
 import { SpaceShip } from './space/spaceShip';
+import { EndgameConsoleModal } from './ui/endgameConsoleModal';
+import { EndingOverlayUI } from './ui/endingOverlay';
 import { HudUI } from './ui/hud';
 import { KeypadModal } from './ui/keypadModal';
 import { LogModal } from './ui/logModal';
@@ -37,10 +40,13 @@ class ElDoradoGame {
   private readonly gun: SamplingGun;
   private readonly solar: SolarSystem;
   private readonly ship: SpaceShip;
+  private readonly endingScene: EndingScene;
 
   private readonly input: InputManager;
   private readonly hud: HudUI;
   private readonly keypad: KeypadModal;
+  private readonly endgameConsole: EndgameConsoleModal;
+  private readonly endingOverlay: EndingOverlayUI;
   private readonly logModal: LogModal;
   private readonly touchUI: TouchControlsUI;
 
@@ -54,6 +60,7 @@ class ElDoradoGame {
   private lastCountdownPulseSec = -1;
   private supernovaBoomPlayed = false;
   private wasUndergroundHomeworld = false;
+  private wasCometPerihelion = false;
 
   private accumulator = 0;
   private lastTime = 0;
@@ -81,6 +88,7 @@ class ElDoradoGame {
     this.gun = new SamplingGun();
     this.solar = new SolarSystem();
     this.ship = new SpaceShip();
+    this.endingScene = new EndingScene();
 
     this.state = new GameStateMachine(
       this.log,
@@ -97,7 +105,7 @@ class ElDoradoGame {
         }
       },
       onToggleLog: () => {
-        if (this.keypad.isOpen) return;
+        if (this.keypad.isOpen || this.endgameConsole.isOpen || this.state.mode === 'ENDING') return;
         if (!this.logModal.isOpen) {
           this.resetInputAndTouches();
         }
@@ -106,6 +114,7 @@ class ElDoradoGame {
       },
       onEscape: () => {
         if (this.keypad.isOpen) this.keypad.close();
+        else if (this.endgameConsole.isOpen) this.endgameConsole.close();
         else if (this.logModal.isOpen) this.logModal.close();
         else if (this.state.mode === 'SPACE' && this.lockedPlanetId) {
           this.lockedPlanetId = null;
@@ -129,7 +138,7 @@ class ElDoradoGame {
         this.hud.showToast(muted ? '🔇 游戏音效已静音' : '🔊 游戏音效已开启');
       },
       onOpenLog: () => {
-        if (this.keypad.isOpen) return;
+        if (this.keypad.isOpen || this.endgameConsole.isOpen || this.state.mode === 'ENDING') return;
         if (!this.logModal.isOpen) {
           this.resetInputAndTouches();
         }
@@ -137,7 +146,9 @@ class ElDoradoGame {
         this.logModal.toggle();
       },
       onResetLoop: () => {
+        if (this.state.mode === 'ENDING') return;
         if (this.keypad.isOpen) this.keypad.close();
+        if (this.endgameConsole.isOpen) this.endgameConsole.close();
         if (this.logModal.isOpen) this.logModal.close();
         this.resetInputAndTouches();
         this.sound.setSteamUpdraftActive(false);
@@ -172,9 +183,54 @@ class ElDoradoGame {
       },
     });
 
+    this.endgameConsole = new EndgameConsoleModal(this.uiRoot, this.log, {
+      onSuccess: () => {
+        this.resetInputAndTouches();
+        this.hud.hideDialogue();
+        this.sound.setSteamUpdraftActive(false);
+        this.log.discover('echo_core');
+        this.state.triggerEnding();
+        if (this.state.ending) {
+          this.endingOverlay.show(this.state.ending);
+        }
+        this.syncUI();
+        this.sound.playEndingSymphony();
+      },
+      onError: () => {
+        this.sound.playErrorBuzz();
+      },
+      onTone: () => {
+        this.sound.playUiClick(true);
+      },
+      onClose: () => {
+        this.resetInputAndTouches();
+      },
+    });
+
+    this.endingOverlay = new EndingOverlayUI(this.uiRoot, {
+      onContinueExplore: () => {
+        this.sound.stopEndingSymphony();
+        this.sound.playUiClick(true);
+        this.state.exitEndingContinue();
+        this.syncUI();
+        this.hud.showToast(
+          `✦ 已返回壁炉星营地（日志进度 ${this.log.getDiscoveredCount()}/${this.log.getTotalCount()} 已保留）`
+        );
+      },
+      onNewJourney: () => {
+        this.sound.stopEndingSymphony();
+        this.sound.playUiClick(false);
+        this.state.hardResetAll();
+        this.syncUI();
+        this.hud.showToast('✦ 已开启新周目！知识在心，随时挑战单循环速通');
+      },
+    });
+
     this.logModal = new LogModal(this.uiRoot, this.log, () => {
       this.resetInputAndTouches();
+      this.sound.stopEndingSymphony();
       this.sound.setSteamUpdraftActive(false);
+      this.endingOverlay.hide();
       this.state.hardResetAll();
       this.hud.showToast('存档已清空，重新开始母星引导阶段');
     });
@@ -213,7 +269,7 @@ class ElDoradoGame {
         9500
       );
     } else if (this.state.shipUnlocked) {
-      this.hud.showToast(`循环 #${this.log.loopCount} 已开始 · 密码已记录，可直接登船飞往沙漏星`);
+      this.hud.showToast(`循环 #${this.log.loopCount} 已开始 · 密码已记录，可直接登船飞往沙漏星或冰彗星`);
     }
 
     this.syncUI();
@@ -238,7 +294,14 @@ class ElDoradoGame {
   }
 
   private handleCanvasClick(canvasX: number, canvasY: number): void {
-    if (this.state.mode !== 'SPACE' || this.keypad.isOpen || this.logModal.isOpen) return;
+    if (
+      this.state.mode !== 'SPACE' ||
+      this.keypad.isOpen ||
+      this.endgameConsole.isOpen ||
+      this.logModal.isOpen
+    ) {
+      return;
+    }
     const lx = canvasX / Math.max(0.1, this.lastSpaceScale);
     const ly = canvasY / Math.max(0.1, this.lastSpaceScale);
     const picked = this.solar.pickPlanetAtLogical(lx, ly);
@@ -280,6 +343,8 @@ class ElDoradoGame {
     this.lastCountdownPulseSec = -1;
     this.supernovaBoomPlayed = false;
     this.wasUndergroundHomeworld = false;
+    this.wasCometPerihelion = false;
+    this.endingOverlay.hide();
     this.hud.hideDialogue();
     this.resetInputAndTouches();
 
@@ -326,6 +391,13 @@ class ElDoradoGame {
         this.hud.showToast(
           `✦ 已着陆沙漏星（${winLabel}）· 无大气耗氧，飞船与地下晶簇可补氧`
         );
+      } else if (destId === 'comet') {
+        const cometHeat = this.solar.getPlanetAmbientHeat('comet');
+        this.wasCometPerihelion = cometHeat >= 0.65;
+        const cometLabel = this.getCometWindowLabel();
+        this.hud.showToast(
+          `✦ 已着陆冰彗星（${cometLabel}）· 低重力无大气，飞船与晶簇可补氧`
+        );
       }
     }
   }
@@ -335,6 +407,19 @@ class ElDoradoGame {
     if (t < 55) return '流沙早窗 · 下殿畅通';
     if (t < 115) return '流沙中窗 · 沙坡已升';
     return '晚窗 · 漏斗塔已显露';
+  }
+
+  private getCometWindowLabel(): string {
+    const t = this.state.loop.elapsed;
+    const heat = this.solar.getPlanetAmbientHeat('comet');
+    const heatPct = Math.round(heat * 100);
+    if (t < 65 && heat < 0.65) {
+      return `远星冰封 · 热力 ${heatPct}%（1:05 融冰）`;
+    }
+    if (heat >= 0.65) {
+      return `☀ 近星融冰 · 热力 ${heatPct}%`;
+    }
+    return `退离近星 · 裂隙已通 · 热力 ${heatPct}%`;
   }
 
   private loop(now: number): void {
@@ -352,9 +437,16 @@ class ElDoradoGame {
   }
 
   private fixedUpdate(dt: number): void {
-    const modalOpen = this.keypad.isOpen || this.logModal.isOpen;
+    const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
     const prevMode = this.state.mode;
     this.state.update(dt, modalOpen);
+
+    if (this.state.mode === 'ENDING' && this.state.ending) {
+      this.sound.setSteamUpdraftActive(false);
+      this.endingOverlay.update(this.state.ending.elapsed);
+      this.syncUI();
+      return;
+    }
 
     // Trigger Supernova audio boom upon entering SUPERNOVA
     if (this.state.mode === 'SUPERNOVA' && !this.supernovaBoomPlayed) {
@@ -497,7 +589,7 @@ class ElDoradoGame {
         this.astronaut.oxygenStatus === 'water'
           ? '⚠ 水下氧气不足！请尽快浮出水面呼吸'
           : this.astronaut.oxygenStatus === 'vacuum'
-            ? '⚠ 沙漏星无大气低氧！请尽快靠近飞船或古代补氧晶簇'
+            ? `⚠ ${def.shortName}无大气低氧！请尽快靠近飞船或古代补氧晶簇`
             : '⚠ 氧气不足！请靠近地下发光晶簇或沿东侧阶台返回地表'
       );
     }
@@ -527,6 +619,30 @@ class ElDoradoGame {
 
     // Step cellular automata simulation + 10Hz mechanisms
     const ambientHeat = this.solar.getPlanetAmbientHeat(def.id);
+    if (def.id === 'comet') {
+      const inPerihelion = ambientHeat >= 0.65;
+      if (inPerihelion && !this.wasCometPerihelion) {
+        this.wasCometPerihelion = true;
+        this.sound.playIceMelt();
+        this.hud.showToast('☀ 冰彗星掠过近星点！恒星强辐射正在融化北裂隙万年玄冰！');
+      } else if (!inPerihelion && this.wasCometPerihelion) {
+        this.wasCometPerihelion = false;
+        this.hud.showToast('冰彗星渐离近星点 · 已融通的寒核裂隙与蓄水保持畅通');
+      }
+
+      // Auto-unlock Sanctuary East One-Way Return Gate once astronaut reaches inside Frost Core Sanctuary!
+      if (
+        this.astronaut.x >= 384 &&
+        this.astronaut.x <= 480 &&
+        this.astronaut.y <= 106
+      ) {
+        if (this.planet.openDoorById('comet_sanctuary_exit')) {
+          this.sound.playGateToggle(true);
+          this.hud.showToast('✦ 已抵达寒核圣殿！东侧返程光门已从内侧解封');
+        }
+      }
+    }
+
     const mechEvents = this.planet.update(
       this.state.loop.phase === 'ACTIVE',
       this.state.loop.elapsed,
@@ -613,7 +729,7 @@ class ElDoradoGame {
 
     if (this.ship.oxygen < 25 && this.lowO2WarnCooldown <= 0) {
       this.lowO2WarnCooldown = 8;
-      this.hud.showToast('⚠ 飞船维生氧气偏低！请着陆壁炉星或沙漏星停机坪补氧');
+      this.hud.showToast('⚠ 飞船维生氧气偏低！请着陆壁炉星、沙漏星或冰彗星停机坪补氧');
     }
 
     const lerp = Math.min(1, dt * 6);
@@ -699,7 +815,12 @@ class ElDoradoGame {
     const extra =
       this.planet.planetId === 'hourglass'
         ? ` · ${this.getHourglassWindowLabel()}`
-        : ' · 太阳系轨道同步推进';
+        : this.planet.planetId === 'comet'
+          ? ` · ${this.getCometWindowLabel()}`
+          : ' · 太阳系轨道同步推进';
+    if (this.planet.planetId === 'comet') {
+      this.wasCometPerihelion = this.solar.getPlanetAmbientHeat('comet') >= 0.65;
+    }
     this.hud.showToast(
       `✦ 已快进 +${secs} 秒（剩余 ${this.state.loop.formatRemaining()}）${extra}`
     );
@@ -848,6 +969,38 @@ class ElDoradoGame {
           text: '“巨沙丘抽空之时，这座尖塔便为迟来的探索者敞开。我们立下三段共鸣频率，正是为了在 180 秒坍缩之前于冰彗星寒核奏响回响、定格星云。”——沿西侧地下坡道可直抵上殿光门外侧回廊！',
         });
         break;
+
+      // ===== Ice Comet Interactables =====
+      case 'comet_obs_stele': {
+        this.log.discover('comet_surface');
+        const heat = this.solar.getPlanetAmbientHeat('comet');
+        const statusNote =
+          heat >= 0.65
+            ? '【当前已进入近星点融冰窗口】北裂隙万年玄冰正在融穿泄洪，快下入中层融开薄冰栓引水浇灭熔岩！'
+            : this.state.loop.elapsed > 125
+              ? '【近星点已过】北裂隙已融通且中层冰槽留有蓄水，可立即下入地核完成终局冲刺！'
+              : '【当前处于远星冰封态】可回到飞船旁按 [C] 打盹快进至 1:05 左右，迎接近星点融冰窗口！';
+        this.hud.showDialogue({
+          speaker: '冰彗星 · 冰壳观测台终端',
+          text: `“北裂隙被致密的万年玄冰封锁，采样枪热束无法融化。唯待循环 1:05–2:05 掠过恒星近星点时，炽热星光方能融穿冰塞、灌满中层蓄水槽。切记融开中层薄冰栓，让冰水直浇地核熔岩海以凝出玄武岩桥与登顶蒸汽柱！”${statusNote}`,
+        });
+        break;
+      }
+
+      case 'comet_freq_stele':
+        this.log.discover('comet_core_freq');
+        this.hud.showDialogue({
+          speaker: '霜轨频率碑 · 共鸣符文 III',
+          text: '【古代共鸣频率 III · 霜轨：✦-82】已记入飞船日志！你已乘水岩蒸汽之翼登临寒核圣殿——右侧即是汇聚三段共鸣频率的「恒星回响调谐核心」。若尚未集齐其他两段频率，可从东侧已解封的光门安全返回飞船！',
+        });
+        break;
+
+      case 'echo_core_console':
+        this.log.discover('echo_core');
+        this.resetInputAndTouches();
+        this.sound.playUiClick(true);
+        this.endgameConsole.open();
+        break;
     }
   }
 
@@ -960,6 +1113,14 @@ class ElDoradoGame {
         return { desktop: '扫描 流沙频率碑（◆-19）', secondary: null, touch: '收录频率', touchDoze: null };
       case 'hg_tower_scroll':
         return { desktop: '阅读 先民时间回溯残卷', secondary: null, touch: '阅读', touchDoze: null };
+      case 'comet_obs_stele':
+        return { desktop: '扫描 冰壳观测台终端', secondary: null, touch: '扫描', touchDoze: null };
+      case 'comet_freq_stele':
+        return { desktop: '扫描 霜轨频率碑（✦-82）', secondary: null, touch: '收录频率', touchDoze: null };
+      case 'echo_core_console':
+        return { desktop: '激活 恒星回响调谐核心', secondary: null, touch: '调谐核心', touchDoze: null };
+      case 'comet_exit_switch':
+        return { desktop: '开启 圣殿返程光门', secondary: null, touch: '开光门', touchDoze: null };
     }
   }
 
@@ -978,12 +1139,20 @@ class ElDoradoGame {
   }
 
   private syncUI(): void {
+    const isEnding = this.state.mode === 'ENDING';
+    document.body.classList.toggle('ending-active', isEnding);
+
     const labels = this.getInteractLabels();
     const inSpace = this.state.mode === 'SPACE';
     const lockedPlanet = inSpace ? this.solar.getPlanetById(this.lockedPlanetId) : null;
     const oxygenStatus: OxygenStatus = inSpace ? 'space' : this.astronaut.oxygenStatus;
-    const planetSubStatus =
-      !inSpace && this.planet.planetId === 'hourglass' ? this.getHourglassWindowLabel() : null;
+    const planetSubStatus = !inSpace
+      ? this.planet.planetId === 'hourglass'
+        ? this.getHourglassWindowLabel()
+        : this.planet.planetId === 'comet'
+          ? this.getCometWindowLabel()
+          : null
+      : null;
 
     this.hud.update({
       mode: this.state.mode,
@@ -1022,6 +1191,11 @@ class ElDoradoGame {
     const ch = this.canvas.height;
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
+
+    if (this.state.mode === 'ENDING' && this.state.ending) {
+      this.endingScene.render(ctx, cw, ch, this.solar, this.state.ending.elapsed);
+      return;
+    }
 
     const renderSpace =
       this.state.mode === 'SPACE' ||

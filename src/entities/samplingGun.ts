@@ -329,7 +329,7 @@ export class SamplingGun {
             }
             if (this.thickIceWarnCooldown <= 0) {
               this.thickIceWarnCooldown = 4.5;
-              events.feedback = '万年玄冰过于致密，采样枪热束无法融化';
+              events.feedback = '万年玄冰过厚，采样枪无法融化 — 需借助恒星近星点辐射';
             }
             continue;
           }

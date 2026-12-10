@@ -185,7 +185,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '冰彗星观测',
     lockedTitle: '冰彗星 · 椭圆轨道',
     description:
-      '轨道扫描显示冰彗星沿大偏心率椭圆轨道运行，将于循环 1:05–2:05 掠过恒星近星点，表层万年玄冰剧烈融化泄洪，其深处似乎封存着第三段共鸣频率与核心控制台。',
+      '冰彗星无自然大气，沿大偏心率椭圆轨道运行。北裂隙被采样枪无法融化的万年玄冰封死；每轮 1:05–2:05 掠过恒星近星点时，炽热辐射将自动融穿玄冰并向中层灌注融水（可在飞船舱内按 C 打盹快进等待窗口）。',
     links: ['comet_core_freq'],
     graphX: 488,
     graphY: 224,
@@ -197,7 +197,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '霜轨 ✦-82',
     lockedTitle: '寒核圣殿 · 未知频率',
     description:
-      '【古代共鸣频率 III · 霜轨：✦-82】藏于冰彗星近星点融通后的地核圣殿深处。',
+      '【古代共鸣频率 III · 霜轨：✦-82】已入库！在近星点融通北裂隙、融开中层薄冰栓引水浇灭地核熔岩凝出玄武岩桥，并乘零燃料高压蒸汽柱直抵圣殿后收录。圣殿核心即终局调谐台，东侧单向光门已解封返船。',
     links: ['echo_core'],
     keyClue: true,
     frequencyCode: '✦-82',
@@ -211,7 +211,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '回响核心',
     lockedTitle: '太阳系终局 · 未知核心',
     description:
-      '汇聚「焰脉 ▲-04」「流沙 ◆-19」「霜轨 ✦-82」三段古代共鸣频率的终极谐振控制台，位于冰彗星寒核圣殿。',
+      '位于冰彗星寒核圣殿的终极谐振控制台。依次调谐「焰脉 ▲-04」「流沙 ◆-19」「霜轨 ✦-82」三段古代共鸣频率，即可在超新星坍缩前定格赫利俄斯、奏响恒星回响！',
     links: [],
     keyClue: true,
     graphX: 632,

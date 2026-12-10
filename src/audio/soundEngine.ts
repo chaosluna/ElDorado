@@ -14,6 +14,10 @@ export class SoundEngine {
   private steamGain: GainNode | null = null;
   private steamRunning = false;
 
+  // Active ending symphony nodes (cleanly stopped on exit or mute)
+  private endingNodes: AudioNode[] = [];
+  private endingGain: GainNode | null = null;
+
   private muted = false;
   private unlocked = false;
 
@@ -37,6 +41,9 @@ export class SoundEngine {
     this.saveMuteState(this.muted);
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.02);
+    }
+    if (this.muted) {
+      this.stopEndingSymphony();
     }
     if (!this.muted) {
       this.ensureContext();
@@ -431,6 +438,148 @@ export class SoundEngine {
     ng.connect(this.masterGain);
     src.start(t);
     src.stop(t + 1.95);
+  }
+
+  /** Subtle dissonant buzz when resonance frequency validation fails */
+  public playErrorBuzz(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    const freqs = [175, 162];
+    for (const f of freqs) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.78, t + 0.24);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 640;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.28);
+    }
+  }
+
+  /**
+   * Lush procedural Stellar Echo Ending Symphony:
+   * 3-planet resonance triad -> warm golden Cmaj9 nebula pad -> crystalline starlight arpeggio.
+   * Strictly obeys mute state and cleans up cleanly on stopEndingSymphony().
+   */
+  public playEndingSymphony(): void {
+    this.stopEndingSymphony();
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const t0 = ctx.currentTime + 0.04;
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(0.001, t0);
+    bus.gain.linearRampToValueAtTime(0.75, t0 + 0.35);
+    bus.connect(this.masterGain);
+    this.endingGain = bus;
+
+    const tracked: AudioNode[] = [bus];
+
+    // 1. Three planetary resonance chimes (Homeworld ▲, Hourglass ◆, Ice Comet ✦)
+    const triad = [261.63, 392.0, 587.33]; // C4, G4, D5
+    triad.forEach((freq, idx) => {
+      const start = t0 + idx * 0.42;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.18, start + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 2.4);
+
+      osc.connect(g);
+      g.connect(bus);
+      osc.start(start);
+      osc.stop(start + 2.45);
+      tracked.push(osc, g);
+    });
+
+    // 2. Blooming golden cosmic nebula pad (Cmaj9: C3, G3, B3, D4, E4, G4)
+    const padNotes = [130.81, 196.0, 246.94, 293.66, 329.63, 392.0];
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, t0 + 1.2);
+    lp.frequency.exponentialRampToValueAtTime(2200, t0 + 4.4);
+    lp.frequency.exponentialRampToValueAtTime(980, t0 + 12.5);
+    lp.connect(bus);
+    tracked.push(lp);
+
+    padNotes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = i < 2 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, t0 + 1.2);
+      osc.detune.setValueAtTime((i % 2 === 0 ? -4 : 4) * (1 + i * 0.2), t0 + 1.2);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t0 + 1.2);
+      g.gain.linearRampToValueAtTime(i < 2 ? 0.14 : 0.075, t0 + 3.2);
+      g.gain.setValueAtTime(i < 2 ? 0.12 : 0.065, t0 + 8.5);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 14.0);
+
+      osc.connect(g);
+      g.connect(lp);
+      osc.start(t0 + 1.2);
+      osc.stop(t0 + 14.2);
+      tracked.push(osc, g);
+    });
+
+    // 3. Delicate crystalline nebula starlight arpeggio
+    const arpNotes = [
+      523.25, 659.25, 783.99, 987.77, 1174.66, 1046.5, 987.77, 783.99, 1318.51, 1174.66, 1567.98,
+    ];
+    arpNotes.forEach((freq, i) => {
+      const start = t0 + 2.5 + i * 0.62;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.085, start + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 1.45);
+
+      osc.connect(g);
+      g.connect(bus);
+      osc.start(start);
+      osc.stop(start + 1.5);
+      tracked.push(osc, g);
+    });
+
+    this.endingNodes = tracked;
+  }
+
+  public stopEndingSymphony(): void {
+    if (this.endingGain && this.ctx) {
+      try {
+        this.endingGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.endingGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05);
+      } catch {
+        // Ignore
+      }
+    }
+    for (const node of this.endingNodes) {
+      try {
+        if ('stop' in node && typeof (node as OscillatorNode).stop === 'function') {
+          (node as OscillatorNode).stop();
+        }
+        node.disconnect();
+      } catch {
+        // Ignore already-stopped oscillators
+      }
+    }
+    this.endingNodes = [];
+    this.endingGain = null;
   }
 
   public playUiClick(soft = false): void {
