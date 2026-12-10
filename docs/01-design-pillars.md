@@ -1,6 +1,6 @@
 # ElDorado — 核心设计支柱与通用系统规范
 
-> **文档状态**：v1.0（Sprint 1 正式基线，经制作人与项目发起人对齐确认）  
+> **文档状态**：v1.1（Sprint 1 核心支柱基线，已同步 v0.25 / v0.3 上线里程碑与 v0.4 规划摘要）  
 > **适用范围**：ElDorado 垂直切片（Vertical Slice / MVP）及后续全星系扩展  
 > **维护角色**：ElDorado 项目主策划
 
@@ -50,10 +50,10 @@
 | **第四幕 · 终曲倒计时** `2:30–3:00` | `0.83–1.00` | 天空猩红，`2:49` 红巨星骤缩，触发终曲音效警报 | 最后 30 秒高张力冲刺（HUD 倒计时闪烁警告）；`3:00` 超新星冲击波爆发，记忆回溯至壁炉星篝火旁。 |
 
 ### 3.2 主动时间工具
-1. **打盹快进时间（篝火 / 飞船内）**：
+1. **打盹快进时间（篝火 / 飞船 / 安全补氧晶簇）**：
    - **解锁条件**：进入 `ACTIVE` 循环后可用。
-   - **交互方式**：提供单次 **`+30s` 步进快进**（可连续触发，上限停留在剩余 `20s`，防止误跳直接触发超新星自爆）。
-   - **同步效果**：立即推进 `loop.elapsed`、`SolarSystem.orbitTime` 及当前星球的宏观时间切片状态，消除玩家等待中后期时间窗口的枯燥感。
+   - **交互方式**：提供单次 **`+30s` 步进快进**（v0.25 起已扩展至具备 `canDoze: true` 且未被掩埋的**古代补氧晶簇**，且允许跨越 `180s` 终点自然触发超新星循环回溯，详见 §8.2）。
+   - **同步效果**：立即推进 `loop.elapsed`、`SolarSystem.orbitTime` 及当前星球的宏观时间切片状态（v0.3 起同步幂等推进远端探测信标所在星球状态），消除玩家等待中后期时间窗口的枯燥感。
 2. **冥想回溯（HUD 快捷按钮）**：
    - 随时主动触发记忆回溯，立即重置当前循环并保留全部 `ShipLog` 进度。
 
@@ -129,3 +129,65 @@
   - 屏幕边缘同时显示**所有 4 颗天体的方向指示标 + 颜色编码 + 相对距离**；
   - 支持**目标锁定**（点击/按键切换或自动锁定最近可交互星体）与**一键相对速度匹配（Match Velocity）**，让 PC 键鼠与手机横屏玩家都能丝滑完成椭圆轨道冰彗星的拦截与着陆。
 - **音频反馈（轻量合成优先）**：后续优先采用零外部资源的 Web Audio 程序化合成音效（吸沙沙沙声、融冰嘶嘶声、水遇熔岩沸腾凝石声、感应皿逐格充能音、超新星最后 30 秒终曲旋律），不增加包体负担。
+
+---
+
+## 8. 版本演进里程碑与策划文档索引
+
+### 8.1 策划文档索引
+
+| 文档 | 覆盖阶段 | 核心内容 |
+| :--- | :---: | :--- |
+| [01-design-pillars.md](./01-design-pillars.md) | 全项目总纲 | 四大核心设计支柱、180s 循环节奏、氧气/燃料/材质/几何净空红线及版本演进路线 |
+| [02-vertical-slice-mvp.md](./02-vertical-slice-mvp.md) | Sprint 1–3（MVP） | 黄金三角闭环（壁炉星 / 沙漏星 / 冰彗星）、`PixelSensorRegion` / `GridDoor` / `SteamUpdraft`、15 节点 `ShipLog` 与三频终局 |
+| [03-homeworld-refinement.md](./03-homeworld-refinement.md) | Sprint 1–2 | 母星「壁炉星」防逃课精修、地热腔水岩凝桥 + 蒸汽电梯教学闭环与全量交互点表 |
+| [v0.3-beacon-and-telemetry.md](./v0.3-beacon-and-telemetry.md) | **v0.3（已上线）** | 准星像素材质/感应皿微读数、太空 16 点航迹与 3s 交汇预测、微型像素探测信标（`ScoutBeacon`） |
+
+---
+
+### 8.2 v0.25 里程碑记录（已上线 · `05676207`）
+
+聚焦**“零剧透时间感知、太空导航降门槛、探索原地调时”**三项体验基建：
+
+1. **知识驱动型 180s 天体时间轴标尺（`src/core/types.ts`、`src/core/shipLog.ts`、`src/ui/hud.ts`）**：
+   - 在顶部 `ACTIVE` 循环倒计时下方新增 `0:00 → 3:00` 可视化时间轴 `.hud-timeline`，默认仅显露 `2:30–3:00` 红巨星警戒区（`TIMELINE_WINDOWS.redGiantStartSec = 150`）；
+   - 由 `ShipLog.getTimelineKnowledge()` 零剧透解锁关键天体刻度：
+     - 发现 `hourglass_surface` / `hourglass_hall` / `hourglass_tower` 之一后，解锁沙漏星 **`0:55` 中窗**（`hourglassMidSec`）与 **`1:55` 晚窗**（`hourglassLateSec`）刻度点；
+     - 发现 `comet_surface` / `hourglass_freq` / `comet_core_freq` 之一后，解锁冰彗星 **`1:05–2:05` 近星融冰区间**（`cometMeltStartSec = 65` 至 `cometMeltEndSec = 125`）高亮弧段；
+   - 进度指针量化为 `360` 步（每 `0.5s` 刷新）配合位掩码脏检查，消除 60Hz DOM 抖动。
+2. **太空星图导引增强（`src/space/solarSystem.ts`、`src/core/shipLog.ts`）**：
+   - 统一轨道真值 `SolarSystem.computeOrbitState(p, timeSec)`，锁定目标时通过 `getOrbitLeadArc(planetId, 10, 16)` 绘制未来 **`10s` 青色虚线前导弧**与方向箭头（`ORBIT_LEAD_ARC_SECONDS = 10`）；
+   - 通过 `getCometThermalArc(28)` 精确解析 `ambientHeat >= 0.65`（`HEAT_DIST_FAR = 190` / `HEAT_DIST_NEAR = 118`）的**冰彗星近星融冰热区弧段**并缓存，配以橙—青—橙渐变光带与 `☀ 融冰热区` 标识；
+   - 依托 `ShipLog.getRegionExplorationStatus()` 为 3 颗可着陆星体渲染 **`✦ 待探明`** / **`✓ 已全破`** 探索状态徽标（离屏边缘路标同步展示 `✦` / `✓`）。
+3. **安全补氧晶簇便携打盹 `+30s`（`src/planet/planetTypes.ts`、`src/planet/planetWorld.ts`、`src/entities/astronaut.ts`、`src/core/timeLoop.ts`）**：
+   - 为 `OxygenVent` 扩展 `canDoze` 安全标记：壁炉星（斜井/地热腔）、沙漏星（中殿/上层回廊）与冰彗星（裂隙口/中层/寒核圣殿）均支持在晶簇旁按 `[C]` 或触屏 `晶簇打盹 +30s` 快进 `+30s`；沙漏星易被流沙埋没的下殿晶簇显式标记 `canDoze: false`；
+   - 双重安全校验：打盹前 `PlanetWorld.isVentDozeSafe()` 核查晶簇上方 `dx ∈ [-2, 2], dy ∈ [-12, -2]` 无实体掩埋；快进后 `Astronaut.ensureSafePosition()` 兜底防嵌墙/防坠熔岩并回满氧燃；`TimeLoopManager.fastForward(30)` 允许跨越 `180s` 终点自然触发超新星循环回溯，且 `PlanetManager.syncActiveElapsed()` 防止时间切片重复注入。
+
+---
+
+### 8.3 v0.3 里程碑记录（已上线 · `3b2eabe8`）
+
+详见正式策划案 [docs/v0.3-beacon-and-telemetry.md](./v0.3-beacon-and-telemetry.md)，已完整上线三大「物理微洞察与远程观测」模块：
+
+1. **准星像素材质与 `PixelSensorRegion` 微读数**：PC 鼠标悬停优先 + `48 px` 准星射线回退（`SamplingGun.probeAimRay`），触屏右摇杆射线采样并在松手后停留 `1.5s`（末 `0.35s` 渐隐）；`10Hz` 节流识别 `16 px` 内感应皿精确计数与 7 种核心解谜材质，内置视口与触控区防裁切。
+2. **太空飞船 16 点航迹残影与锁定目标 3s 交汇预测**：`SpaceShip` 记录最多 `16` 个惯性航迹点（间隔 `≥ 0.08s` 且位移 `≥ 2.2 px`），锁定天体时以 `12` 步 × `0.25s`（每步 2 次 `0.125s` 太阳重力子步）耦合 `SolarSystem.computeOrbitState()` 推演未来 `3.0s` 交汇点，进入 `interactRadius` 即高亮翠绿切入环与 `可切入着陆 +X.Xs`。
+3. **微型像素探测信标（`ScoutBeacon`）**：单枚上限、超新星重置销毁（零跨循环道具）；`3×3` 物理实体支持抛射附着、砂砾掩埋（`5×5` 内 `SAND ≥ 5`）、水体漂浮（`WATER ≥ 2`）、支撑消失坠落及熔岩瞬熔（`2.0s` 冷却）；同星域提供 `20Hz` 刷新 `64×48` 微缩潜望窗与邻近感应皿 `ratio` 读数；跨星域/太空依托 `PlanetManager.syncPlanetToElapsed()` 在 `1Hz` 巡检及 `+30s` 打盹时零空跑同步遥测，并于异星 HUD 胶囊与太空星图微标实时呈现；配齐 PC `[B]` 键、触屏三态按钮及 Web Audio 声呐/熔毁合成音效。
+
+---
+
+### 8.4 v0.4 下一阶段规划摘要：第 4 颗可着陆天体「碎空星」
+
+> **定位**：补全太阳系外环早已埋下伏笔的「碎空星」（`id: 'hollow'`，轨道半径 `222`），将垂直切片升级为完整四星闭环，并在不破坏现有单核性能与四大支柱的前提下引入“**重力奇点 × 潮汐蚀桥**”高阶像素解谜。
+
+1. **星球构建与基础参数（`hollowBuilder`）**：
+   - 新增 `src/planet/hollowBuilder.ts` 并注册至 `PlanetManager`，同时在 `SolarSystem` 将碎空星 `landable` 切换为 `true`；
+   - 采用紧凑外环碎壳网格配置与**低重力环境**（规划约 `0.7×` 基准重力，无自然大气，靠飞船与外环/裂壳安全补氧晶簇维持探索节奏），形成外层悬空碎岩带、中层潮汐熔蚀古桥群与地核引力奇点圣殿三层结构。
+2. **潮汐熔蚀崩塌双窗（`Material.CRUMBLING_STONE`）**：
+   - 在 `src/planet/materials.ts` 扩展可受潮汐应力/热侵蚀剥落的新材质 `Material.CRUMBLING_STONE`（区别于不可破坏的 `RUIN_STONE` 骨架，保持“骨架不可毁、特定介质按时间演化”的支柱二边界）；
+   - 结合 180s 循环时间轴设计**前/后双时间窗**：早窗古石桥尚存可沿表层高速横渡；中后窗随恒星潮汐与地核熔岩上涌，指定桥段按 `injectTimeSlice` 与实时模拟分阶段熔蚀崩塌，既封闭旧路又砸开下方被封锁的奇点裂隙（同时天然契合 v0.3 探测信标跨星域监控桥体崩塌状态与 v0.25 时间轴刻度扩展）。
+3. **局部反重力倒悬回廊与采样枪逆向配重（`AstronautEnvironment`）**：
+   - 扩展 `AstronautEnvironment`（支持局部引力方向/倍率字段，如 `gravityDir: 1 | -1` 或奇点反重力区判定），在碎空星深层遗迹打造**局部反重力倒悬回廊**；
+   - 宇航员步入倒悬引力场后吸附于穹顶倒立行走，采样枪的吸沙/喷沙抛物线与沙粒重力响应同步反演，利用**采样枪逆向配重 / 倒悬压重感应皿**解决常规重力下无法完成的机关。
+4. **碎空频率 `●-61` 与四频真终局（`EndgameConsoleModal` / `EndingScene`）**：
+   - 深入碎空星奇点圣殿收录第 4 段古代共鸣频率——**碎空频率：`●-61`**（`EndgameConsoleModal` 已预留 `●` 符号槽位），同步扩展 `ShipLog` 碎空星分支节点与连线；
+   - 升级 `EndgameConsoleModal` 支持四频谐振校验（保留三频基础通关路径或升级为四频真终局共振，视正式立项细则定案），并扩展 `EndingScene` 纳入第 4 道星体紫金回响波纹与真终局星云演出。
