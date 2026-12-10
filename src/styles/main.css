@@ -366,12 +366,53 @@ body {
   50% { opacity: 0.65; transform: scale(1.04); }
 }
 
-/* Top-right quick buttons */
-.hud-actions {
-  display: flex;
-  gap: 8px;
+/* Top-right quick buttons + Scout Beacon Periscope */
+.hud-right-col { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; }
+.hud-actions { display: flex; gap: 8px; pointer-events: auto; }
+.beacon-periscope, .beacon-remote-pill {
+  display: none;
   pointer-events: auto;
+  background: rgba(8, 15, 28, 0.92);
+  border: 1px solid rgba(94, 230, 230, 0.52);
 }
+.beacon-periscope { flex-direction: column; width: 136px; padding: 4px; gap: 3px; border-radius: 7px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
+.beacon-periscope.visible { display: flex; }
+.beacon-periscope.alert, .beacon-remote-pill.alert { border-color: rgba(255, 180, 76, 0.78); color: #ffe3a8; }
+.beacon-peri-head { display: flex; align-items: center; justify-content: space-between; font: 700 9.5px var(--font-mono); color: #b2f8ff; }
+.beacon-peri-title { display: inline-flex; align-items: center; gap: 4px; }
+.beacon-led { width: 6px; height: 6px; border-radius: 50%; background: #69f0ae; box-shadow: 0 0 6px #69f0ae; animation: pulseWarn 1.4s ease-in-out infinite; }
+.beacon-led.alert { background: #ffae42; box-shadow: 0 0 6px #ffae42; }
+.beacon-recall-btn { border: 1px solid rgba(130, 195, 230, 0.35); background: rgba(18, 34, 58, 0.85); color: #c8e6ff; border-radius: 4px; padding: 1px 4px; font-size: 9px; cursor: pointer; }
+.beacon-canvas { display: block; width: 128px; height: 96px; border-radius: 4px; border: 1px solid rgba(94, 230, 230, 0.25); image-rendering: pixelated; background: #050a16; }
+.beacon-status { font-size: 9.5px; color: #d6eefc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.beacon-remote-pill { color: #b4f8ff; border-radius: 999px; padding: 3px 9px; font: 600 10.5px inherit; cursor: pointer; white-space: nowrap; max-width: 196px; overflow: hidden; text-overflow: ellipsis; }
+.beacon-remote-pill.visible { display: inline-block; }
+
+/* Hover / Aim Micro-Telemetry Floating Pill */
+.micro-telemetry-pill {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 18;
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(8, 16, 32, 0.86);
+  border: 1px solid rgba(120, 198, 240, 0.5);
+  color: #e6f4ff;
+  font: 600 11px/1.25 inherit;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.22s ease;
+  will-change: transform, opacity;
+}
+.micro-telemetry-pill.visible { opacity: 1; visibility: visible; }
+.micro-telemetry-pill.fading { opacity: 0.25; }
+.micro-telemetry-pill.tone-sensor, .micro-telemetry-pill.tone-gate { border-color: rgba(110, 245, 255, 0.78); color: #bdfcff; }
+.micro-telemetry-pill.tone-sand { border-color: rgba(245, 196, 98, 0.65); color: #ffe8b0; }
+.micro-telemetry-pill.tone-lava { border-color: rgba(255, 110, 76, 0.78); color: #ffc6b8; background: rgba(42, 14, 14, 0.88); }
 
 .hud-btn {
   position: relative;
@@ -1151,6 +1192,24 @@ body {
   color: #ffe7b8;
 }
 
+.touch-action-btn.beacon {
+  border-color: rgba(110, 232, 255, 0.72);
+  background: rgba(10, 28, 46, 0.88);
+  color: #bff8ff;
+}
+
+.touch-action-btn.beacon.deployed {
+  border-color: rgba(105, 236, 172, 0.85);
+  background: rgba(12, 46, 38, 0.9);
+  color: #c8ffdf;
+}
+
+.touch-action-btn.beacon.cooling {
+  border-color: rgba(255, 130, 110, 0.65);
+  color: #ffd0c4;
+  opacity: 0.78;
+}
+
 .touch-action-btn.interact {
   border-color: rgba(105, 226, 156, 0.88);
   background: rgba(14, 58, 44, 0.9);
@@ -1288,9 +1347,37 @@ body {
     right: calc(16px + env(safe-area-inset-right, 0px));
   }
   .touch-action-btn {
-    padding: 7px 10px;
-    font-size: 11px;
-    min-width: 72px;
+    padding: 5px 9px;
+    font-size: 10.5px;
+    min-width: 68px;
+  }
+  .beacon-periscope {
+    width: 104px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .beacon-canvas {
+    width: 96px;
+    height: 72px;
+  }
+  .beacon-peri-head {
+    font-size: 8.5px;
+  }
+  .beacon-recall-btn {
+    font-size: 8px;
+    padding: 1px 3px;
+  }
+  .beacon-status {
+    font-size: 8.5px;
+  }
+  .beacon-remote-pill {
+    font-size: 9.5px;
+    padding: 2px 7px;
+    max-width: 158px;
+  }
+  .micro-telemetry-pill {
+    font-size: 10px;
+    padding: 2px 7px;
   }
   .hud-btn {
     padding: 5px 8px;
@@ -1343,6 +1430,7 @@ body {
 
 /* ===== Hide gameplay HUD & touch controls cleanly during ENDING spectacle ===== */
 .ending-active .hud-top,
+.ending-active .micro-telemetry-pill,
 .ending-active .toast-banner,
 .ending-active .dialogue-box,
 .ending-active .prompt-stack,

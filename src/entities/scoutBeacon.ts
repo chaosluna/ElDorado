@@ -1,0 +1,271 @@
+import { CellularGrid, PlanetRenderTheme } from '../planet/cellularGrid';
+import { isSolidForActor, Material, packABGR } from '../planet/materials';
+import { PlanetId, PlanetInstanceMeta, WorldToScreenFn } from '../planet/planetTypes';
+import { PlanetWorld } from '../planet/planetWorld';
+
+export const BEACON_VIEW_W = 64;
+export const BEACON_VIEW_H = 48;
+
+export type ScoutBeaconState = 'flying' | 'attached' | 'floating' | 'buried';
+
+export interface BeaconTelemetrySummary {
+  localStatus: string;
+  spaceTag: string;
+  alert: boolean;
+}
+
+const NO_STARS: never[] = [];
+
+export class ScoutBeacon {
+  public active = false;
+  public planetId: PlanetId | null = null;
+  public x = 0;
+  public y = 0;
+  public vx = 0;
+  public vy = 0;
+  public state: ScoutBeaconState = 'flying';
+  public cooldown = 0;
+  private bob = 0;
+
+  public reset(): void {
+    this.recall();
+    this.cooldown = 0;
+  }
+
+  public recall(): void {
+    this.active = false;
+    this.planetId = null;
+    this.vx = this.vy = this.bob = 0;
+    this.state = 'flying';
+  }
+
+  public tickCooldown(dt: number): void {
+    if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
+  }
+
+  public deploy(pid: PlanetId, ox: number, oy: number, angle: number, grid: CellularGrid): boolean {
+    if (this.cooldown > 0) return false;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    let sx = grid.wrapX(ox);
+    let sy = Math.max(2, Math.min(grid.height - 3, oy));
+    for (let d = 1; d <= 5; d++) {
+      const tx = grid.wrapX(ox + dx * d);
+      const ty = Math.max(2, Math.min(grid.height - 3, oy + dy * d));
+      if (this.scan(grid, Math.round(tx), Math.round(ty)).solid3) break;
+      sx = tx;
+      sy = ty;
+    }
+    this.active = true;
+    this.planetId = pid;
+    this.x = sx;
+    this.y = sy;
+    this.vx = dx * 136;
+    this.vy = dy * 136 - 20;
+    this.state = 'flying';
+    this.bob = 0;
+    return true;
+  }
+
+  public updateOnPlanet(dt: number, grid: CellularGrid, gravityScale: number): boolean {
+    this.tickCooldown(dt);
+    if (!this.active) return false;
+
+    if (this.state === 'flying') {
+      this.vy = Math.min(220, this.vy + 210 * gravityScale * dt);
+      const dx = this.vx * dt;
+      const dy = this.vy * dt;
+      const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
+      for (let s = 0; s < steps; s++) {
+        const nx = grid.wrapX(this.x + dx / steps);
+        const ny = this.y + dy / steps;
+        if (ny < 2 || ny > grid.height - 3) {
+          this.vx = this.vy = 0;
+          this.state = 'attached';
+          break;
+        }
+        const ix = Math.round(nx);
+        const iy = Math.round(ny);
+        const e = this.scan(grid, ix, iy);
+        if (e.lava) return this.melt();
+        if (e.solid3) {
+          this.vx = this.vy = 0;
+          this.state = 'attached';
+          break;
+        }
+        this.x = nx;
+        this.y = ny;
+        if (e.water >= 2) {
+          this.vx *= 0.25;
+          this.vy = 0;
+          this.state = 'floating';
+          break;
+        }
+      }
+      if (this.state === 'flying') return false;
+    }
+
+    const ix = Math.round(this.x);
+    const iy = Math.round(this.y);
+    const e = this.scan(grid, ix, iy);
+    if (e.lava) return this.melt();
+    if (e.sand >= 5) {
+      this.state = 'buried';
+      this.vx = this.vy = 0;
+    } else if (e.water >= 2) {
+      this.state = 'floating';
+      this.bob += dt * 4.5;
+      if (grid.get(ix, iy - 1) === Material.WATER && !this.scan(grid, ix, iy - 1).solid3) {
+        this.y = Math.max(2, this.y - 18 * dt);
+      } else if (grid.get(ix, iy + 2) === Material.EMPTY) {
+        this.y = Math.min(grid.height - 3, this.y + 24 * dt);
+      }
+    } else if (!e.support) {
+      this.state = 'flying';
+      this.vx = 0;
+      this.vy = 10;
+    } else {
+      this.state = 'attached';
+    }
+    return false;
+  }
+
+  public evaluateTelemetry(
+    grid: CellularGrid,
+    meta: PlanetInstanceMeta,
+    heat: number,
+    elapsed: number
+  ): BeaconTelemetrySummary {
+    const ix = Math.round(this.x);
+    const iy = Math.round(this.y);
+    const e = this.scan(grid, ix, iy);
+    if (e.sand >= 5) this.state = 'buried';
+    else if (e.water >= 2 && this.state !== 'flying') this.state = 'floating';
+    else if (this.state === 'buried') this.state = e.support ? 'attached' : 'flying';
+
+    const out = (tag: string, local = tag, alert = false): BeaconTelemetrySummary => ({
+      localStatus: local,
+      spaceTag: `📡 ${tag}`,
+      alert,
+    });
+
+    const s = PlanetWorld.findNearestBox(grid, meta.sensors, this.x, this.y, 28);
+    if (s) {
+      const pct = Math.round(s.ratio * 100);
+      const txt = `${s.label ?? '感应皿'} ${pct}% (${s.count}/${s.threshold})`;
+      return s.active ? out('感应皿就绪', `✦ ${txt}`) : out(`感应皿 ${pct}%`, txt);
+    }
+
+    if (meta.planetId === 'hourglass') {
+      if (this.state === 'buried') return out(iy >= 184 ? '下殿已沙满' : '已埋没', '⚠ 已被流沙掩埋', true);
+      if (ix >= 530 && ix <= 660) {
+        let n = 0;
+        for (let y = 58; y <= 84; y += 6)
+          for (let x = 584; x <= 612; x += 7) if (grid.get(x, y) === Material.SAND) n++;
+        return out(n <= 1 ? '漏斗塔已显露' : '沙丘封锁中');
+      }
+      if (iy >= 186) return out(elapsed >= 52 ? '下殿沙升中' : '下殿畅通');
+    }
+
+    if (meta.planetId === 'comet') {
+      if (meta.extras.fissureMelted) return out('北裂隙已融通');
+      if (heat >= 0.65) return out('玄冰融化中');
+      if (this.nearMat(grid, ix, iy, Material.THICK_ICE, 14)) return out('玄冰封锁中');
+    }
+
+    if (this.state === 'buried') return out('已埋没', '⚠ 已被流沙掩埋', true);
+    if (this.state === 'floating') return out('水面漂浮');
+    const d = PlanetWorld.findNearestBox(grid, meta.doors, this.x, this.y, 26);
+    if (d) return out(d.open ? '光门已开启' : '光门闭合');
+    if (this.nearMat(grid, ix, iy, Material.LAVA, 16)) return out('邻近熔岩', '⚠ 邻近熔岩', true);
+    return out(this.state === 'flying' ? '定位中' : '信标在线');
+  }
+
+  public renderPeriscope(
+    buf32: Uint32Array,
+    grid: CellularGrid,
+    theme: PlanetRenderTheme,
+    tick: number,
+    progress: number
+  ): void {
+    grid.renderViewport(
+      buf32,
+      BEACON_VIEW_W,
+      BEACON_VIEW_H,
+      Math.round(this.x) - 32,
+      Math.round(this.y) - 24,
+      tick,
+      progress,
+      NO_STARS,
+      theme
+    );
+    const m = 24 * BEACON_VIEW_W + 32;
+    const b = (tick & 15) < 8;
+    buf32[m] =
+      this.state === 'buried'
+        ? packABGR(b ? 255 : 214, b ? 190 : 120, 64)
+        : packABGR(115, b ? 252 : 225, b ? 255 : 180);
+    buf32[m - 1] = buf32[m + 1] = buf32[m - BEACON_VIEW_W] = buf32[m + BEACON_VIEW_W] = packABGR(220, 236, 252);
+  }
+
+  public render(ctx: CanvasRenderingContext2D, w2s: WorldToScreenFn, tick: number): void {
+    if (!this.active) return;
+    const sp = w2s(this.x, this.y + (this.state === 'floating' ? Math.sin(this.bob) * 0.85 : 0));
+    if (!sp.visible) return;
+    const sx = Math.round(sp.sx);
+    const sy = Math.round(sp.sy);
+    const pt = (tick % 54) / 54;
+    if (pt < 0.72) {
+      ctx.strokeStyle = `rgba(${this.state === 'buried' ? '255,184,78' : '94,240,248'},${((1 - pt / 0.72) * 0.5).toFixed(2)})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2 + pt * 9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#334663';
+    ctx.fillRect(sx - 1, sy - 1, 3, 3);
+    ctx.fillStyle = '#d4e4f7';
+    ctx.fillRect(sx - 1, sy, 3, 1);
+    ctx.fillRect(sx, sy - 1, 1, 3);
+    const b = (tick & 20) < 12;
+    ctx.fillStyle = this.state === 'buried' ? (b ? '#ffbe55' : '#c96f24') : b ? '#69f0ae' : '#5ee6e6';
+    ctx.fillRect(sx, sy, 1, 1);
+    ctx.fillRect(sx, sy - 2, 1, 1);
+  }
+
+  private melt(): boolean {
+    this.recall();
+    this.cooldown = 2;
+    return true;
+  }
+
+  private scan(grid: CellularGrid, cx: number, cy: number) {
+    let solid3 = false;
+    let support = false;
+    let lava = false;
+    let sand = 0;
+    let water = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const m = grid.get(cx + dx, cy + dy);
+        const ax = Math.abs(dx);
+        const ay = Math.abs(dy);
+        if (m === Material.LAVA && ax + ay < 4) lava = true;
+        else if (m === Material.WATER) {
+          if (ax <= 1 && dy >= -1) water++;
+        } else if (isSolidForActor(m)) {
+          if (m === Material.SAND) sand++;
+          support = true;
+          if (ax <= 1 && ay <= 1) solid3 = true;
+        }
+      }
+    }
+    return { solid3, support, lava, sand, water };
+  }
+
+  private nearMat(grid: CellularGrid, cx: number, cy: number, target: Material, r: number): boolean {
+    for (let dy = -r; dy <= r; dy += 2)
+      for (let dx = -r; dx <= r; dx += 2) if (grid.get(cx + dx, cy + dy) === target) return true;
+    return false;
+  }
+}

@@ -582,6 +582,67 @@ export class SoundEngine {
     this.endingGain = null;
   }
 
+  /** Sonar ping for Scout Beacon deploy (upward) or recall (downward) */
+  public playBeaconChirp(deploy: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = deploy ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(deploy ? 560 : 840, t);
+    osc.frequency.exponentialRampToValueAtTime(deploy ? 1120 : 460, t + 0.09);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.13, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.11);
+  }
+
+  /** Sizzling thermal alarm when Scout Beacon melts in LAVA */
+  public playBeaconMeltdown(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    for (const f of [740, 520]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(170, t + 0.32);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1600, t);
+      lp.frequency.exponentialRampToValueAtTime(420, t + 0.32);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.12, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    }
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2200, t);
+      bp.frequency.exponentialRampToValueAtTime(700, t + 0.28);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, t);
+      ng.gain.linearRampToValueAtTime(0.15, t + 0.02);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.masterGain);
+      src.start(t, Math.random() * 0.5, 0.32);
+    }
+  }
+
   public playUiClick(soft = false): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;

@@ -7,6 +7,8 @@ export interface TouchSyncData {
   interactTouchLabel: string | null;
   dozeTouchLabel: string | null;
   lockedTargetShortName: string | null;
+  beaconActive: boolean;
+  beaconCooldown: boolean;
 }
 
 export class TouchControlsUI {
@@ -17,6 +19,7 @@ export class TouchControlsUI {
   private readonly rightZone: HTMLDivElement;
   private readonly rightKnob: HTMLDivElement;
   private readonly modeBtn: HTMLButtonElement;
+  private readonly beaconBtn: HTMLButtonElement;
   private readonly jumpBtn: HTMLButtonElement;
   private readonly interactBtn: HTMLButtonElement;
   private readonly dozeBtn: HTMLButtonElement;
@@ -36,6 +39,7 @@ export class TouchControlsUI {
   private lastInteractLabel: string | null | undefined = undefined;
   private lastDozeLabel: string | null | undefined = undefined;
   private lastLockedName: string | null | undefined = undefined;
+  private lastBeaconState = '';
 
   constructor(container: HTMLElement, input: InputManager) {
     this.input = input;
@@ -87,6 +91,11 @@ export class TouchControlsUI {
     this.modeBtn.className = 'touch-action-btn mode-vacuum';
     this.modeBtn.textContent = '吸 / 融冰';
 
+    this.beaconBtn = document.createElement('button');
+    this.beaconBtn.type = 'button';
+    this.beaconBtn.className = 'touch-action-btn beacon';
+    this.beaconBtn.textContent = '信标';
+
     this.lockBtn = document.createElement('button');
     this.lockBtn.type = 'button';
     this.lockBtn.className = 'touch-action-btn lock';
@@ -100,6 +109,7 @@ export class TouchControlsUI {
     btnGroup.append(
       this.interactBtn,
       this.dozeBtn,
+      this.beaconBtn,
       this.jumpBtn,
       this.modeBtn,
       this.lockBtn,
@@ -137,6 +147,7 @@ export class TouchControlsUI {
       this.leftLabel.textContent = inSpace ? '360° 惯性推进' : '▲ 顶推喷气';
       this.rightZone.style.display = inSpace ? 'none' : 'flex';
       this.modeBtn.style.display = inSpace ? 'none' : 'block';
+      this.beaconBtn.style.display = inSpace ? 'none' : 'block';
       this.jumpBtn.style.display = inSpace ? 'none' : 'block';
       this.lockBtn.classList.toggle('visible', inSpace);
       this.brakeBtn.classList.toggle('visible', inSpace);
@@ -186,6 +197,18 @@ export class TouchControlsUI {
         this.lockBtn.classList.remove('locked');
         this.brakeBtn.textContent = '惯性减速';
       }
+    }
+
+    const beaconKey = `${data.beaconActive ? 1 : 0}:${data.beaconCooldown ? 1 : 0}`;
+    if (beaconKey !== this.lastBeaconState) {
+      this.lastBeaconState = beaconKey;
+      this.beaconBtn.classList.toggle('deployed', data.beaconActive);
+      this.beaconBtn.classList.toggle('cooling', !data.beaconActive && data.beaconCooldown);
+      this.beaconBtn.textContent = data.beaconActive
+        ? '收回信标'
+        : data.beaconCooldown
+          ? '冷却中'
+          : '信标';
     }
   }
 
@@ -295,6 +318,17 @@ export class TouchControlsUI {
         e.preventDefault();
         e.stopPropagation();
         this.input.toggleGunMode();
+      },
+      { passive: false }
+    );
+
+    // Scout Beacon Toggle Button
+    this.beaconBtn.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.input.triggerBeacon();
       },
       { passive: false }
     );

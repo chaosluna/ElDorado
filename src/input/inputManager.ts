@@ -11,9 +11,11 @@ export interface InputSnapshot {
   effectiveGunMode: GunMode;
   interactPressed: boolean;
   dozePressed: boolean;
+  beaconPressed: boolean;
   brakeHeld: boolean;
   matchVelocityPressed: boolean;
   cycleTargetPressed: boolean;
+  touchRightActive: boolean;
 }
 
 export class InputManager {
@@ -24,6 +26,7 @@ export class InputManager {
   private jumpEdgeQueued = false;
   private interactEdgeQueued = false;
   private dozeEdgeQueued = false;
+  private beaconEdgeQueued = false;
   private matchVelocityEdgeQueued = false;
   private cycleTargetEdgeQueued = false;
 
@@ -148,6 +151,10 @@ export class InputManager {
     this.dozeEdgeQueued = true;
   }
 
+  public triggerBeacon(): void {
+    this.beaconEdgeQueued = true;
+  }
+
   public triggerCycleTarget(): void {
     this.cycleTargetEdgeQueued = true;
   }
@@ -159,6 +166,30 @@ export class InputManager {
 
   public getCurrentAimAngle(): number {
     return this.lastAimAngle;
+  }
+
+  public getMouseScreenPos(): { sx: number; sy: number; clientX: number; clientY: number } | null {
+    if (this.isTouchDevice || !this.mouseHasMoved) return null;
+    const rect = this.canvasRect;
+    const canvasX = ((this.mouseClientX - rect.left) / rect.width) * this.canvas.width;
+    const canvasY = ((this.mouseClientY - rect.top) / rect.height) * this.canvas.height;
+    const sx = ((canvasX - this.viewRect.x) / Math.max(1, this.viewRect.w)) * this.viewRect.internalW;
+    const sy = ((canvasY - this.viewRect.y) / Math.max(1, this.viewRect.h)) * this.viewRect.internalH;
+    if (sx < 0 || sx > this.viewRect.internalW || sy < 0 || sy > this.viewRect.internalH) {
+      return null;
+    }
+    return { sx, sy, clientX: this.mouseClientX, clientY: this.mouseClientY };
+  }
+
+  public internalToClient(sx: number, sy: number): { clientX: number; clientY: number } {
+    const canvasX = this.viewRect.x + (sx / Math.max(1, this.viewRect.internalW)) * this.viewRect.w;
+    const canvasY = this.viewRect.y + (sy / Math.max(1, this.viewRect.internalH)) * this.viewRect.h;
+    const cw = Math.max(1, this.canvas.width);
+    const ch = Math.max(1, this.canvas.height);
+    return {
+      clientX: this.canvasRect.left + (canvasX / cw) * this.canvasRect.width,
+      clientY: this.canvasRect.top + (canvasY / ch) * this.canvasRect.height,
+    };
   }
 
   public clearTransient(): void {
@@ -176,6 +207,7 @@ export class InputManager {
     this.jumpEdgeQueued = false;
     this.interactEdgeQueued = false;
     this.dozeEdgeQueued = false;
+    this.beaconEdgeQueued = false;
     this.matchVelocityEdgeQueued = false;
     this.cycleTargetEdgeQueued = false;
   }
@@ -185,6 +217,7 @@ export class InputManager {
       this.jumpEdgeQueued = false;
       this.interactEdgeQueued = false;
       this.dozeEdgeQueued = false;
+      this.beaconEdgeQueued = false;
       this.matchVelocityEdgeQueued = false;
       this.cycleTargetEdgeQueued = false;
       return {
@@ -198,9 +231,11 @@ export class InputManager {
         effectiveGunMode: this.gunMode,
         interactPressed: false,
         dozePressed: false,
+        beaconPressed: false,
         brakeHeld: false,
         matchVelocityPressed: false,
         cycleTargetPressed: false,
+        touchRightActive: false,
       };
     }
 
@@ -238,6 +273,9 @@ export class InputManager {
 
     const dozePressed = this.dozeEdgeQueued;
     this.dozeEdgeQueued = false;
+
+    const beaconPressed = this.beaconEdgeQueued;
+    this.beaconEdgeQueued = false;
 
     const matchVelocityPressed = this.matchVelocityEdgeQueued;
     this.matchVelocityEdgeQueued = false;
@@ -294,9 +332,11 @@ export class InputManager {
       effectiveGunMode,
       interactPressed,
       dozePressed,
+      beaconPressed,
       brakeHeld,
       matchVelocityPressed,
       cycleTargetPressed,
+      touchRightActive: this.touchRightActive,
     };
   }
 
@@ -405,6 +445,9 @@ export class InputManager {
       }
       if (e.code === 'KeyC' && !e.repeat) {
         this.dozeEdgeQueued = true;
+      }
+      if (e.code === 'KeyB' && !e.repeat) {
+        this.beaconEdgeQueued = true;
       }
       if (e.code === 'KeyT' && !e.repeat) {
         this.cycleTargetEdgeQueued = true;

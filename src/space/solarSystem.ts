@@ -12,6 +12,12 @@ export interface PlanetExploreBadge {
 
 export type PlanetExploreBadgeMap = Partial<Record<PlanetBody['id'], PlanetExploreBadge>>;
 
+export interface PlanetBeaconBadge {
+  planetId: PlanetBody['id'];
+  text: string;
+  alert?: boolean;
+}
+
 export interface OrbitStatePoint {
   x: number;
   y: number;
@@ -322,7 +328,8 @@ export class SolarSystem {
     shipY: number,
     shipVx: number,
     shipVy: number,
-    exploreBadges?: PlanetExploreBadgeMap
+    exploreBadges?: PlanetExploreBadgeMap,
+    beaconBadge?: PlanetBeaconBadge | null
   ): void {
     this.lastClickTargets.length = 0;
 
@@ -629,6 +636,21 @@ export class SolarSystem {
           ctx.fillStyle = '#ffd880';
           ctx.fillText(`${Math.round(dist)}m · Δv ${relV.toFixed(1)}`, px, py + p.radius + 15);
         }
+        if (beaconBadge && beaconBadge.planetId === p.id) {
+          const by = py + p.radius + (isLocked ? 27 : 15);
+          this.drawTagPill(
+            ctx,
+            px,
+            by,
+            beaconBadge.text,
+            'bold 7.5px sans-serif',
+            12,
+            beaconBadge.alert ? 'rgba(48, 26, 12, 0.9)' : 'rgba(8, 28, 42, 0.9)',
+            beaconBadge.alert ? 'rgba(255, 180, 76, 0.85)' : 'rgba(94, 240, 245, 0.82)',
+            beaconBadge.alert ? '#ffe2a6' : '#a6fbff',
+            0.95
+          );
+        }
       } else {
         // Off-screen edge directional waypoint for ALL 4 bodies!
         const dx = px - halfW;
@@ -676,6 +698,7 @@ export class SolarSystem {
         const labelX = Math.max(40, Math.min(viewW - 40, ix - Math.cos(ang) * 16));
         const labelY = Math.max(edgeMinY + 6, Math.min(edgeMaxY - 4, iy - Math.sin(ang) * 14));
         const statusGlyph = badgeInfo ? (badgeInfo.completed ? ' ✓' : ' ✦') : '';
+        const hasBeaconHere = beaconBadge?.planetId === p.id;
         const labelText = `${isLocked ? '◎ ' : ''}${p.shortName}${statusGlyph} ${Math.round(dist)}m`;
         this.drawTagPill(
           ctx,
@@ -689,6 +712,21 @@ export class SolarSystem {
           isLocked ? '#b8fbff' : '#e6f0ff',
           isLocked ? 1.2 : 0.8
         );
+        if (hasBeaconHere && beaconBadge) {
+          const subY = labelY + (labelY > viewH - 46 ? -14 : 14);
+          this.drawTagPill(
+            ctx,
+            labelX,
+            subY,
+            beaconBadge.text,
+            'bold 7px sans-serif',
+            11,
+            beaconBadge.alert ? 'rgba(48, 26, 12, 0.92)' : 'rgba(8, 28, 42, 0.92)',
+            beaconBadge.alert ? 'rgba(255, 180, 76, 0.85)' : 'rgba(94, 240, 245, 0.82)',
+            beaconBadge.alert ? '#ffe2a6' : '#a6fbff',
+            0.9
+          );
+        }
       }
     }
   }

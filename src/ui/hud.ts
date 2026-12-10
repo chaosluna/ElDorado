@@ -1,4 +1,23 @@
 import { DialoguePayload, GameMode, GunMode, OxygenStatus, TIMELINE_WINDOWS } from '../core/types';
+import { BEACON_VIEW_H, BEACON_VIEW_W, ScoutBeaconState } from '../entities/scoutBeacon';
+import { TelemetryTone } from '../planet/planetWorld';
+
+export interface MicroTelemetryUIState {
+  text: string;
+  tone: TelemetryTone;
+  clientX: number;
+  clientY: number;
+  fading: boolean;
+  isTouch: boolean;
+}
+
+export interface HudBeaconState {
+  mode: 'hidden' | 'live' | 'remote';
+  state?: ScoutBeaconState;
+  statusText?: string;
+  remoteLabel?: string;
+  alert?: boolean;
+}
 
 export interface HudUpdateData {
   mode: GameMode;
@@ -24,6 +43,7 @@ export interface HudUpdateData {
   secondaryPrompt: string | null;
   spaceTelemetry: string | null;
   spaceMatching: boolean;
+  beacon: HudBeaconState;
 }
 
 export class HudUI {
@@ -53,6 +73,15 @@ export class HudUI {
   private readonly interactPromptEl: HTMLButtonElement;
   private readonly secondaryPromptEl: HTMLButtonElement;
   private readonly controlsFooter: HTMLDivElement;
+  private readonly microPill: HTMLDivElement;
+  private readonly periBox: HTMLDivElement;
+  private readonly periLed: HTMLSpanElement;
+  private readonly periTag: HTMLSpanElement;
+  private readonly periCtx: CanvasRenderingContext2D;
+  private readonly periImg: ImageData;
+  private readonly periBuf32: Uint32Array;
+  private readonly periStatus: HTMLDivElement;
+  private readonly remotePill: HTMLButtonElement;
 
   private toastTimer: number | null = null;
   private dialogueTimer: number | null = null;
@@ -79,6 +108,9 @@ export class HudUI {
   private lastControlsFooter = '';
   private lastSpaceTelemetry: string | null | undefined = undefined;
   private lastSpaceMatching: boolean | null = null;
+  private lastBeaconKey = '';
+  private lastMicroKey = '';
+  private lastMicroPos = '';
 
   constructor(
     container: HTMLElement,
@@ -89,6 +121,7 @@ export class HudUI {
       onResetLoop: () => void;
       onInteractClick: () => void;
       onSecondaryClick: () => void;
+      onRecallBeacon: () => void;
     }
   ) {
     const top = document.createElement('div');
@@ -219,7 +252,40 @@ export class HudUI {
     });
 
     actions.append(this.muteBtn, logBtn, resetBtn);
-    top.append(gauges, centerCol, actions);
+
+    // Top-right column: quick buttons + Scout Beacon Live Periscope / Remote Pill
+    const rightCol = mk('div', 'hud-right-col') as HTMLDivElement;
+
+    this.periBox = mk('div', 'beacon-periscope') as HTMLDivElement;
+    this.periBox.innerHTML =
+      `<div class="beacon-peri-head"><span class="beacon-peri-title"><span class="beacon-led"></span><span class="beacon-tag">LIVE</span></span><button type="button" class="beacon-recall-btn">[B] 收回</button></div>` +
+      `<canvas class="beacon-canvas" width="${BEACON_VIEW_W}" height="${BEACON_VIEW_H}"></canvas><div class="beacon-status"></div>`;
+    this.periLed = this.periBox.querySelector('.beacon-led') as HTMLSpanElement;
+    this.periTag = this.periBox.querySelector('.beacon-tag') as HTMLSpanElement;
+    this.periStatus = this.periBox.querySelector('.beacon-status') as HTMLDivElement;
+    this.periBox.querySelector('.beacon-recall-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onRecallBeacon();
+    });
+    const pCanvas = this.periBox.querySelector('.beacon-canvas') as HTMLCanvasElement;
+    const pCtx = pCanvas.getContext('2d', { alpha: false })!;
+    pCtx.imageSmoothingEnabled = false;
+    this.periCtx = pCtx;
+    this.periImg = pCtx.createImageData(BEACON_VIEW_W, BEACON_VIEW_H);
+    this.periBuf32 = new Uint32Array(this.periImg.data.buffer);
+
+    this.remotePill = document.createElement('button');
+    this.remotePill.type = 'button';
+    this.remotePill.className = 'beacon-remote-pill';
+    this.remotePill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onRecallBeacon();
+    });
+
+    rightCol.append(actions, this.periBox, this.remotePill);
+    top.append(gauges, centerCol, rightCol);
+
+    this.microPill = mk('div', 'micro-telemetry-pill') as HTMLDivElement;
 
     // Toast notification
     this.toastEl = document.createElement('div');
@@ -268,11 +334,50 @@ export class HudUI {
 
     container.append(
       top,
+      this.microPill,
       this.toastEl,
       this.dialogueBox,
       this.promptStack,
       this.controlsFooter
     );
+  }
+
+  public getPeriscopeBuffer(): { buf32: Uint32Array; flush: () => void } {
+    return { buf32: this.periBuf32, flush: () => this.periCtx.putImageData(this.periImg, 0, 0) };
+  }
+
+  /**
+   * Strict dirty-checked floating micro-telemetry label anchored ~14px above crosshair/mouse
+   * with viewport edge & bottom touch-zone anti-clipping.
+   */
+  public updateMicroTelemetry(s: MicroTelemetryUIState | null): void {
+    if (!s) {
+      if (this.lastMicroKey) {
+        this.lastMicroKey = '';
+        this.microPill.className = 'micro-telemetry-pill';
+      }
+      return;
+    }
+
+    const vw = window.visualViewport?.width ?? window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const padX = Math.min(vw * 0.42, Math.min(130, Math.max(58, s.text.length * 5.6 + 16)) + 8);
+    const minY = vh <= 460 ? 52 : 70;
+    const maxY = Math.max(minY + 12, vh - (s.isTouch ? 134 : 46));
+    const tx = Math.round(Math.max(padX, Math.min(vw - padX, s.clientX)));
+    const ty = Math.round(Math.max(minY, Math.min(maxY, s.clientY - 14)));
+
+    const key = `${s.tone}|${s.fading ? 1 : 0}|${s.text}`;
+    if (key !== this.lastMicroKey) {
+      this.lastMicroKey = key;
+      this.microPill.className = `micro-telemetry-pill visible tone-${s.tone}${s.fading ? ' fading' : ''}`;
+      this.microPill.textContent = s.text;
+    }
+    const pos = `${tx},${ty}`;
+    if (pos !== this.lastMicroPos) {
+      this.lastMicroPos = pos;
+      this.microPill.style.transform = `translate3d(${tx}px,${ty}px,0) translate(-50%,-100%)`;
+    }
   }
 
   public update(data: HudUpdateData): void {
@@ -441,10 +546,29 @@ export class HudUI {
 
     const footerText = inSpace
       ? 'WASD 惯性推进 · 左键点击天体/[T] 锁定目标 · Shift/Space/V 匹配相对速度 · E 着陆/扫描 · Tab 日志'
-      : 'A/D 移动 · W/Space 跳跃与喷气 · 左键吸沙/融冰 · 右键喷沙 · Q 切换模式 · E 交互 · C 打盹快进 · Tab 日志';
+      : 'A/D 移动 · W/Space 跳跃/喷气 · 左键吸沙/融冰 · 右键喷沙 · Q 切换 · B 探测信标 · E 交互 · C 打盹 · Tab 日志';
     if (footerText !== this.lastControlsFooter) {
       this.lastControlsFooter = footerText;
       this.controlsFooter.textContent = footerText;
+    }
+
+    // Scout Beacon Periscope / Remote Pill (strictly dirty-checked)
+    const b = data.beacon;
+    const bKey = `${b.mode}|${b.state ?? ''}|${b.statusText ?? ''}|${b.remoteLabel ?? ''}|${b.alert ? 1 : 0}`;
+    if (bKey !== this.lastBeaconKey) {
+      this.lastBeaconKey = bKey;
+      const live = b.mode === 'live';
+      const rem = b.mode === 'remote';
+      this.periBox.classList.toggle('visible', live);
+      this.periBox.classList.toggle('alert', live && Boolean(b.alert));
+      if (live) {
+        this.periTag.textContent = b.state === 'buried' ? 'BURIED' : b.state === 'floating' ? 'FLOAT' : 'LIVE';
+        this.periLed.className = `beacon-led${b.state === 'buried' || b.alert ? ' alert' : ''}`;
+        this.periStatus.textContent = b.statusText ?? '信号稳定';
+      }
+      this.remotePill.classList.toggle('visible', rem);
+      this.remotePill.classList.toggle('alert', rem && Boolean(b.alert));
+      if (rem && b.remoteLabel) this.remotePill.textContent = b.remoteLabel;
     }
   }
 

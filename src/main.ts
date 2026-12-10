@@ -5,12 +5,14 @@ import { ShipLog } from './core/shipLog';
 import { LAUNCH_CODE, LOOP_DURATION_SECONDS, OxygenStatus } from './core/types';
 import { Astronaut } from './entities/astronaut';
 import { SamplingGun } from './entities/samplingGun';
+import { BeaconTelemetrySummary, ScoutBeacon } from './entities/scoutBeacon';
 import { InputManager } from './input/inputManager';
 import { OxygenVent, PlanetId, PlanetInteractable } from './planet/planetTypes';
 import { PlanetWorld, VIEW_H, VIEW_W } from './planet/planetWorld';
 import { EndingScene } from './space/endingScene';
 import {
   COMET_MELT_HEAT_THRESHOLD,
+  PlanetBeaconBadge,
   PlanetBody,
   PlanetExploreBadgeMap,
   SolarSystem,
@@ -18,7 +20,7 @@ import {
 import { SpaceShip } from './space/spaceShip';
 import { EndgameConsoleModal } from './ui/endgameConsoleModal';
 import { EndingOverlayUI } from './ui/endingOverlay';
-import { HudUI } from './ui/hud';
+import { HudBeaconState, HudUI, MicroTelemetryUIState } from './ui/hud';
 import { KeypadModal } from './ui/keypadModal';
 import { LogModal } from './ui/logModal';
 import { TouchControlsUI } from './ui/touchControls';
@@ -43,6 +45,7 @@ class ElDoradoGame {
   private readonly planet: PlanetWorld;
   private readonly astronaut: Astronaut;
   private readonly gun: SamplingGun;
+  private readonly beacon: ScoutBeacon;
   private readonly solar: SolarSystem;
   private readonly ship: SpaceShip;
   private readonly endingScene: EndingScene;
@@ -68,6 +71,11 @@ class ElDoradoGame {
   private supernovaBoomPlayed = false;
   private wasUndergroundHomeworld = false;
   private wasCometPerihelion = false;
+  private beaconTelemetry: BeaconTelemetrySummary | null = null;
+  private remoteSyncAccum = 0;
+  private microTelemetryState: MicroTelemetryUIState | null = null;
+  private touchTelemetryFadeTimer = 0;
+  private wasTouchRightActive = false;
 
   private accumulator = 0;
   private lastTime = 0;
@@ -93,6 +101,7 @@ class ElDoradoGame {
     this.planet = new PlanetWorld();
     this.astronaut = new Astronaut(this.planet.meta.spawnX, this.planet.meta.spawnY);
     this.gun = new SamplingGun();
+    this.beacon = new ScoutBeacon();
     this.solar = new SolarSystem();
     this.ship = new SpaceShip();
     this.endingScene = new EndingScene();
@@ -163,6 +172,7 @@ class ElDoradoGame {
       },
       onInteractClick: () => this.input.triggerInteract(),
       onSecondaryClick: () => this.input.triggerDoze(),
+      onRecallBeacon: () => this.recallBeacon(true),
     });
 
     this.keypad = new KeypadModal(this.uiRoot, {
@@ -352,6 +362,11 @@ class ElDoradoGame {
     this.planet.resetForNewLoop();
     this.astronaut.reset(this.planet.meta.spawnX, this.planet.meta.spawnY);
     this.gun.reset();
+    this.beacon.reset();
+    this.beaconTelemetry = null;
+    this.remoteSyncAccum = 0;
+    this.ship.clearTrail();
+    this.clearMicroTelemetry();
     this.solar.reset();
     this.lockedPlanetId = null;
     this.activeOxygenVent = null;
@@ -380,6 +395,7 @@ class ElDoradoGame {
     this.resetInputAndTouches();
     this.sound.setSteamUpdraftActive(false);
     this.gun.clearAirborneOnPlanetSwap();
+    this.clearMicroTelemetry();
     this.activeOxygenVent = null;
     this.lastVentId = null;
 
@@ -389,7 +405,12 @@ class ElDoradoGame {
       this.ship.launchFrom(originBody);
       this.spaceCamX = this.ship.x;
       this.spaceCamY = this.ship.y;
+      this.remoteSyncAccum = 0;
+      if (this.beacon.active) {
+        this.syncRemoteBeaconTelemetry();
+      }
     } else {
+      this.ship.clearTrail();
       const destId: PlanetId = targetPlanetId ?? 'homeworld';
       this.planet.switchToPlanet(destId, this.state.loop.elapsed);
       const meta = this.planet.meta;
@@ -404,6 +425,10 @@ class ElDoradoGame {
       this.astronaut.oxygenStatus = def.hasAtmosphere ? 'surface' : 'vent';
       this.astronaut.fuel = 100;
       this.planet.snapCameraTo(this.astronaut.x, this.astronaut.y);
+
+      if (this.beacon.active) {
+        this.beacon.planetId === destId ? this.syncLocalBeacon(true) : this.syncRemoteBeaconTelemetry();
+      }
 
       if (destId === 'hourglass') {
         const winLabel = this.getHourglassWindowLabel();
@@ -502,6 +527,18 @@ class ElDoradoGame {
     // Keep solar system orbiting continuously during active loop
     if (!modalOpen && this.state.loop.phase === 'ACTIVE' && this.state.mode !== 'SUPERNOVA') {
       this.solar.update(dt);
+      // 1Hz lightweight remote patrol when Scout Beacon is deployed on another planet (or player is in SPACE)
+      if (
+        this.beacon.active &&
+        this.beacon.planetId &&
+        (this.state.mode === 'SPACE' || this.beacon.planetId !== this.planet.planetId)
+      ) {
+        this.remoteSyncAccum += dt;
+        if (this.remoteSyncAccum >= 1.0) {
+          this.remoteSyncAccum -= 1.0;
+          this.syncRemoteBeaconTelemetry();
+        }
+      }
     }
 
     if (this.state.mode === 'PLANET') {
@@ -523,6 +560,7 @@ class ElDoradoGame {
 
     if (modalOpen) {
       this.sound.setSteamUpdraftActive(false);
+      this.clearMicroTelemetry();
       return;
     }
 
@@ -637,6 +675,29 @@ class ElDoradoGame {
       this.sound.playIceMelt();
     }
 
+    // Scout Beacon deploy / recall ([B] or touch button)
+    if (snap.beaconPressed) {
+      if (this.beacon.active) {
+        this.recallBeacon(true);
+      } else {
+        const deployed = this.beacon.deploy(
+          def.id,
+          updatedShoulder.x,
+          updatedShoulder.y,
+          snap.aimAngle,
+          grid
+        );
+        if (!deployed) {
+          this.hud.showToast(`⚠ 探测信标熔毁冷却中（${this.beacon.cooldown.toFixed(1)}s）`);
+        } else {
+          this.sound.playBeaconChirp(true);
+          this.remoteSyncAccum = 0;
+          this.syncLocalBeacon(true);
+          this.hud.showToast('📡 已抛射探测信标（再次按 [B] 收回）');
+        }
+      }
+    }
+
     // Step cellular automata simulation + 10Hz mechanisms
     const ambientHeat = this.solar.getPlanetAmbientHeat(def.id);
     if (def.id === 'comet') {
@@ -696,6 +757,23 @@ class ElDoradoGame {
     // Camera smooth wrap-around follow
     this.planet.followCamera(this.astronaut.x, this.astronaut.y - 10, dt);
 
+    // Update Scout Beacon (local physics + 20Hz periscope)
+    if (this.beacon.active && this.beacon.planetId === def.id) {
+      if (this.beacon.updateOnPlanet(dt, grid, def.gravityScale)) {
+        this.sound.playBeaconMeltdown();
+        this.beaconTelemetry = null;
+        this.hud.showToast('🔥 探测信标触及熔岩已熔毁回收（冷却 2.0s）');
+      } else {
+        if (this.planet.animTick % 3 === 0) this.refreshLocalBeaconPeriscope();
+        if (this.planet.animTick % 6 === 0) this.syncLocalBeacon(false);
+      }
+    } else {
+      this.beacon.tickCooldown(dt);
+    }
+
+    // Update Hover / Aim Micro-Telemetry (10Hz sampling + touch 1.5s auto-fade)
+    this.updateMicroTelemetry(dt, updatedShoulder.x, updatedShoulder.y, snap.aimAngle, snap.touchRightActive);
+
     // Check nearby interactables
     this.currentInteractable = this.planet.findNearestInteractable(
       this.astronaut.x,
@@ -736,7 +814,14 @@ class ElDoradoGame {
 
   private updateSpaceMode(dt: number, modalOpen: boolean): void {
     const snap = this.input.sample(0, 0, modalOpen);
+    this.clearMicroTelemetry();
     if (modalOpen) return;
+
+    this.beacon.tickCooldown(dt);
+    if (snap.beaconPressed) {
+      if (this.beacon.active) this.recallBeacon(true);
+      else this.hud.showToast('太空模式下无法发射探测信标（着陆后按 [B] 部署）');
+    }
 
     if (snap.cycleTargetPressed) {
       this.cycleLockedTarget();
@@ -883,6 +968,11 @@ class ElDoradoGame {
 
     if (this.planet.planetId === 'comet') {
       this.wasCometPerihelion = newHeat >= COMET_MELT_HEAT_THRESHOLD;
+    }
+
+    // Also advance remote Scout Beacon planet idempotently on +30s doze!
+    if (this.beacon.active && this.beacon.planetId) {
+      this.beacon.planetId === this.planet.planetId ? this.syncLocalBeacon(true) : this.syncRemoteBeaconTelemetry();
     }
 
     // If fast-forward crossed 180s, trigger the normal supernova loop-end spectacle & reset
@@ -1190,6 +1280,127 @@ class ElDoradoGame {
     return { desktop, secondary, touch, touchDoze };
   }
 
+  private clearMicroTelemetry(): void {
+    this.microTelemetryState = null;
+    this.touchTelemetryFadeTimer = 0;
+    this.wasTouchRightActive = false;
+  }
+
+  private recallBeacon(withFeedback: boolean): void {
+    if (!this.beacon.active) return;
+    this.beacon.recall();
+    this.beaconTelemetry = null;
+    this.remoteSyncAccum = 0;
+    if (withFeedback) {
+      this.sound.playBeaconChirp(false);
+      this.hud.showToast('📡 已收回探测信标');
+    }
+  }
+
+  private syncLocalBeacon(drawPeriscope: boolean): void {
+    this.beaconTelemetry = this.beacon.evaluateTelemetry(
+      this.planet.grid,
+      this.planet.meta,
+      this.solar.getPlanetAmbientHeat(this.planet.planetId),
+      this.state.loop.elapsed
+    );
+    if (drawPeriscope) this.refreshLocalBeaconPeriscope();
+  }
+
+  private refreshLocalBeaconPeriscope(): void {
+    if (!this.beacon.active || this.beacon.planetId !== this.planet.planetId) return;
+    const peri = this.hud.getPeriscopeBuffer();
+    this.beacon.renderPeriscope(
+      peri.buf32,
+      this.planet.grid,
+      this.planet.def.theme,
+      this.planet.animTick,
+      this.state.loop.progress
+    );
+    peri.flush();
+  }
+
+  private syncRemoteBeaconTelemetry(): void {
+    if (!this.beacon.active || !this.beacon.planetId) return;
+    const pid = this.beacon.planetId;
+    const heat = this.solar.getPlanetAmbientHeat(pid);
+    const synced = this.planet.manager.syncPlanetToElapsed(pid, this.state.loop.elapsed, heat);
+    if (!synced) return;
+    this.beaconTelemetry = this.beacon.evaluateTelemetry(
+      synced.grid,
+      synced.meta,
+      heat,
+      this.state.loop.elapsed
+    );
+  }
+
+  private updateMicroTelemetry(
+    dt: number,
+    shoulderX: number,
+    shoulderY: number,
+    aimAngle: number,
+    touchRightActive: boolean
+  ): void {
+    const isTouch = this.input.isTouchDevice;
+
+    if (isTouch) {
+      if (touchRightActive) {
+        this.touchTelemetryFadeTimer = 1.5;
+      } else {
+        if (this.touchTelemetryFadeTimer > 0) {
+          this.touchTelemetryFadeTimer = Math.max(0, this.touchTelemetryFadeTimer - dt);
+          if (this.touchTelemetryFadeTimer <= 0) {
+            this.microTelemetryState = null;
+          } else if (this.microTelemetryState) {
+            this.microTelemetryState = {
+              ...this.microTelemetryState,
+              fading: this.touchTelemetryFadeTimer <= 0.35,
+            };
+          }
+        }
+        this.wasTouchRightActive = false;
+        return;
+      }
+    }
+
+    const justStartedTouch = isTouch && touchRightActive && !this.wasTouchRightActive;
+    this.wasTouchRightActive = isTouch && touchRightActive;
+
+    // Strict 10Hz sampling (every 6 frames) unless touch aiming just began
+    if (!justStartedTouch && this.planet.animTick % 6 !== 0) {
+      return;
+    }
+
+    const grid = this.planet.grid;
+    if (!isTouch) {
+      const mouse = this.input.getMouseScreenPos();
+      if (mouse) {
+        const mw = this.planet.screenToWorld(mouse.sx, mouse.sy);
+        const ms = this.planet.sampleMicroTelemetry(mw.wx, mw.wy);
+        if (ms) {
+          this.microTelemetryState = {
+            ...ms,
+            clientX: mouse.clientX,
+            clientY: mouse.clientY,
+            fading: false,
+            isTouch: false,
+          };
+          return;
+        }
+      }
+    }
+
+    const aimHit = this.gun.probeAimRay(grid, shoulderX, shoulderY, aimAngle);
+    const rs = this.planet.sampleMicroTelemetry(aimHit.wx, aimHit.wy);
+    if (rs) {
+      const sp = this.planet.worldToScreen(aimHit.wx, aimHit.wy);
+      const cl = this.input.internalToClient(sp.sx, sp.sy);
+      this.microTelemetryState = { ...rs, clientX: cl.clientX, clientY: cl.clientY, fading: false, isTouch };
+    } else {
+      this.microTelemetryState = null;
+    }
+  }
+
   private getSpaceTelemetry(): string | null {
     if (this.state.mode !== 'SPACE') return null;
     const locked = this.solar.getPlanetById(this.lockedPlanetId);
@@ -1221,6 +1432,28 @@ class ElDoradoGame {
       : null;
 
     const timelineKnowledge = this.log.getTimelineKnowledge();
+    const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
+
+    let hudBeacon: HudBeaconState = { mode: 'hidden' };
+    if (this.state.mode === 'PLANET' && this.beacon.active && this.beacon.planetId) {
+      if (this.beacon.planetId === this.planet.planetId) {
+        hudBeacon = {
+          mode: 'live',
+          state: this.beacon.state,
+          statusText: this.beaconTelemetry?.localStatus ?? '信号稳定',
+          alert: this.beaconTelemetry?.alert,
+        };
+      } else {
+        const remoteDef = this.planet.manager.getDefinition(this.beacon.planetId);
+        const remoteName = remoteDef ? remoteDef.shortName : this.beacon.planetId;
+        const tag = this.beaconTelemetry?.spaceTag ?? '📡 信标在线';
+        hudBeacon = {
+          mode: 'remote',
+          remoteLabel: `${remoteName} · ${tag.replace(/^📡\s*/, '')}`,
+          alert: this.beaconTelemetry?.alert,
+        };
+      }
+    }
 
     this.hud.update({
       mode: this.state.mode,
@@ -1246,7 +1479,12 @@ class ElDoradoGame {
       secondaryPrompt: labels.secondary,
       spaceTelemetry: this.getSpaceTelemetry(),
       spaceMatching: inSpace && this.ship.isMatchingVelocity,
+      beacon: hudBeacon,
     });
+
+    this.hud.updateMicroTelemetry(
+      this.state.mode === 'PLANET' && !modalOpen ? this.microTelemetryState : null
+    );
 
     this.touchUI.sync({
       mode: this.state.mode,
@@ -1254,6 +1492,8 @@ class ElDoradoGame {
       interactTouchLabel: labels.touch,
       dozeTouchLabel: labels.touchDoze,
       lockedTargetShortName: lockedPlanet ? lockedPlanet.shortName : null,
+      beaconActive: this.beacon.active,
+      beaconCooldown: this.beacon.cooldown > 0,
     });
   }
 
@@ -1365,6 +1605,13 @@ class ElDoradoGame {
           shoulder.y,
           aimAngle
         );
+        if (this.beacon.active && this.beacon.planetId === this.planet.planetId) {
+          this.beacon.render(
+            offCtx,
+            (wx, wy) => this.planet.worldToScreen(wx, wy),
+            this.planet.animTick
+          );
+        }
       }
     );
 
@@ -1389,6 +1636,14 @@ class ElDoradoGame {
     const logicalH = ch / scale;
 
     const lockedPlanet = this.solar.getPlanetById(this.lockedPlanetId);
+    const beaconBadge: PlanetBeaconBadge | null =
+      this.beacon.active && this.beacon.planetId && this.beaconTelemetry
+        ? {
+            planetId: this.beacon.planetId,
+            text: this.beaconTelemetry.spaceTag,
+            alert: this.beaconTelemetry.alert,
+          }
+        : null;
 
     ctx.save();
     ctx.scale(scale, scale);
@@ -1405,9 +1660,10 @@ class ElDoradoGame {
       this.ship.y,
       this.ship.vx,
       this.ship.vy,
-      this.exploreBadges
+      this.exploreBadges,
+      beaconBadge
     );
-    this.ship.render(ctx, logicalW, logicalH, this.spaceCamX, this.spaceCamY, lockedPlanet);
+    this.ship.render(ctx, logicalW, logicalH, this.spaceCamX, this.spaceCamY, lockedPlanet, this.solar);
     ctx.restore();
   }
 }

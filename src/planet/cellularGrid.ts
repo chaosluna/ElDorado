@@ -842,7 +842,7 @@ export class CellularGrid {
     const botG = theme.skyBotRGB[1] + danger * theme.skyDangerBotDeltaRGB[1];
     const botB = theme.skyBotRGB[2] + danger * theme.skyDangerBotDeltaRGB[2];
 
-    if (!this.skyRowBuf || this.skyRowBuf.length !== viewH) {
+    if (!this.skyRowBuf || this.skyRowBuf.length < viewH) {
       this.skyRowBuf = new Uint32Array(viewH);
     }
     const skyRow = this.skyRowBuf;

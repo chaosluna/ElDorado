@@ -140,6 +140,45 @@ export class PlanetManager {
   }
 
   /**
+   * Idempotently advances a cached planet's macroscopic state to `elapsedSec` without double-injecting.
+   * Used for lightweight 1Hz / +30s-doze remote telemetry when the Scout Beacon is deployed on another planet.
+   */
+  public syncPlanetToElapsed(
+    id: PlanetId,
+    elapsedSec: number,
+    ambientHeat = 0
+  ): ActivePlanetState | null {
+    const entry = this.cache.get(id);
+    if (!entry || !entry.visitedInCurrentLoop) return null;
+
+    if (entry.def.injectTimeSlice && elapsedSec > entry.lastSyncedElapsed + 0.25) {
+      entry.def.injectTimeSlice(
+        entry.liveGrid,
+        entry.liveMeta,
+        elapsedSec,
+        entry.lastSyncedElapsed
+      );
+      entry.lastSyncedElapsed = elapsedSec;
+      if (ambientHeat >= 0.65 && id === 'comet') {
+        for (let i = 0; i < 4; i++) {
+          entry.liveGrid.step(ambientHeat);
+        }
+      }
+      if (entry.liveMeta.sensors.length > 0) {
+        evaluateMechanisms(entry.liveGrid, entry.liveMeta.sensors, entry.liveMeta.doors, false);
+      }
+    }
+
+    return {
+      def: entry.def,
+      grid: entry.liveGrid,
+      meta: entry.liveMeta,
+      visitedInCurrentLoop: entry.visitedInCurrentLoop,
+      lastSyncedElapsed: entry.lastSyncedElapsed,
+    };
+  }
+
+  /**
    * Marks all planets for clean binary snapshot restoration on a new 180s loop and resets Homeworld immediately.
    */
   public resetAllForNewLoop(): ActivePlanetState {

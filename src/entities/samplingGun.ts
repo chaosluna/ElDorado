@@ -35,7 +35,15 @@ export interface GunFrameEvents {
   meltedIce: number;
 }
 
+export interface AimProbeHit {
+  wx: number;
+  wy: number;
+  material: Material;
+  hit: boolean;
+}
+
 export class SamplingGun {
+  public static readonly MAX_RANGE = 48;
   public readonly maxSand = 800;
   public sandStored = 60;
   public isFiring = false;
@@ -106,7 +114,7 @@ export class SamplingGun {
     const nozzleX = grid.wrapX(originX + dirX * 6);
     const nozzleY = originY + dirY * 6;
 
-    const maxRange = 48;
+    const maxRange = SamplingGun.MAX_RANGE;
     this.beamEndX = grid.wrapX(nozzleX + dirX * maxRange);
     this.beamEndY = nozzleY + dirY * maxRange;
 
@@ -406,6 +414,37 @@ export class SamplingGun {
         break;
       }
     }
+  }
+
+  public probeAimRay(
+    grid: CellularGrid,
+    originX: number,
+    originY: number,
+    aimAngle: number,
+    maxRange = SamplingGun.MAX_RANGE
+  ): AimProbeHit {
+    const dirX = Math.cos(aimAngle);
+    const dirY = Math.sin(aimAngle);
+    const nozzleX = originX + dirX * 6;
+    const nozzleY = originY + dirY * 6;
+
+    for (let dist = 2; dist <= maxRange; dist += 1) {
+      const wx = grid.wrapX(nozzleX + dirX * dist);
+      const wy = nozzleY + dirY * dist;
+      const iy = Math.floor(wy);
+      if (iy < 0 || iy >= grid.height) break;
+      const mat = grid.get(Math.floor(wx), iy);
+      if (mat !== Material.EMPTY && mat !== Material.STEAM && mat !== Material.FIRE) {
+        return { wx, wy, material: mat, hit: true };
+      }
+    }
+
+    return {
+      wx: grid.wrapX(nozzleX + dirX * maxRange),
+      wy: Math.max(0, Math.min(grid.height - 1, nozzleY + dirY * maxRange)),
+      material: Material.EMPTY,
+      hit: false,
+    };
   }
 
   public render(

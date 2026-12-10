@@ -1,4 +1,5 @@
 import { CellularGrid, StarDot } from './cellularGrid';
+import { Material } from './materials';
 import {
   applyDoorToGrid,
   evaluateMechanisms,
@@ -8,6 +9,7 @@ import {
 import { PlanetManager } from './planetManager';
 import {
   OxygenVent,
+  PixelSensorRegion,
   PlanetDefinition,
   PlanetId,
   PlanetInstanceMeta,
@@ -16,6 +18,31 @@ import {
 
 export const VIEW_W = 320;
 export const VIEW_H = 180;
+
+export type TelemetryTone =
+  | 'sensor'
+  | 'sand'
+  | 'water'
+  | 'ice'
+  | 'thick-ice'
+  | 'basalt'
+  | 'lava'
+  | 'gate';
+
+export interface MicroTelemetrySample {
+  text: string;
+  tone: TelemetryTone;
+}
+
+const KEY_MATERIAL_TELEMETRY: Partial<Record<Material, MicroTelemetrySample>> = {
+  [Material.SAND]: { text: '金沙 · 可吸取 / 喷射筑堤', tone: 'sand' },
+  [Material.WATER]: { text: '液态水 · 遇熔岩凝桥生蒸汽', tone: 'water' },
+  [Material.THIN_ICE]: { text: '薄冰 · 采样枪可融化', tone: 'ice' },
+  [Material.THICK_ICE]: { text: '万年玄冰 · 需近星点恒星辐射', tone: 'thick-ice' },
+  [Material.BASALT]: { text: '玄武岩 · 水岩凝固桥体', tone: 'basalt' },
+  [Material.LAVA]: { text: '熔岩 · 遇水凝固生蒸汽', tone: 'lava' },
+  [Material.ANCIENT_GATE]: { text: '古代光门 · 需机关或雕像解封', tone: 'gate' },
+};
 
 export class PlanetWorld {
   public readonly manager: PlanetManager;
@@ -164,6 +191,44 @@ export class PlanetWorld {
       }
     }
     return best;
+  }
+
+  public findNearestSensor(wx: number, wy: number, maxDist = 16): PixelSensorRegion | null {
+    return PlanetWorld.findNearestBox(this.grid, this.meta.sensors, wx, wy, maxDist);
+  }
+
+  public static findNearestBox<T extends { x: number; y: number; w: number; h: number }>(
+    grid: CellularGrid,
+    items: T[],
+    wx: number,
+    wy: number,
+    maxDist: number
+  ): T | null {
+    let best: T | null = null;
+    let bestD2 = maxDist * maxDist;
+    for (const s of items) {
+      const dx = Math.max(0, Math.abs(grid.shortestDeltaX(s.x + s.w * 0.5, wx)) - s.w * 0.5);
+      const dy = Math.max(0, Math.abs(wy - (s.y + s.h * 0.5)) - s.h * 0.5);
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  public sampleMicroTelemetry(wx: number, wy: number): MicroTelemetrySample | null {
+    const sensor = this.findNearestSensor(wx, wy, 16);
+    if (sensor) {
+      return {
+        text: `${sensor.label ?? '感应皿'} · ${sensor.count} / ${sensor.threshold}${sensor.active ? ' ✓ 已激活' : ''}`,
+        tone: 'sensor',
+      };
+    }
+    const iy = Math.floor(wy);
+    if (iy < 0 || iy >= this.grid.height) return null;
+    return KEY_MATERIAL_TELEMETRY[this.grid.get(Math.floor(wx), iy)] ?? null;
   }
 
   public update(loopActive: boolean, loopElapsed: number, ambientHeat = 0): MechanismEvents | null {
