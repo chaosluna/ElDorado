@@ -1,3 +1,4 @@
+import { OxygenStatus } from '../core/types';
 import { CellularGrid } from '../planet/cellularGrid';
 import { Material } from '../planet/materials';
 
@@ -19,6 +20,12 @@ export interface AstronautInput {
   aimAngle: number;
 }
 
+export interface AstronautEnvironment {
+  hasSurfaceAtmo: boolean;
+  nearOxygenVent: boolean;
+  nearFuelSource: boolean;
+}
+
 export class Astronaut {
   public x: number;
   public y: number; // Bottom-center feet position
@@ -33,6 +40,7 @@ export class Astronaut {
   public readonly height = 14;
 
   public oxygen = 100;
+  public oxygenStatus: OxygenStatus = 'surface';
   public fuel = 100;
   public lavaExposure = 0;
 
@@ -55,6 +63,7 @@ export class Astronaut {
     this.inWater = false;
     this.jetpacking = false;
     this.oxygen = 100;
+    this.oxygenStatus = 'surface';
     this.fuel = 100;
     this.lavaExposure = 0;
     this.coyoteTimer = 0;
@@ -75,13 +84,14 @@ export class Astronaut {
     dt: number,
     grid: CellularGrid,
     input: AstronautInput,
-    nearOxygenSource: boolean,
-    loopActive: boolean
+    env: AstronautEnvironment
   ): string | null {
-    // Check medium at torso & feet
+    // Check medium at head, torso & feet
+    const headMat = grid.get(Math.floor(this.x), Math.floor(this.y - 12));
     const torsoMat = grid.get(Math.floor(this.x), Math.floor(this.y - 7));
     const feetMat = grid.get(Math.floor(this.x), Math.floor(this.y - 2));
     this.inWater = torsoMat === Material.WATER || feetMat === Material.WATER;
+    const submerged = headMat === Material.WATER || torsoMat === Material.WATER;
 
     // Lava hazard check
     if (torsoMat === Material.LAVA || feetMat === Material.LAVA) {
@@ -170,8 +180,8 @@ export class Astronaut {
           color: Math.random() < 0.45 ? '#fff3a8' : '#ff8c3a',
         });
       }
-    } else if (this.grounded || nearOxygenSource) {
-      const recharge = nearOxygenSource ? 68 : 28;
+    } else if (this.grounded || env.nearFuelSource || env.nearOxygenVent) {
+      const recharge = env.nearFuelSource ? 68 : env.nearOxygenVent ? 44 : 30;
       this.fuel = Math.min(100, this.fuel + recharge * dt);
     }
 
@@ -185,14 +195,24 @@ export class Astronaut {
     // Move vertically with pixel micro-stepping
     this.moveVertical(this.vy * dt, grid);
 
-    // Oxygen management
-    if (nearOxygenSource || !loopActive) {
-      this.oxygen = Math.min(100, this.oxygen + 36 * dt);
-    } else {
-      const drain = this.inWater ? 3.2 : 1.15;
-      this.oxygen = Math.max(0, this.oxygen - drain * dt);
+    // Oxygen management: Homeworld surface has breathable atmosphere; underground caves & underwater consume O2
+    if (submerged && !env.nearOxygenVent) {
+      this.oxygenStatus = 'water';
+      this.oxygen = Math.max(0, this.oxygen - 2.4 * dt);
       if (this.oxygen <= 0) {
-        return '宇航服氧气耗尽 — 记忆回溯至篝火';
+        return '水下屏息氧气耗尽 — 记忆回溯至篝火';
+      }
+    } else if (env.nearOxygenVent) {
+      this.oxygenStatus = 'vent';
+      this.oxygen = Math.min(100, this.oxygen + 42 * dt);
+    } else if (env.hasSurfaceAtmo) {
+      this.oxygenStatus = 'surface';
+      this.oxygen = Math.min(100, this.oxygen + 45 * dt);
+    } else {
+      this.oxygenStatus = 'underground';
+      this.oxygen = Math.max(0, this.oxygen - 1.35 * dt);
+      if (this.oxygen <= 0) {
+        return '地下洞穴氧气耗尽 — 记忆回溯至篝火';
       }
     }
 
@@ -212,13 +232,15 @@ export class Astronaut {
 
   private overlapsSolid(grid: CellularGrid, cx: number, bottomY: number): boolean {
     const left = Math.floor(cx - this.halfW);
-    const right = Math.floor(cx + this.halfW);
+    const right = Math.floor(cx + this.halfW - 0.01);
     const top = Math.floor(bottomY - this.height);
     const bottom = Math.floor(bottomY - 1);
 
     for (let py = top; py <= bottom; py++) {
-      if (grid.isSolid(left, py) || grid.isSolid(right, py) || grid.isSolid(cx, py)) {
-        return true;
+      for (let px = left; px <= right; px++) {
+        if (grid.isSolid(px, py)) {
+          return true;
+        }
       }
     }
     return false;

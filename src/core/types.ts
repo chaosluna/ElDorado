@@ -48,5 +48,7 @@ export interface TransitionState {
   swapped: boolean;
 }
 
+export type OxygenStatus = 'surface' | 'vent' | 'underground' | 'water' | 'space';
+
 export const LAUNCH_CODE = '7319';
-export const LOOP_DURATION_SECONDS = 150;
+export const LOOP_DURATION_SECONDS = 180;

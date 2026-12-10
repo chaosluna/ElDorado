@@ -37,6 +37,19 @@ export class TimeLoopManager {
     return this.remaining <= 0;
   }
 
+  /**
+   * Fast-forwards active loop time (e.g. dozing by campfire or ship cabin).
+   * Returns actual seconds advanced.
+   */
+  public fastForward(seconds: number): number {
+    if (this.phase !== 'ACTIVE' || seconds <= 0) return 0;
+    const actual = Math.min(seconds, Math.max(0, this.remaining - 10));
+    if (actual <= 0) return 0;
+    this.elapsed += actual;
+    this.remaining = Math.max(0, this.remaining - actual);
+    return actual;
+  }
+
   /** Normalized elapsed progress [0, 1] during ACTIVE loop (0 during PRELUDE). */
   public get progress(): number {
     if (this.phase !== 'ACTIVE') return 0;

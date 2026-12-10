@@ -3,6 +3,7 @@ import { ClueId } from '../core/types';
 export interface PlanetBody {
   id: 'homeworld' | 'hourglass' | 'comet' | 'hollow';
   name: string;
+  shortName: string;
   subtitle: string;
   orbitRx: number;
   orbitRy: number;
@@ -23,6 +24,13 @@ export interface PlanetBody {
   angle: number;
 }
 
+export interface SpaceWaypointHitbox {
+  planet: PlanetBody;
+  sx: number;
+  sy: number;
+  hitRadius: number;
+}
+
 interface SpaceStar {
   x: number;
   y: number;
@@ -33,6 +41,7 @@ interface SpaceStar {
 export class SolarSystem {
   public readonly planets: PlanetBody[];
   public orbitTime = 0;
+  public lastClickTargets: SpaceWaypointHitbox[] = [];
   private readonly stars: SpaceStar[];
 
   constructor() {
@@ -40,6 +49,7 @@ export class SolarSystem {
       {
         id: 'hourglass',
         name: '沙漏星',
+        shortName: '沙漏星',
         subtitle: '落沙掩埋地下神殿',
         orbitRx: 98,
         orbitRy: 98,
@@ -61,6 +71,7 @@ export class SolarSystem {
       {
         id: 'homeworld',
         name: '壁炉星（母星）',
+        shortName: '壁炉星',
         subtitle: '可再入大气层着陆',
         orbitRx: 158,
         orbitRy: 158,
@@ -81,6 +92,7 @@ export class SolarSystem {
       {
         id: 'hollow',
         name: '碎空星',
+        shortName: '碎空星',
         subtitle: '熔岩侵蚀与引力奇点',
         orbitRx: 222,
         orbitRy: 222,
@@ -102,6 +114,7 @@ export class SolarSystem {
       {
         id: 'comet',
         name: '冰彗星',
+        shortName: '冰彗星',
         subtitle: '椭圆轨道 · 近星融冰',
         orbitRx: 255,
         orbitRy: 118,
@@ -135,27 +148,46 @@ export class SolarSystem {
     return this.planets[1];
   }
 
+  public getPlanetById(id: PlanetBody['id'] | null): PlanetBody | null {
+    if (!id) return null;
+    return this.planets.find((p) => p.id === id) ?? null;
+  }
+
+  public pickPlanetAtLogical(lx: number, ly: number): PlanetBody | null {
+    let best: PlanetBody | null = null;
+    let bestD2 = Infinity;
+    for (const target of this.lastClickTargets) {
+      const dx = lx - target.sx;
+      const dy = ly - target.sy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= target.hitRadius * target.hitRadius && d2 < bestD2) {
+        bestD2 = d2;
+        best = target.planet;
+      }
+    }
+    return best;
+  }
+
   public update(dt: number): void {
     this.orbitTime += dt;
     for (const p of this.planets) {
-      const prevX = p.x;
-      const prevY = p.y;
       const a = p.initialAngle + p.angularSpeed * this.orbitTime;
       p.angle = a;
 
-      // Parametric ellipse with optional tilt rotation
-      const ex = Math.cos(a) * p.orbitRx;
-      const ey = Math.sin(a) * p.orbitRy;
+      // Parametric ellipse with optional tilt rotation & exact analytical orbital velocity
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const ex = ca * p.orbitRx;
+      const ey = sa * p.orbitRy;
+      const dex = -sa * p.orbitRx * p.angularSpeed;
+      const dey = ca * p.orbitRy * p.angularSpeed;
       const ct = Math.cos(p.orbitTilt);
       const st = Math.sin(p.orbitTilt);
 
       p.x = ex * ct - ey * st;
       p.y = ex * st + ey * ct;
-
-      if (dt > 0) {
-        p.vx = (p.x - prevX) / dt;
-        p.vy = (p.y - prevY) / dt;
-      }
+      p.vx = dex * ct - dey * st;
+      p.vy = dex * st + dey * ct;
     }
   }
 
@@ -177,8 +209,15 @@ export class SolarSystem {
     camX: number,
     camY: number,
     loopProgress: number,
-    nearestId: string | null
+    nearestId: string | null,
+    lockedId: PlanetBody['id'] | null,
+    shipX: number,
+    shipY: number,
+    shipVx: number,
+    shipVy: number
   ): void {
+    this.lastClickTargets.length = 0;
+
     // Deep space background
     ctx.fillStyle = '#050814';
     ctx.fillRect(0, 0, viewW, viewH);
@@ -197,9 +236,13 @@ export class SolarSystem {
     // Draw orbital guide paths
     ctx.save();
     for (const p of this.planets) {
-      ctx.strokeStyle =
-        p.id === 'homeworld' ? 'rgba(105, 226, 156, 0.22)' : 'rgba(130, 175, 225, 0.16)';
-      ctx.lineWidth = 1;
+      const isLocked = p.id === lockedId;
+      ctx.strokeStyle = isLocked
+        ? 'rgba(110, 245, 255, 0.42)'
+        : p.id === 'homeworld'
+          ? 'rgba(105, 226, 156, 0.22)'
+          : 'rgba(130, 175, 225, 0.16)';
+      ctx.lineWidth = isLocked ? 1.4 : 1;
       ctx.beginPath();
       const steps = 72;
       const ct = Math.cos(p.orbitTilt);
@@ -251,17 +294,29 @@ export class SolarSystem {
     ctx.arc(sunSX, sunSY, sunR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Draw planets
+    // Draw planets & track on-screen click targets
+    const edgePadX = 36;
+    const edgeMinY = 44;
+    const edgeMaxY = viewH - 30;
+    const halfW = viewW * 0.5;
+    const halfH = viewH * 0.5;
+
     for (const p of this.planets) {
       const px = toScreenX(p.x);
       const py = toScreenY(p.y);
+      const isLocked = p.id === lockedId;
+      const dist = Math.hypot(p.x - shipX, p.y - shipY);
+      const relV = Math.hypot(shipVx - p.vx, shipVy - p.vy);
+
+      // Register planet disc click hitbox
+      this.lastClickTargets.push({ planet: p, sx: px, sy: py, hitRadius: p.radius + 16 });
 
       // Comet icy tail pointing directly away from Sun
       if (p.id === 'comet') {
-        const dist = Math.hypot(p.x, p.y) || 1;
-        const awayX = p.x / dist;
-        const awayY = p.y / dist;
-        const tailLen = 28 + Math.max(0, 180 - dist) * 0.25;
+        const dSun = Math.hypot(p.x, p.y) || 1;
+        const awayX = p.x / dSun;
+        const awayY = p.y / dSun;
+        const tailLen = 28 + Math.max(0, 180 - dSun) * 0.25;
         const grad = ctx.createLinearGradient(px, py, px + awayX * tailLen, py + awayY * tailLen);
         grad.addColorStop(0, 'rgba(155, 245, 255, 0.65)');
         grad.addColorStop(1, 'rgba(120, 210, 255, 0)');
@@ -305,11 +360,111 @@ export class SolarSystem {
         ctx.stroke();
       }
 
-      // Crisp planet label
-      ctx.font = 'bold 10px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = nearestId === p.id ? '#fff4d2' : 'rgba(210, 228, 248, 0.85)';
-      ctx.fillText(p.name, px, py - p.radius - 7);
+      // Locked target corner reticle brackets
+      if (isLocked) {
+        const br = p.radius + 7 + Math.sin(this.orbitTime * 6) * 1.2;
+        const arm = 5;
+        ctx.strokeStyle = '#6ef2ff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        // Top-left
+        ctx.moveTo(px - br, py - br + arm);
+        ctx.lineTo(px - br, py - br);
+        ctx.lineTo(px - br + arm, py - br);
+        // Top-right
+        ctx.moveTo(px + br - arm, py - br);
+        ctx.lineTo(px + br, py - br);
+        ctx.lineTo(px + br, py - br + arm);
+        // Bottom-left
+        ctx.moveTo(px - br, py + br - arm);
+        ctx.lineTo(px - br, py + br);
+        ctx.lineTo(px - br + arm, py + br);
+        // Bottom-right
+        ctx.moveTo(px + br - arm, py + br);
+        ctx.lineTo(px + br, py + br);
+        ctx.lineTo(px + br, py + br - arm);
+        ctx.stroke();
+      }
+
+      // Crisp planet label & telemetry when on-screen
+      const onScreen = px >= 14 && px <= viewW - 14 && py >= 20 && py <= viewH - 14;
+      if (onScreen) {
+        ctx.font = 'bold 9.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isLocked ? '#74f7ff' : nearestId === p.id ? '#fff4d2' : 'rgba(210, 228, 248, 0.88)';
+        ctx.fillText(isLocked ? `◎ ${p.name}` : p.name, px, py - p.radius - 8);
+        if (isLocked) {
+          ctx.font = 'bold 8.5px monospace';
+          ctx.fillStyle = '#ffd880';
+          ctx.fillText(`${Math.round(dist)}m · Δv ${relV.toFixed(1)}`, px, py + p.radius + 15);
+        }
+      } else {
+        // Off-screen edge directional waypoint for ALL 4 bodies!
+        const dx = px - halfW;
+        const dy = py - halfH;
+        const ang = Math.atan2(dy, dx);
+        const maxDx = halfW - edgePadX;
+        const maxDyTop = halfH - edgeMinY;
+        const maxDyBot = edgeMaxY - halfH;
+
+        let t = Infinity;
+        if (Math.abs(dx) > 0.001) {
+          t = Math.min(t, Math.abs(maxDx / dx));
+        }
+        if (dy < -0.001) {
+          t = Math.min(t, Math.abs(maxDyTop / dy));
+        } else if (dy > 0.001) {
+          t = Math.min(t, Math.abs(maxDyBot / dy));
+        }
+        if (!Number.isFinite(t)) t = 0;
+
+        const ix = halfW + dx * t;
+        const iy = halfH + dy * t;
+
+        // Allow clicking edge indicator directly to lock onto this planet
+        this.lastClickTargets.push({ planet: p, sx: ix, sy: iy, hitRadius: 18 });
+
+        // Directional arrow pointing toward off-screen body
+        ctx.save();
+        ctx.translate(ix, iy);
+        ctx.rotate(ang);
+        ctx.fillStyle = isLocked ? '#6ef2ff' : p.colorCore;
+        ctx.strokeStyle = isLocked ? '#fff5c4' : 'rgba(5, 10, 22, 0.9)';
+        ctx.lineWidth = isLocked ? 1.5 : 1;
+        ctx.beginPath();
+        ctx.moveTo(8, 0);
+        ctx.lineTo(-4, -5);
+        ctx.lineTo(-2, 0);
+        ctx.lineTo(-4, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Compact readable pill slightly inward from arrow
+        const labelX = Math.max(40, Math.min(viewW - 40, ix - Math.cos(ang) * 16));
+        const labelY = Math.max(edgeMinY + 6, Math.min(edgeMaxY - 4, iy - Math.sin(ang) * 14));
+        const labelText = `${isLocked ? '◎ ' : ''}${p.shortName} ${Math.round(dist)}m`;
+
+        ctx.font = isLocked ? 'bold 8.5px sans-serif' : '8px sans-serif';
+        const tw = ctx.measureText(labelText).width;
+        const pw = tw + 8;
+        const ph = 13;
+
+        ctx.fillStyle = isLocked ? 'rgba(10, 32, 52, 0.92)' : 'rgba(7, 13, 26, 0.84)';
+        ctx.strokeStyle = isLocked ? '#6ef2ff' : p.colorCore;
+        ctx.lineWidth = isLocked ? 1.2 : 0.8;
+        ctx.beginPath();
+        ctx.roundRect(labelX - pw * 0.5, labelY - ph * 0.5, pw, ph, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = isLocked ? '#b8fbff' : '#e6f0ff';
+        ctx.fillText(labelText, labelX, labelY + 0.5);
+        ctx.textBaseline = 'alphabetic';
+      }
     }
   }
 

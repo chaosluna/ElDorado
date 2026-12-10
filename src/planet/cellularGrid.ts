@@ -15,6 +15,7 @@ export class CellularGrid {
   public readonly colorVar: Uint8Array;
   public readonly life: Uint8Array;
   private readonly stamp: Uint8Array;
+  private skyRowBuf: Uint32Array | null = null;
   private simTick = 0;
 
   constructor(width: number, height: number) {
@@ -259,65 +260,64 @@ export class CellularGrid {
     }
   }
 
+  private reactWaterWithNeighbor(nIdx: number, idx: number, x: number, curStamp: number): boolean {
+    const nm = this.cells[nIdx] as Material;
+    if (nm === Material.LAVA) {
+      this.cells[nIdx] = Material.BASALT;
+      this.life[nIdx] = 0;
+      this.stamp[nIdx] = curStamp;
+
+      this.cells[idx] = Material.STEAM;
+      this.life[idx] = 65 + ((x + this.simTick) & 31);
+      this.stamp[idx] = curStamp;
+      return true;
+    }
+    if (nm === Material.FIRE) {
+      this.cells[nIdx] = Material.STEAM;
+      this.life[nIdx] = 40;
+      this.stamp[nIdx] = curStamp;
+    }
+    return false;
+  }
+
   private checkWaterReactions(x: number, y: number, idx: number, curStamp: number): boolean {
     const w = this.width;
-    const neighbors = [
-      y * w + this.fastWrapX(x - 1),
-      y * w + this.fastWrapX(x + 1),
-      (y + 1) * w + x,
-      y > 0 ? (y - 1) * w + x : -1,
-    ];
+    const row = y * w;
+    if (this.reactWaterWithNeighbor(row + this.fastWrapX(x - 1), idx, x, curStamp)) return true;
+    if (this.reactWaterWithNeighbor(row + this.fastWrapX(x + 1), idx, x, curStamp)) return true;
+    if (this.reactWaterWithNeighbor((y + 1) * w + x, idx, x, curStamp)) return true;
+    if (y > 0 && this.reactWaterWithNeighbor((y - 1) * w + x, idx, x, curStamp)) return true;
+    return false;
+  }
 
-    for (const nIdx of neighbors) {
-      if (nIdx < 0) continue;
-      const nm = this.cells[nIdx] as Material;
-      if (nm === Material.LAVA) {
-        this.cells[nIdx] = Material.BASALT;
-        this.life[nIdx] = 0;
-        this.stamp[nIdx] = curStamp;
-
-        this.cells[idx] = Material.STEAM;
-        this.life[idx] = 65 + ((x + this.simTick) & 31);
-        this.stamp[idx] = curStamp;
-        return true;
-      }
-      if (nm === Material.FIRE) {
-        this.cells[nIdx] = Material.STEAM;
-        this.life[nIdx] = 40;
-        this.stamp[nIdx] = curStamp;
-      }
+  private reactLavaWithNeighbor(nIdx: number, idx: number, curStamp: number): boolean {
+    const nm = this.cells[nIdx] as Material;
+    if (nm === Material.WATER) {
+      this.cells[idx] = Material.BASALT;
+      this.life[idx] = 0;
+      this.stamp[idx] = curStamp;
+      this.cells[nIdx] = Material.STEAM;
+      this.life[nIdx] = 75;
+      this.stamp[nIdx] = curStamp;
+      return true;
+    }
+    if (nm === Material.THIN_ICE) {
+      this.cells[nIdx] = Material.WATER;
+      this.life[nIdx] = 0;
+      this.stamp[nIdx] = curStamp;
     }
     return false;
   }
 
   private updateLava(x: number, y: number, idx: number, curStamp: number): void {
     const w = this.width;
-    const neighbors = [
-      y * w + this.fastWrapX(x - 1),
-      y * w + this.fastWrapX(x + 1),
-      (y + 1) * w + x,
-      y > 0 ? (y - 1) * w + x : -1,
-    ];
+    const row = y * w;
 
-    // Phase transitions with adjacent WATER or THIN_ICE
-    for (const nIdx of neighbors) {
-      if (nIdx < 0) continue;
-      const nm = this.cells[nIdx] as Material;
-      if (nm === Material.WATER) {
-        this.cells[idx] = Material.BASALT;
-        this.life[idx] = 0;
-        this.stamp[idx] = curStamp;
-        this.cells[nIdx] = Material.STEAM;
-        this.life[nIdx] = 75;
-        this.stamp[nIdx] = curStamp;
-        return;
-      }
-      if (nm === Material.THIN_ICE) {
-        this.cells[nIdx] = Material.WATER;
-        this.life[nIdx] = 0;
-        this.stamp[nIdx] = curStamp;
-      }
-    }
+    // Phase transitions with adjacent WATER or THIN_ICE (unrolled, zero GC allocations)
+    if (this.reactLavaWithNeighbor(row + this.fastWrapX(x - 1), idx, curStamp)) return;
+    if (this.reactLavaWithNeighbor(row + this.fastWrapX(x + 1), idx, curStamp)) return;
+    if (this.reactLavaWithNeighbor((y + 1) * w + x, idx, curStamp)) return;
+    if (y > 0 && this.reactLavaWithNeighbor((y - 1) * w + x, idx, curStamp)) return;
 
     // Occasional glowing lava ember rising into open air
     if (y > 0 && ((this.simTick + x * 17 + y * 13) & 127) === 0) {
@@ -424,8 +424,11 @@ export class CellularGrid {
     const botG = 40 + danger * 24;
     const botB = 72 - danger * 36;
 
-    // Precompute sky row colors
-    const skyRow = new Uint32Array(viewH);
+    // Precompute sky row colors into reusable buffer (zero per-frame allocation)
+    if (!this.skyRowBuf || this.skyRowBuf.length !== viewH) {
+      this.skyRowBuf = new Uint32Array(viewH);
+    }
+    const skyRow = this.skyRowBuf;
     for (let sy = 0; sy < viewH; sy++) {
       const t = sy / viewH;
       const r = (topR + (botR - topR) * t) | 0;

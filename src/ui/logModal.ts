@@ -74,12 +74,20 @@ export class LogModal {
 
     this.body.innerHTML = '';
 
+    const codeStatus = !this.log.launchCodeKnown
+      ? '尚未查明'
+      : !this.log.hasLinkedStatue
+        ? '已掌握（需先激活记忆雕像）'
+        : this.log.shipUnlocked || this.log.loopCount > 1
+          ? '已解锁（可直接起飞）'
+          : '已掌握（前往飞船输入即可解锁）';
+
     const stats = document.createElement('div');
     stats.className = 'log-stats';
     stats.innerHTML = `
       <span class="log-stat-chip">已发现线索：${this.log.getDiscoveredCount()} / ${this.log.getTotalCount()}</span>
       <span class="log-stat-chip">当前循环：#${this.log.loopCount}</span>
-      <span class="log-stat-chip">发射密码：${this.log.launchCodeKnown ? '已掌握（可直接起飞）' : '尚未查明'}</span>
+      <span class="log-stat-chip">发射权限：${codeStatus}</span>
     `;
     this.body.append(stats);
 

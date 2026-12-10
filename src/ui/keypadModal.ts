@@ -8,6 +8,8 @@ export class KeypadModal {
 
   private entered = '';
   private openFlag = false;
+  private isSubmitting = false;
+  private pendingTimer: number | null = null;
   private onSuccess: () => void;
   private onClose: () => void;
 
@@ -109,6 +111,7 @@ export class KeypadModal {
   }
 
   public open(codeKnown: boolean): void {
+    this.clearPendingTimer();
     this.entered = '';
     this.openFlag = true;
     this.display.className = 'keypad-display';
@@ -126,14 +129,23 @@ export class KeypadModal {
   }
 
   public close(): void {
+    this.clearPendingTimer();
     if (!this.openFlag) return;
     this.openFlag = false;
     this.backdrop.classList.remove('visible');
     this.onClose();
   }
 
+  private clearPendingTimer(): void {
+    if (this.pendingTimer !== null) {
+      window.clearTimeout(this.pendingTimer);
+      this.pendingTimer = null;
+    }
+    this.isSubmitting = false;
+  }
+
   private appendDigit(d: string): void {
-    if (this.entered.length >= 4) return;
+    if (!this.openFlag || this.isSubmitting || this.entered.length >= 4) return;
     this.entered += d;
     this.display.className = 'keypad-display';
     this.renderDisplay();
@@ -143,22 +155,34 @@ export class KeypadModal {
   }
 
   private clear(): void {
+    if (!this.openFlag) return;
+    this.clearPendingTimer();
     this.entered = '';
     this.display.className = 'keypad-display';
     this.renderDisplay();
   }
 
   private submit(): void {
+    if (!this.openFlag || this.isSubmitting) return;
+    this.clearPendingTimer();
+    this.isSubmitting = true;
+
     if (this.entered === LAUNCH_CODE) {
       this.display.className = 'keypad-display success';
       this.display.textContent = 'OK!!';
-      window.setTimeout(() => {
+      this.pendingTimer = window.setTimeout(() => {
+        this.pendingTimer = null;
+        this.isSubmitting = false;
+        if (!this.openFlag) return;
         this.close();
         this.onSuccess();
       }, 260);
     } else {
       this.display.className = 'keypad-display error';
-      window.setTimeout(() => {
+      this.pendingTimer = window.setTimeout(() => {
+        this.pendingTimer = null;
+        this.isSubmitting = false;
+        if (!this.openFlag) return;
         this.entered = '';
         this.display.className = 'keypad-display';
         this.renderDisplay();

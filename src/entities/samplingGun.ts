@@ -22,12 +22,13 @@ interface Spark {
 }
 
 export class SamplingGun {
-  public readonly maxSand = 500;
-  public sandStored = 60;
+  public readonly maxSand = 900;
+  public sandStored = 30;
   public isFiring = false;
   public activeFireMode: GunMode = 'vacuum';
 
   private grains: FlyingGrain[] = [];
+  private flyingVacuumCount = 0;
   private sparks: Spark[] = [];
   private sprayAccum = 0;
   private beamEndX = 0;
@@ -36,8 +37,9 @@ export class SamplingGun {
   private fullWarnCooldown = 0;
 
   public reset(): void {
-    this.sandStored = 60;
+    this.sandStored = 30;
     this.grains = [];
+    this.flyingVacuumCount = 0;
     this.sparks = [];
     this.sprayAccum = 0;
     this.isFiring = false;
@@ -93,42 +95,67 @@ export class SamplingGun {
         const dist = Math.hypot(dx, dy);
         if (dist < 4 || g.life <= 0) {
           this.sandStored = Math.min(this.maxSand, this.sandStored + 1);
+          this.flyingVacuumCount = Math.max(0, this.flyingVacuumCount - 1);
           this.grains.splice(i, 1);
           continue;
         }
-        const speed = 150;
+        const speed = 155;
         g.x = grid.wrapX(g.x + (dx / dist) * speed * dt);
         g.y += (dy / dist) * speed * dt;
       } else {
-        // Spray grain follows parabolic arc & deposits into CellularGrid as SAND
+        // Spray grain follows parabolic arc with sub-pixel ray stepping (prevents tunneling through thin walls)
         g.vy += 175 * dt;
-        const nx = grid.wrapX(g.x + g.vx * dt);
-        const ny = g.y + g.vy * dt;
+        const totalDx = g.vx * dt;
+        const totalDy = g.vy * dt;
+        const steps = Math.max(1, Math.ceil(Math.max(Math.abs(totalDx), Math.abs(totalDy))));
+        const stepDx = totalDx / steps;
+        const stepDy = totalDy / steps;
 
-        const ix = Math.floor(nx);
-        const iy = Math.floor(ny);
+        let curX = g.x;
+        let curY = g.y;
+        let deposited = false;
+        let outOfBounds = false;
 
-        if (iy < 0 || iy >= grid.height - 1 || g.life <= 0) {
+        for (let s = 0; s < steps; s++) {
+          const nextX = grid.wrapX(curX + stepDx);
+          const nextY = curY + stepDy;
+          const ix = Math.floor(nextX);
+          const iy = Math.floor(nextY);
+
+          if (iy < 0 || iy >= grid.height - 1) {
+            outOfBounds = true;
+            break;
+          }
+
+          if (isSolidForActor(grid.get(ix, iy))) {
+            this.depositSandNear(grid, Math.floor(curX), Math.floor(curY), g.colorVar);
+            deposited = true;
+            break;
+          }
+
+          curX = nextX;
+          curY = nextY;
+        }
+
+        if (deposited) {
           this.grains.splice(i, 1);
           continue;
         }
 
-        const hitMat = grid.get(ix, iy);
-        if (isSolidForActor(hitMat)) {
-          // Deposit at previous empty position or nearby empty cell
-          const prevX = Math.floor(g.x);
-          const prevY = Math.floor(g.y);
-          if (grid.get(prevX, prevY) === Material.EMPTY || grid.get(prevX, prevY) === Material.WATER) {
-            grid.set(prevX, prevY, Material.SAND, g.colorVar);
-          } else if (grid.get(prevX, prevY - 1) === Material.EMPTY) {
-            grid.set(prevX, prevY - 1, Material.SAND, g.colorVar);
+        if (outOfBounds || g.life <= 0) {
+          const fx = Math.floor(curX);
+          const fy = Math.floor(curY);
+          if (fy >= 0 && fy < grid.height - 1) {
+            this.depositSandNear(grid, fx, fy, g.colorVar);
+          } else {
+            this.sandStored = Math.min(this.maxSand, this.sandStored + 1);
           }
           this.grains.splice(i, 1);
           continue;
         }
 
-        g.x = nx;
-        g.y = ny;
+        g.x = curX;
+        g.y = curY;
       }
     }
 
@@ -147,6 +174,32 @@ export class SamplingGun {
     return feedback;
   }
 
+  private canDepositSand(mat: Material): boolean {
+    return mat === Material.EMPTY || mat === Material.WATER || mat === Material.STEAM || mat === Material.FIRE;
+  }
+
+  /**
+   * Deposits sprayed sand at the nearest open cell (radius 0..3) so grains are conserved and never vanish.
+   */
+  private depositSandNear(grid: CellularGrid, cx: number, cy: number, colorVar: number): void {
+    for (let r = 0; r <= 3; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        const ty = cy + dy;
+        if (ty < 0 || ty >= grid.height - 1) continue;
+        for (let dx = -r; dx <= r; dx++) {
+          if (r > 0 && Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+          const tx = grid.wrapX(cx + dx);
+          if (this.canDepositSand(grid.get(tx, ty))) {
+            grid.set(tx, ty, Material.SAND, colorVar);
+            return;
+          }
+        }
+      }
+    }
+    // Fallback conservation: return grain to canister if completely embedded in solid stone
+    this.sandStored = Math.min(this.maxSand, this.sandStored + 1);
+  }
+
   private performVacuumAndMelt(
     grid: CellularGrid,
     nozzleX: number,
@@ -156,7 +209,7 @@ export class SamplingGun {
     maxRange: number
   ): string | null {
     let pulledCount = 0;
-    const maxPullPerFrame = 8;
+    const maxPullPerFrame = 10;
     let feedback: string | null = null;
 
     // March beam outward from nozzle
@@ -179,7 +232,7 @@ export class SamplingGun {
 
           // 1. Vacuum loose SAND only
           if (isVacuumable(mat)) {
-            if (this.sandStored + this.grains.filter((g) => g.kind === 'vacuum').length < this.maxSand) {
+            if (this.sandStored + this.flyingVacuumCount < this.maxSand) {
               if (pulledCount < maxPullPerFrame) {
                 const idx = grid.index(cx, cy);
                 const cv = grid.colorVar[idx];
@@ -193,6 +246,7 @@ export class SamplingGun {
                   colorVar: cv,
                   life: 0.45,
                 });
+                this.flyingVacuumCount += 1;
                 pulledCount += 1;
               }
             } else if (this.fullWarnCooldown <= 0) {

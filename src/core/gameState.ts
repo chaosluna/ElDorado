@@ -28,7 +28,7 @@ export class GameStateMachine {
   ) {
     this.log = log;
     this.loop = new TimeLoopManager(log.hasLinkedStatue);
-    this.shipUnlocked = log.launchCodeKnown && log.loopCount > 1;
+    this.shipUnlocked = log.shipUnlocked || (log.launchCodeKnown && log.loopCount > 1);
     this.onWorldReset = onWorldReset;
     this.onSwapWorld = onSwapWorld;
   }
@@ -111,8 +111,11 @@ export class GameStateMachine {
     this.transition = null;
     this.mode = 'PLANET';
     this.log.incrementLoop();
-    // Once the launch code is recorded in ShipLog, subsequent loops allow direct boarding!
-    this.shipUnlocked = this.log.launchCodeKnown;
+    // Once the launch code is recorded or ship was unlocked, subsequent loops allow direct boarding!
+    this.shipUnlocked = this.log.launchCodeKnown || this.log.shipUnlocked;
+    if (this.shipUnlocked) {
+      this.log.markShipUnlocked();
+    }
     this.loop.reset(this.log.hasLinkedStatue);
     this.onWorldReset();
   }

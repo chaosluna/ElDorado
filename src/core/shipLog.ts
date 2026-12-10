@@ -33,7 +33,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     title: '观测站密室 · 古代记忆雕像',
     lockedTitle: '观测站密室 · 古代遗物',
     description:
-      '雕像与你的记忆产生共振，太阳系 150 秒时间循环随之启动。每当恒星爆发超新星，世界物理将彻底重置，唯有日志中的线索得以跨越时间留存。',
+      '雕像与你的记忆产生共振，太阳系 180 秒时间循环随之启动。每当恒星爆发超新星，世界物理将彻底重置，唯有日志中的线索得以跨越时间留存。',
     keyClue: true,
   },
   {
@@ -81,12 +81,14 @@ export const CLUE_CATALOG: ClueDefinition[] = [
 interface PersistedShipLog {
   discovered: ClueId[];
   hasLinkedStatue: boolean;
+  shipUnlocked: boolean;
   loopCount: number;
 }
 
 export class ShipLog {
   private discovered = new Set<ClueId>();
   private hasLinkedStatueFlag = false;
+  private shipUnlockedFlag = false;
   private loopCounter = 1;
   private unread = false;
   private listeners = new Set<(newClue?: ClueDefinition) => void>();
@@ -127,6 +129,18 @@ export class ShipLog {
 
   public get hasLinkedStatue(): boolean {
     return this.hasLinkedStatueFlag;
+  }
+
+  public get shipUnlocked(): boolean {
+    return this.shipUnlockedFlag;
+  }
+
+  public markShipUnlocked(): void {
+    if (!this.shipUnlockedFlag) {
+      this.shipUnlockedFlag = true;
+      this.save();
+      this.emit();
+    }
   }
 
   public markStatueLinked(): void {
@@ -177,6 +191,7 @@ export class ShipLog {
     this.discovered.clear();
     this.discovered.add('campfire_wake');
     this.hasLinkedStatueFlag = false;
+    this.shipUnlockedFlag = false;
     this.loopCounter = 1;
     this.unread = false;
     this.save();
@@ -204,6 +219,9 @@ export class ShipLog {
       if (typeof parsed.hasLinkedStatue === 'boolean') {
         this.hasLinkedStatueFlag = parsed.hasLinkedStatue;
       }
+      if (typeof parsed.shipUnlocked === 'boolean') {
+        this.shipUnlockedFlag = parsed.shipUnlocked;
+      }
       if (typeof parsed.loopCount === 'number' && parsed.loopCount >= 1) {
         this.loopCounter = Math.floor(parsed.loopCount);
       }
@@ -217,6 +235,7 @@ export class ShipLog {
       const data: PersistedShipLog = {
         discovered: Array.from(this.discovered),
         hasLinkedStatue: this.hasLinkedStatueFlag,
+        shipUnlocked: this.shipUnlockedFlag,
         loopCount: this.loopCounter,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));

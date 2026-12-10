@@ -1,8 +1,9 @@
-import { DialoguePayload, GameMode, GunMode } from '../core/types';
+import { DialoguePayload, GameMode, GunMode, OxygenStatus } from '../core/types';
 
 export interface HudUpdateData {
   mode: GameMode;
   oxygen: number;
+  oxygenStatus: OxygenStatus;
   fuel: number;
   sand: number;
   maxSand: number;
@@ -13,29 +14,57 @@ export interface HudUpdateData {
   loopCount: number;
   hasUnreadLog: boolean;
   interactPrompt: string | null;
+  secondaryPrompt: string | null;
+  spaceTelemetry: string | null;
+  spaceMatching: boolean;
 }
 
 export class HudUI {
   private readonly o2Fill: HTMLDivElement;
   private readonly o2Val: HTMLSpanElement;
+  private readonly atmoBadge: HTMLDivElement;
   private readonly fuelFill: HTMLDivElement;
   private readonly fuelVal: HTMLSpanElement;
   private readonly sandRow: HTMLDivElement;
   private readonly sandFill: HTMLDivElement;
   private readonly sandVal: HTMLSpanElement;
   private readonly gunPill: HTMLButtonElement;
+  private readonly gunPillText: HTMLSpanElement;
   private readonly timerMain: HTMLDivElement;
   private readonly timerSub: HTMLDivElement;
+  private readonly spaceTelemetryEl: HTMLDivElement;
   private readonly unreadDot: HTMLSpanElement;
   private readonly toastEl: HTMLDivElement;
   private readonly dialogueBox: HTMLDivElement;
   private readonly dialogueSpeaker: HTMLSpanElement;
   private readonly dialogueText: HTMLDivElement;
+  private readonly promptStack: HTMLDivElement;
   private readonly interactPromptEl: HTMLButtonElement;
+  private readonly secondaryPromptEl: HTMLButtonElement;
   private readonly controlsFooter: HTMLDivElement;
 
   private toastTimer: number | null = null;
   private dialogueTimer: number | null = null;
+
+  // Value cache for dirty-checking (eliminates 60Hz DOM thrashing & innerHTML rewrites)
+  private lastO2Pct = -1;
+  private lastO2Low: boolean | null = null;
+  private lastAtmoKey = '';
+  private lastFuelPct = -1;
+  private lastFuelLow: boolean | null = null;
+  private lastInSpace: boolean | null = null;
+  private lastSand = -1;
+  private lastMaxSand = -1;
+  private lastGunMode: GunMode | null = null;
+  private lastTimerClass = '';
+  private lastTimerMain = '';
+  private lastTimerSub = '';
+  private lastUnreadLog: boolean | null = null;
+  private lastInteractPrompt: string | null | undefined = undefined;
+  private lastSecondaryPrompt: string | null | undefined = undefined;
+  private lastControlsFooter = '';
+  private lastSpaceTelemetry: string | null | undefined = undefined;
+  private lastSpaceMatching: boolean | null = null;
 
   constructor(
     container: HTMLElement,
@@ -44,6 +73,7 @@ export class HudUI {
       onOpenLog: () => void;
       onResetLoop: () => void;
       onInteractClick: () => void;
+      onSecondaryClick: () => void;
     }
   ) {
     const top = document.createElement('div');
@@ -57,6 +87,10 @@ export class HudUI {
     this.o2Fill = o2.fill;
     this.o2Val = o2.val;
 
+    this.atmoBadge = document.createElement('div');
+    this.atmoBadge.className = 'atmo-badge surface';
+    this.atmoBadge.textContent = '地表大气 · 自动供氧';
+
     const fuel = this.createGaugeRow('燃料', 'fuel');
     this.fuelFill = fuel.fill;
     this.fuelVal = fuel.val;
@@ -69,15 +103,22 @@ export class HudUI {
     this.gunPill = document.createElement('button');
     this.gunPill.type = 'button';
     this.gunPill.className = 'gun-mode-pill';
-    this.gunPill.innerHTML = '<span>采样枪：吸取/融冰</span><span>[Q]</span>';
+    this.gunPillText = document.createElement('span');
+    this.gunPillText.textContent = '采样枪：吸沙 / 融冰';
+    const gunKey = document.createElement('span');
+    gunKey.textContent = '[Q]';
+    this.gunPill.append(this.gunPillText, gunKey);
     this.gunPill.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onToggleGunMode();
     });
 
-    gauges.append(o2.row, fuel.row, sand.row, this.gunPill);
+    gauges.append(o2.row, this.atmoBadge, fuel.row, sand.row, this.gunPill);
 
-    // Center timer
+    // Center timer + space target telemetry
+    const centerCol = document.createElement('div');
+    centerCol.className = 'hud-center-col';
+
     const timer = document.createElement('div');
     timer.className = 'hud-timer';
     this.timerMain = document.createElement('div');
@@ -86,6 +127,10 @@ export class HudUI {
     this.timerSub.className = 'timer-sub';
     timer.append(this.timerMain, this.timerSub);
 
+    this.spaceTelemetryEl = document.createElement('div');
+    this.spaceTelemetryEl.className = 'space-telemetry';
+    centerCol.append(timer, this.spaceTelemetryEl);
+
     // Top-right quick buttons: [日志] and [重置]
     const actions = document.createElement('div');
     actions.className = 'hud-actions';
@@ -93,10 +138,11 @@ export class HudUI {
     const logBtn = document.createElement('button');
     logBtn.type = 'button';
     logBtn.className = 'hud-btn';
-    logBtn.innerHTML = '<span>日志</span>';
+    const logSpan = document.createElement('span');
+    logSpan.textContent = '日志';
     this.unreadDot = document.createElement('span');
     this.unreadDot.className = 'unread-dot';
-    logBtn.append(this.unreadDot);
+    logBtn.append(logSpan, this.unreadDot);
     logBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onOpenLog();
@@ -113,7 +159,7 @@ export class HudUI {
     });
 
     actions.append(logBtn, resetBtn);
-    top.append(gauges, timer, actions);
+    top.append(gauges, centerCol, actions);
 
     // Toast notification
     this.toastEl = document.createElement('div');
@@ -134,7 +180,10 @@ export class HudUI {
     this.dialogueBox.append(speakerBar, this.dialogueText);
     this.dialogueBox.addEventListener('click', () => this.hideDialogue());
 
-    // Desktop interact prompt
+    // Desktop interact prompt stack (primary [E] + optional secondary [C])
+    this.promptStack = document.createElement('div');
+    this.promptStack.className = 'prompt-stack';
+
     this.interactPromptEl = document.createElement('button');
     this.interactPromptEl.type = 'button';
     this.interactPromptEl.className = 'interact-prompt';
@@ -142,6 +191,16 @@ export class HudUI {
       e.stopPropagation();
       callbacks.onInteractClick();
     });
+
+    this.secondaryPromptEl = document.createElement('button');
+    this.secondaryPromptEl.type = 'button';
+    this.secondaryPromptEl.className = 'interact-prompt secondary';
+    this.secondaryPromptEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onSecondaryClick();
+    });
+
+    this.promptStack.append(this.interactPromptEl, this.secondaryPromptEl);
 
     // Desktop keybind footer
     this.controlsFooter = document.createElement('div');
@@ -151,62 +210,169 @@ export class HudUI {
       top,
       this.toastEl,
       this.dialogueBox,
-      this.interactPromptEl,
+      this.promptStack,
       this.controlsFooter
     );
   }
 
   public update(data: HudUpdateData): void {
     const o2Pct = Math.round(data.oxygen);
-    this.o2Fill.style.width = `${o2Pct}%`;
-    this.o2Fill.classList.toggle('low', o2Pct < 28);
-    this.o2Val.textContent = `${o2Pct}%`;
+    if (o2Pct !== this.lastO2Pct) {
+      this.lastO2Pct = o2Pct;
+      this.o2Fill.style.width = `${o2Pct}%`;
+      this.o2Val.textContent = `${o2Pct}%`;
+    }
+    const o2Low = o2Pct < 28;
+    if (o2Low !== this.lastO2Low) {
+      this.lastO2Low = o2Low;
+      this.o2Fill.classList.toggle('low', o2Low);
+    }
+
+    const atmoKey = `${data.oxygenStatus}:${o2Low ? 1 : 0}`;
+    if (atmoKey !== this.lastAtmoKey) {
+      this.lastAtmoKey = atmoKey;
+      this.applyAtmoBadge(data.oxygenStatus, o2Low);
+    }
 
     const fuelPct = Math.round(data.fuel);
-    this.fuelFill.style.width = `${fuelPct}%`;
-    this.fuelFill.classList.toggle('low', fuelPct < 20);
-    this.fuelVal.textContent = `${fuelPct}%`;
+    if (fuelPct !== this.lastFuelPct) {
+      this.lastFuelPct = fuelPct;
+      this.fuelFill.style.width = `${fuelPct}%`;
+      this.fuelVal.textContent = `${fuelPct}%`;
+    }
+    const fuelLow = fuelPct < 20;
+    if (fuelLow !== this.lastFuelLow) {
+      this.lastFuelLow = fuelLow;
+      this.fuelFill.classList.toggle('low', fuelLow);
+    }
 
     const inSpace = data.mode === 'SPACE';
-    this.sandRow.style.display = inSpace ? 'none' : 'flex';
-    this.gunPill.style.display = inSpace ? 'none' : 'flex';
-
-    const sandPct = Math.round((data.sand / Math.max(1, data.maxSand)) * 100);
-    this.sandFill.style.width = `${sandPct}%`;
-    this.sandVal.textContent = `${data.sand}`;
-
-    if (data.gunMode === 'vacuum') {
-      this.gunPill.className = 'gun-mode-pill';
-      this.gunPill.innerHTML = '<span>采样枪：吸沙 / 融冰</span><span>[Q]</span>';
-    } else {
-      this.gunPill.className = 'gun-mode-pill spray';
-      this.gunPill.innerHTML = '<span>采样枪：喷射沙粒</span><span>[Q]</span>';
+    if (inSpace !== this.lastInSpace) {
+      this.lastInSpace = inSpace;
+      this.sandRow.style.display = inSpace ? 'none' : 'flex';
+      this.gunPill.style.display = inSpace ? 'none' : 'flex';
     }
 
+    if (data.sand !== this.lastSand || data.maxSand !== this.lastMaxSand) {
+      this.lastSand = data.sand;
+      this.lastMaxSand = data.maxSand;
+      const sandPct = Math.round((data.sand / Math.max(1, data.maxSand)) * 100);
+      this.sandFill.style.width = `${sandPct}%`;
+      this.sandVal.textContent = `${data.sand}`;
+    }
+
+    if (data.gunMode !== this.lastGunMode) {
+      this.lastGunMode = data.gunMode;
+      if (data.gunMode === 'vacuum') {
+        this.gunPill.className = 'gun-mode-pill';
+        this.gunPillText.textContent = '采样枪：吸沙 / 融冰';
+      } else {
+        this.gunPill.className = 'gun-mode-pill spray';
+        this.gunPillText.textContent = '采样枪：喷射沙粒';
+      }
+    }
+
+    let timerClass: string;
+    let timerMain: string;
+    let timerSub: string;
     if (data.loopPhase === 'PRELUDE') {
-      this.timerMain.className = 'timer-main prelude';
-      this.timerMain.textContent = '✦ 时间静止 · 新手引导';
-      this.timerSub.textContent = `循环 #${data.loopCount} · 探索东侧村庄观测站`;
+      timerClass = 'timer-main prelude';
+      timerMain = '✦ 时间静止 · 新手引导';
+      timerSub = `循环 #${data.loopCount} · 探索东侧村庄观测站`;
     } else {
-      this.timerMain.className = `timer-main${data.loopCritical ? ' critical' : ''}`;
-      this.timerMain.textContent = `⏳ ${data.loopRemainingText}`;
-      this.timerSub.textContent = inSpace
-        ? `循环 #${data.loopCount} · 太阳系太空层`
-        : `循环 #${data.loopCount} · 壁炉星地表`;
+      timerClass = `timer-main${data.loopCritical ? ' critical' : ''}`;
+      timerMain = `⏳ ${data.loopRemainingText}`;
+      const locText = inSpace
+        ? '太阳系太空层'
+        : data.oxygenStatus === 'underground' || data.oxygenStatus === 'vent'
+          ? '壁炉星地下洞穴'
+          : '壁炉星地表';
+      timerSub = `循环 #${data.loopCount} · ${locText}`;
     }
 
-    this.unreadDot.classList.toggle('visible', data.hasUnreadLog);
-
-    if (data.interactPrompt) {
-      this.interactPromptEl.textContent = `[E] ${data.interactPrompt}`;
-      this.interactPromptEl.classList.add('visible');
-    } else {
-      this.interactPromptEl.classList.remove('visible');
+    if (timerClass !== this.lastTimerClass) {
+      this.lastTimerClass = timerClass;
+      this.timerMain.className = timerClass;
+    }
+    if (timerMain !== this.lastTimerMain) {
+      this.lastTimerMain = timerMain;
+      this.timerMain.textContent = timerMain;
+    }
+    if (timerSub !== this.lastTimerSub) {
+      this.lastTimerSub = timerSub;
+      this.timerSub.textContent = timerSub;
     }
 
-    this.controlsFooter.textContent = inSpace
-      ? 'WASD 惯性推进 · Shift/Space 轨道减速 · E 着陆/轨道扫描 · Tab 飞船日志'
-      : 'A/D 移动 · W/Space 跳跃与喷气 · 左键吸沙/融冰 · 右键喷沙 · Q 切换模式 · E 交互 · Tab 日志';
+    const telemetry = inSpace ? data.spaceTelemetry : null;
+    if (telemetry !== this.lastSpaceTelemetry || data.spaceMatching !== this.lastSpaceMatching) {
+      this.lastSpaceTelemetry = telemetry;
+      this.lastSpaceMatching = data.spaceMatching;
+      if (telemetry) {
+        this.spaceTelemetryEl.textContent = telemetry;
+        this.spaceTelemetryEl.classList.add('visible');
+        this.spaceTelemetryEl.classList.toggle('matching', data.spaceMatching);
+      } else {
+        this.spaceTelemetryEl.classList.remove('visible', 'matching');
+      }
+    }
+
+    if (data.hasUnreadLog !== this.lastUnreadLog) {
+      this.lastUnreadLog = data.hasUnreadLog;
+      this.unreadDot.classList.toggle('visible', data.hasUnreadLog);
+    }
+
+    if (data.interactPrompt !== this.lastInteractPrompt) {
+      this.lastInteractPrompt = data.interactPrompt;
+      if (data.interactPrompt) {
+        this.interactPromptEl.textContent = `[E] ${data.interactPrompt}`;
+        this.interactPromptEl.classList.add('visible');
+      } else {
+        this.interactPromptEl.classList.remove('visible');
+      }
+    }
+
+    if (data.secondaryPrompt !== this.lastSecondaryPrompt) {
+      this.lastSecondaryPrompt = data.secondaryPrompt;
+      if (data.secondaryPrompt) {
+        this.secondaryPromptEl.textContent = `[C] ${data.secondaryPrompt}`;
+        this.secondaryPromptEl.classList.add('visible');
+      } else {
+        this.secondaryPromptEl.classList.remove('visible');
+      }
+    }
+
+    const footerText = inSpace
+      ? 'WASD 惯性推进 · 左键点击天体/[T] 锁定目标 · Shift/Space/V 匹配相对速度 · E 着陆/扫描 · Tab 日志'
+      : 'A/D 移动 · W/Space 跳跃与喷气 · 左键吸沙/融冰 · 右键喷沙 · Q 切换模式 · E 交互 · C 打盹快进 · Tab 日志';
+    if (footerText !== this.lastControlsFooter) {
+      this.lastControlsFooter = footerText;
+      this.controlsFooter.textContent = footerText;
+    }
+  }
+
+  private applyAtmoBadge(status: OxygenStatus, isLow: boolean): void {
+    switch (status) {
+      case 'surface':
+        this.atmoBadge.className = 'atmo-badge surface';
+        this.atmoBadge.textContent = '地表大气 · 自动供氧';
+        break;
+      case 'vent':
+        this.atmoBadge.className = 'atmo-badge vent';
+        this.atmoBadge.textContent = '✦ 地下通风口 · 补氧中';
+        break;
+      case 'underground':
+        this.atmoBadge.className = `atmo-badge draining${isLow ? ' critical' : ''}`;
+        this.atmoBadge.textContent = isLow ? '⚠ 低氧！寻找通风口或返回地表' : '地下洞穴 · 耗氧中';
+        break;
+      case 'water':
+        this.atmoBadge.className = `atmo-badge draining${isLow ? ' critical' : ''}`;
+        this.atmoBadge.textContent = isLow ? '⚠ 水下缺氧！快浮出水面' : '水下屏息 · 耗氧中';
+        break;
+      case 'space':
+        this.atmoBadge.className = `atmo-badge space${isLow ? ' critical' : ''}`;
+        this.atmoBadge.textContent = isLow ? '⚠ 船舱氧气不足！请返航壁炉星' : '太空船舱 · 维生耗氧';
+        break;
+    }
   }
 
   public showToast(msg: string): void {

@@ -19,6 +19,14 @@ export interface PlanetInteractable {
   title: string;
 }
 
+export interface OxygenVent {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  label: string;
+}
+
 export interface HomeworldMeta {
   width: number;
   height: number;
@@ -32,6 +40,8 @@ export interface HomeworldMeta {
   sandFissureY: number;
   springX: number;
   springY: number;
+  eastGateRect: { x: number; y: number; w: number; h: number };
+  oxygenVents: OxygenVent[];
   lanterns: Array<{ x: number; y: number }>;
   trees: Array<{ x: number; y: number; height: number }>;
   interactables: PlanetInteractable[];
@@ -148,107 +158,134 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
   }
 
   // Footbridge arching over the brook so surface crossing is effortless
-  fillRect(grid, 272, 151, 66, 2, Material.WOOD);
+  fillRect(grid, 272, 151, 50, 2, Material.WOOD);
   fillRect(grid, 274, 153, 4, 4, Material.RUIN_STONE);
-  fillRect(grid, 332, 153, 4, 4, Material.RUIN_STONE);
-  // Leave a playable gap/ramp on east end of bridge so player can drop into water or jump back out
-  fillRect(grid, 322, 151, 9, 2, Material.EMPTY);
+  fillRect(grid, 332, 153, 5, 4, Material.RUIN_STONE);
+  fillRect(grid, 332, 152, 6, 1, Material.WOOD); // Smooth east landing without overhang lip
 
-  // Carve underground Geothermal Cavern below the brook (x = 282..354, y = 174..204)
-  fillRect(grid, 284, 174, 68, 29, Material.EMPTY);
-  // Protect cavern shell with indestructible RUIN_STONE
-  fillRect(grid, 281, 173, 3, 32, Material.RUIN_STONE);
-  fillRect(grid, 352, 173, 3, 32, Material.RUIN_STONE);
-  fillRect(grid, 281, 203, 74, 5, Material.BEDROCK);
+  // Carve underground Geothermal Cavern below the brook (x = 284..371, y = 173..206)
+  // Ledge at y = 194 gives 21px vertical headroom (astronaut height = 14px)
+  fillRect(grid, 284, 173, 88, 34, Material.EMPTY);
+  // Protect cavern shell with indestructible RUIN_STONE & BEDROCK
+  fillRect(grid, 281, 172, 3, 37, Material.RUIN_STONE);
+  fillRect(grid, 372, 172, 3, 37, Material.RUIN_STONE);
+  fillRect(grid, 281, 207, 94, 6, Material.BEDROCK);
 
   // Thin ice window in the ceiling separating the brook water above from the lava pool below!
   for (let x = 297; x <= 313; x++) {
-    for (let y = 166; y <= 173; y++) {
+    for (let y = 166; y <= 172; y++) {
       grid.set(x, y, Material.THIN_ICE);
     }
   }
 
   // Glowing Lava Pool inside west cavern basin
-  fillRect(grid, 284, 195, 36, 8, Material.LAVA);
-  // Raised ancient stone ledge on east side of cavern for Geothermal Stele
-  fillRect(grid, 320, 189, 32, 14, Material.RUIN_STONE);
+  fillRect(grid, 284, 199, 36, 8, Material.LAVA);
+  // Raised ancient stone ledge on east side of cavern for Geothermal Stele & Cavern Oxygen Vent
+  fillRect(grid, 320, 194, 52, 13, Material.RUIN_STONE);
 
-  // Sloped cavern access shaft from surface (x = 342..368), plugged neatly with diggable SAND
-  for (let step = 0; step < 36; step++) {
-    const sx = 365 - Math.floor(step * 0.55);
-    const sy = 152 + step;
-    for (let dx = -5; dx <= 5; dx++) {
-      if (sy < 189) {
-        grid.set(sx + dx, sy, step < 20 ? Material.SAND : Material.EMPTY);
+  // Wide, gently sloped cavern access shaft (effective horizontal clearance >= 20px over any 14px band)
+  for (let sy = 148; sy < 194; sy++) {
+    const dy = Math.max(0, sy - 150);
+    const leftX = 346 - Math.floor(dy * 0.2);
+    const rightX = 371 - Math.floor(dy * 0.05);
+    for (let x = leftX; x <= rightX; x++) {
+      grid.set(x, sy, Material.EMPTY);
+    }
+  }
+  // Ensure wide open throat into the stele chamber
+  fillRect(grid, 338, 173, 28, 21, Material.EMPTY);
+
+  // Natural climbable ancient stone ledges on the east wall of the shaft (for easy return even without jetpack)
+  // Open shaft to the left of these ledges remains >= 20px wide!
+  fillRect(grid, 364, 178, 8, 3, Material.RUIN_STONE); // Mid-shaft oxygen vent step (16px above cavern floor)
+  fillRect(grid, 367, 164, 6, 3, Material.RUIN_STONE); // Upper shaft return step (14px above mid-step, 12px below surface)
+
+  // Diggable golden sand drift partially plugging the cave mouth & throat (~200 grains, easy to clear)
+  for (let y = 179; y < 194; y++) {
+    const progress = (y - 179) / 15;
+    const halfW = Math.round(4 + progress * 6);
+    const cx = 353;
+    for (let x = cx - halfW; x <= cx + halfW; x++) {
+      if (grid.get(x, y) === Material.EMPTY) {
+        grid.set(x, y, Material.SAND);
       }
     }
   }
-  // Ensure clean open mouth into stele room
-  fillRect(grid, 338, 174, 14, 15, Material.EMPTY);
+  // Light surface sand marking the cave opening rim
+  fillCircle(grid, 345, 152, 4, Material.SAND, true);
 
-  // 6. Village Observatory (x = 400..544, floor y = 152)
+  // 6. Village Observatory (x = 398..545, floor y = 152)
   // Indestructible ancient stone foundation
   fillRect(grid, 398, 152, 148, 10, Material.RUIN_STONE);
   // Clear interior air space
-  fillRect(grid, 405, 110, 134, 42, Material.EMPTY);
+  fillRect(grid, 405, 111, 134, 41, Material.EMPTY);
 
   // West wall with tall entrance doorway (y = 126..151 open)
   fillRect(grid, 401, 110, 5, 16, Material.RUIN_STONE);
   // Decorative lintel beam
   fillRect(grid, 398, 124, 11, 3, Material.WOOD);
 
-  // East wall with exit doorway (y = 128..151 open so player can wrap through the observatory!)
+  // East wall: completely sealed with indestructible RUIN_STONE until unlocked from inside via Memory Statue!
+  const eastGateRect = { x: 538, y: 128, w: 5, h: 24 };
   fillRect(grid, 538, 110, 5, 18, Material.RUIN_STONE);
   fillRect(grid, 535, 126, 11, 3, Material.WOOD);
+  fillRect(grid, eastGateRect.x, eastGateRect.y, eastGateRect.w, eastGateRect.h, Material.RUIN_STONE);
 
-  // Observatory roof + arched glass dome over main hall (x = 416..474)
-  fillRect(grid, 400, 107, 144, 4, Material.RUIN_STONE);
-  // Carve skylight opening & build glass dome
-  fillRect(grid, 422, 107, 46, 4, Material.EMPTY);
+  // Completely sealed indestructible RUIN_STONE roof (prevents any roof bypass / cheese)
+  fillRect(grid, 398, 107, 148, 4, Material.RUIN_STONE);
+  // Decorative arched glass dome mounted above the sealed roof
   for (let dx = -24; dx <= 24; dx++) {
     const archH = Math.round(Math.sqrt(Math.max(0, 24 * 24 - dx * dx)) * 0.65);
     const cx = 445 + dx;
-    const cy = 108 - archH;
-    grid.set(cx, cy, Material.GLASS);
-    grid.set(cx, cy + 1, Material.GLASS);
+    const cy = 107 - archH;
+    for (let y = cy; y <= Math.min(106, cy + 2); y++) {
+      grid.set(cx, y, Material.GLASS);
+    }
   }
+  fillRect(grid, 420, 104, 3, 4, Material.RUIN_STONE);
+  fillRect(grid, 468, 104, 3, 4, Material.RUIN_STONE);
   // Roof telescope/spire detail
   fillRect(grid, 468, 97, 3, 10, Material.RUIN_STONE);
   fillRect(grid, 470, 96, 9, 2, Material.WOOD);
 
+  // Exterior stone terrace steps on east wall so player can optionally hop over the sealed roof when circling the planet
+  fillRect(grid, 546, 140, 6, 3, Material.RUIN_STONE);
+  fillRect(grid, 546, 125, 6, 3, Material.RUIN_STONE);
+
   // Interior partition wall separating Main Hall from Memory Statue Sanctum
   // Solid RUIN_STONE upper wall + THIN_ICE doorway barrier!
-  fillRect(grid, 480, 110, 5, 17, Material.RUIN_STONE);
+  fillRect(grid, 480, 111, 5, 16, Material.RUIN_STONE);
   fillRect(grid, 480, 127, 5, 25, Material.THIN_ICE);
 
   // Elevated wooden observation shelf inside main hall
   fillRect(grid, 412, 134, 16, 2, Material.WOOD);
-  // Pedestal for Memory Statue in Inner Sanctum
+  // Pedestal for Memory Statue in Inner Sanctum with smooth 2px side steps
   fillRect(grid, 504, 148, 18, 4, Material.RUIN_STONE);
+  fillRect(grid, 501, 150, 3, 2, Material.RUIN_STONE);
+  fillRect(grid, 522, 150, 3, 2, Material.RUIN_STONE);
 
   // 7. Sand Pile blocking the Observatory West Entrance!
-  // Plus a small overhang cliff feeding subtle sand trickle
+  // Balanced (~430-490 grains) so a single continuous vacuum pass with the 900-cap gun clears it smoothly
   fillRect(grid, 384, 102, 15, 4, Material.RUIN_STONE);
-  // Pour a substantial golden sand dune completely choking x = 382..424
-  for (let y = 114; y < 152; y++) {
-    const progress = (y - 114) / 38;
-    const halfWidth = Math.round(4 + progress * 21);
-    const cx = 401;
+  for (let y = 123; y < 152; y++) {
+    const progress = (y - 123) / 29;
+    const halfWidth = Math.round(4 + progress * 11);
+    const cx = 402;
     for (let x = cx - halfWidth; x <= cx + halfWidth; x++) {
       if (grid.get(x, y) === Material.EMPTY) {
         grid.set(x, y, Material.SAND);
       }
     }
   }
-  // Extra small sand drift on the east exit threshold
-  fillCircle(grid, 544, 148, 8, Material.SAND, true);
 
   // 8. Ancient Ruin Overlook & Wrap-Around Trail (x = 568..700 -> wraps seamlessly to 0..55)
-  // Stepped ancient ruins & playable sand dune terrace
+  // Open-sided ancient pavilion so Star-Chart Monolith (x = 624) is 100% walkable from both west & east!
   fillRect(grid, 594, 148, 60, 6, Material.RUIN_STONE);
-  // Ancient twin columns flanking Star-Chart Monolith (demonstrating indestructible ruins)
-  fillRect(grid, 600, 122, 5, 26, Material.RUIN_STONE);
-  fillRect(grid, 643, 122, 5, 26, Material.RUIN_STONE);
+  // Low decorative stone plinths (2px tall, effortless auto step-up) & elevated ancient lintel roof
+  fillRect(grid, 598, 146, 6, 2, Material.RUIN_STONE);
+  fillRect(grid, 644, 146, 6, 2, Material.RUIN_STONE);
+  fillRect(grid, 600, 122, 5, 5, Material.RUIN_STONE); // Left upper capital (open doorway y=127..145 = 19px tall)
+  fillRect(grid, 643, 122, 5, 5, Material.RUIN_STONE); // Right upper capital
   fillRect(grid, 598, 119, 52, 4, Material.RUIN_STONE);
   // Playable golden sand heap on east slope for building ramps / testing physics
   fillCircle(grid, 672, 148, 10, Material.SAND, true);
@@ -258,14 +295,31 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
     grid.step();
   }
 
-  // Re-ensure west entrance is firmly sealed by sand after settling
-  for (let y = 128; y < 152; y++) {
-    for (let x = 394; x <= 410; x++) {
+  // Re-ensure west entrance is firmly sealed by sand after settling (no walking/jumping through gap)
+  for (let y = 126; y < 152; y++) {
+    for (let x = 399; x <= 407; x++) {
       if (grid.get(x, y) === Material.EMPTY) {
         grid.set(x, y, Material.SAND);
       }
     }
   }
+
+  const oxygenVents: OxygenVent[] = [
+    {
+      id: 'vent_shaft',
+      x: 368,
+      y: 178,
+      radius: 24,
+      label: '古代通风口 · 斜井阶台',
+    },
+    {
+      id: 'vent_cavern',
+      x: 344,
+      y: 194,
+      radius: 24,
+      label: '古代补氧晶簇 · 地热腔',
+    },
+  ];
 
   const interactables: PlanetInteractable[] = [
     {
@@ -273,7 +327,7 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
       kind: 'campfire',
       x: 104,
       y: 154,
-      radius: 20,
+      radius: 24,
       title: '营地篝火',
     },
     {
@@ -281,7 +335,7 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
       kind: 'npc_ela',
       x: 126,
       y: 156,
-      radius: 22,
+      radius: 24,
       title: '领航员 艾拉',
     },
     {
@@ -289,15 +343,15 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
       kind: 'ship',
       x: 205,
       y: 148,
-      radius: 28,
+      radius: 30,
       title: '黄金乡号飞船',
     },
     {
       id: 'geothermal_stele',
       kind: 'geothermal_stele',
       x: 334,
-      y: 189,
-      radius: 20,
+      y: 194,
+      radius: 24,
       title: '古代相变石碑',
     },
     {
@@ -305,7 +359,7 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
       kind: 'code_terminal',
       x: 446,
       y: 152,
-      radius: 22,
+      radius: 24,
       title: '发射密码终端',
     },
     {
@@ -313,7 +367,7 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
       kind: 'memory_statue',
       x: 513,
       y: 148,
-      radius: 24,
+      radius: 26,
       title: '古代记忆雕像',
     },
     {
@@ -321,7 +375,7 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
       kind: 'ruin_chronicle',
       x: 624,
       y: 148,
-      radius: 22,
+      radius: 24,
       title: '太阳系星图残碑',
     },
   ];
@@ -330,7 +384,7 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
     { x: 64, y: surfaceY[64] },
     { x: 156, y: surfaceY[156] },
     { x: 262, y: surfaceY[262] },
-    { x: 374, y: surfaceY[374] },
+    { x: 378, y: surfaceY[378] },
     { x: 564, y: surfaceY[564] },
     { x: 688, y: surfaceY[688] },
     { x: 18, y: surfaceY[18] },
@@ -358,6 +412,8 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
     sandFissureY: 107,
     springX: 284,
     springY: 153,
+    eastGateRect,
+    oxygenVents,
     lanterns,
     trees,
     interactables,

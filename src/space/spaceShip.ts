@@ -4,6 +4,7 @@ export interface SpaceShipInput {
   thrustX: number;
   thrustY: number;
   brakeHeld: boolean;
+  matchVelocityPressed: boolean;
 }
 
 interface ThrusterSpark {
@@ -12,6 +13,7 @@ interface ThrusterSpark {
   vx: number;
   vy: number;
   life: number;
+  color: string;
 }
 
 export class SpaceShip {
@@ -21,9 +23,12 @@ export class SpaceShip {
   public vy = 0;
   public angle = -Math.PI / 2;
   public fuel = 100;
+  public oxygen = 100;
   public isThrusting = false;
+  public isMatchingVelocity = false;
   public nearestPlanet: PlanetBody | null = null;
 
+  private autoMatchActive = false;
   private sparks: ThrusterSpark[] = [];
 
   public launchFrom(planet: PlanetBody): void {
@@ -37,25 +42,37 @@ export class SpaceShip {
     this.vy = planet.vy + outY * 26;
     this.angle = Math.atan2(outY, outX);
     this.fuel = 100;
+    this.oxygen = 100;
+    this.isMatchingVelocity = false;
+    this.autoMatchActive = false;
     this.sparks = [];
   }
 
   /**
-   * Zero-drag Newtonian 2D flight with subtle solar gravity and retro-brake helper.
-   * Returns fatal message string if ship flies directly into the Sun.
+   * Zero-drag Newtonian 2D flight with subtle solar gravity and locked-target Match Velocity.
+   * Returns fatal message string if ship flies directly into the Sun or runs out of life-support O2.
    */
   public update(
     dt: number,
     input: SpaceShipInput,
     solar: SolarSystem,
-    loopProgress: number
+    loopProgress: number,
+    lockedPlanet: PlanetBody | null
   ): string | null {
     const thrustMag = Math.min(1, Math.hypot(input.thrustX, input.thrustY));
     this.isThrusting = false;
+    this.isMatchingVelocity = false;
+
+    // Gentle cabin O2 consumption in space (~180s endurance; landing on Homeworld refills instantly)
+    this.oxygen = Math.max(0, this.oxygen - 0.55 * dt);
+    if (this.oxygen <= 0) {
+      return '飞船维生氧气耗尽 — 记忆回溯至篝火';
+    }
 
     // 1. Directional inertial thrusters
     if (thrustMag > 0.12 && this.fuel > 0) {
       this.isThrusting = true;
+      this.autoMatchActive = false;
       const targetAngle = Math.atan2(input.thrustY, input.thrustX);
       let diff = targetAngle - this.angle;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -65,7 +82,7 @@ export class SpaceShip {
       const accel = 96;
       this.vx += (input.thrustX / thrustMag) * thrustMag * accel * dt;
       this.vy += (input.thrustY / thrustMag) * thrustMag * accel * dt;
-      this.fuel = Math.max(0, this.fuel - 3.5 * dt);
+      this.fuel = Math.max(0, this.fuel - 3.2 * dt);
 
       // Thruster exhaust
       if (Math.random() < 0.75) {
@@ -77,24 +94,47 @@ export class SpaceShip {
           vx: this.vx + backX * 48 + (Math.random() - 0.5) * 16,
           vy: this.vy + backY * 48 + (Math.random() - 0.5) * 16,
           life: 0.25 + Math.random() * 0.15,
+          color: '#ffbc47',
         });
       }
     }
 
-    // 2. Retro-brake / orbital velocity match when holding Brake (Shift/Space/Touch Brake)
-    if (input.brakeHeld) {
-      const refVx = this.nearestPlanet ? this.nearestPlanet.vx : 0;
-      const refVy = this.nearestPlanet ? this.nearestPlanet.vy : 0;
+    // Toggle one-tap Match Velocity autopilot
+    if (input.matchVelocityPressed) {
+      this.autoMatchActive = !this.autoMatchActive;
+    }
+
+    // 2. Match Velocity to locked target (or nearest planet, or heliocentric inertial brake)
+    if (input.brakeHeld || this.autoMatchActive) {
+      const refBody = lockedPlanet ?? this.nearestPlanet;
+      const refVx = refBody ? refBody.vx : 0;
+      const refVy = refBody ? refBody.vy : 0;
       const dvx = refVx - this.vx;
       const dvy = refVy - this.vy;
       const dMag = Math.hypot(dvx, dvy);
-      if (dMag > 1) {
-        const decel = Math.min(dMag, 125 * dt);
+      if (dMag > 0.6) {
+        this.isMatchingVelocity = true;
+        const decel = Math.min(dMag, 165 * dt);
         this.vx += (dvx / dMag) * decel;
         this.vy += (dvy / dMag) * decel;
+
+        // Cyan retro-RCS puff opposite acceleration vector
+        if (Math.random() < 0.65) {
+          const rx = -(dvx / dMag);
+          const ry = -(dvy / dMag);
+          this.sparks.push({
+            x: this.x + rx * 5,
+            y: this.y + ry * 5,
+            vx: this.vx + rx * 38 + (Math.random() - 0.5) * 10,
+            vy: this.vy + ry * 38 + (Math.random() - 0.5) * 10,
+            life: 0.2 + Math.random() * 0.1,
+            color: '#6ef2ff',
+          });
+        }
       } else {
         this.vx = refVx;
         this.vy = refVy;
+        this.autoMatchActive = false;
       }
     }
 
@@ -148,28 +188,31 @@ export class SpaceShip {
     viewW: number,
     viewH: number,
     camX: number,
-    camY: number
+    camY: number,
+    lockedPlanet: PlanetBody | null
   ): void {
     const toSX = (wx: number) => viewW * 0.5 + (wx - camX);
     const toSY = (wy: number) => viewH * 0.5 + (wy - camY);
 
     // Exhaust particles
     for (const s of this.sparks) {
-      ctx.fillStyle = s.life > 0.14 ? '#ffe48a' : '#ff813b';
+      ctx.fillStyle = s.color;
       ctx.fillRect(Math.floor(toSX(s.x)), Math.floor(toSY(s.y)), 2, 2);
     }
 
     const sx = toSX(this.x);
     const sy = toSY(this.y);
 
-    // Velocity vector line (classic Newtonian flight aid)
-    const speed = Math.hypot(this.vx, this.vy);
-    if (speed > 4) {
-      ctx.strokeStyle = 'rgba(94, 230, 230, 0.45)';
-      ctx.lineWidth = 1;
+    // Velocity vector line (relative to locked target if locked, otherwise heliocentric)
+    const relVx = lockedPlanet ? this.vx - lockedPlanet.vx : this.vx;
+    const relVy = lockedPlanet ? this.vy - lockedPlanet.vy : this.vy;
+    const speed = Math.hypot(relVx, relVy);
+    if (speed > 3) {
+      ctx.strokeStyle = lockedPlanet ? 'rgba(255, 214, 110, 0.55)' : 'rgba(94, 230, 230, 0.45)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + this.vx * 0.35, sy + this.vy * 0.35);
+      ctx.lineTo(sx + relVx * 0.35, sy + relVy * 0.35);
       ctx.stroke();
     }
 
@@ -177,6 +220,15 @@ export class SpaceShip {
     ctx.save();
     ctx.translate(sx, sy);
     ctx.rotate(this.angle);
+
+    // Retro-RCS ring when matching velocity
+    if (this.isMatchingVelocity) {
+      ctx.strokeStyle = 'rgba(110, 242, 255, 0.72)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 11, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Thruster flare
     if (this.isThrusting) {

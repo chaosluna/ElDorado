@@ -4,6 +4,7 @@ import {
   HOMEWORLD_H,
   HOMEWORLD_W,
   HomeworldMeta,
+  OxygenVent,
   PlanetInteractable,
 } from './homeworldBuilder';
 import { Material } from './materials';
@@ -17,6 +18,7 @@ export class PlanetWorld {
   public camX = 0;
   public camY = 16;
   public animTick = 0;
+  public eastGateOpen = false;
 
   private readonly stars: StarDot[];
   private readonly offCanvas: HTMLCanvasElement;
@@ -45,7 +47,31 @@ export class PlanetWorld {
   public reset(): void {
     this.meta = buildHomeworld(this.grid);
     this.animTick = 0;
+    this.eastGateOpen = false;
     this.snapCameraTo(this.meta.spawnX, this.meta.spawnY);
+  }
+
+  public openObservatoryEastGate(): boolean {
+    if (this.eastGateOpen) return false;
+    this.eastGateOpen = true;
+    const gate = this.meta.eastGateRect;
+    for (let y = gate.y; y < gate.y + gate.h; y++) {
+      for (let x = gate.x; x < gate.x + gate.w; x++) {
+        this.grid.set(x, y, Material.EMPTY);
+      }
+    }
+    return true;
+  }
+
+  public findActiveOxygenVent(px: number, py: number): OxygenVent | null {
+    for (const vent of this.meta.oxygenVents) {
+      const dx = this.grid.shortestDeltaX(px, vent.x);
+      const dy = py - vent.y;
+      if (dx * dx + dy * dy <= vent.radius * vent.radius) {
+        return vent;
+      }
+    }
+    return null;
   }
 
   public snapCameraTo(targetX: number, targetY: number): void {
@@ -290,7 +316,8 @@ export class PlanetWorld {
     }
 
     // Geothermal Stele inside underground cavern
-    const stele = this.worldToScreen(334, 189);
+    const steleItem = this.meta.interactables.find((i) => i.kind === 'geothermal_stele');
+    const stele = this.worldToScreen(steleItem ? steleItem.x : 334, steleItem ? steleItem.y : 194);
     if (stele.visible) {
       const tx = Math.round(stele.sx);
       const ty = Math.round(stele.sy);
@@ -300,6 +327,53 @@ export class PlanetWorld {
       ctx.fillRect(tx - 2, ty - 10, 4, 1);
       ctx.fillRect(tx - 1, ty - 8, 3, 1);
       ctx.fillRect(tx - 2, ty - 6, 4, 1);
+    }
+
+    // Underground Oxygen Vents (glowing ancient crystal vents with rising O2 motes)
+    for (const vent of this.meta.oxygenVents) {
+      const vp = this.worldToScreen(vent.x, vent.y);
+      if (!vp.visible) continue;
+      const vx = Math.round(vp.sx);
+      const vy = Math.round(vp.sy);
+
+      const pulseR = 14 + Math.sin(this.animTick * 0.1 + vent.x) * 2.5;
+      const aura = ctx.createRadialGradient(vx, vy - 4, 1, vx, vy - 4, pulseR);
+      aura.addColorStop(0, 'rgba(94, 246, 240, 0.36)');
+      aura.addColorStop(1, 'rgba(54, 210, 220, 0)');
+      ctx.fillStyle = aura;
+      ctx.fillRect(vx - pulseR, vy - 4 - pulseR, pulseR * 2, pulseR * 2);
+
+      // Ancient stone vent base & glowing cyan crystal cluster
+      ctx.fillStyle = '#475976';
+      ctx.fillRect(vx - 4, vy - 3, 8, 3);
+      ctx.fillStyle = '#36d6cc';
+      ctx.fillRect(vx - 3, vy - 6, 2, 4);
+      ctx.fillRect(vx + 1, vy - 5, 2, 3);
+      ctx.fillStyle = '#9cfcff';
+      ctx.fillRect(vx - 1, vy - 8, 2, 5);
+
+      // Animated rising O2 bubbles
+      for (let b = 0; b < 3; b++) {
+        const phase = (this.animTick * 0.25 + b * 7 + vent.x) % 16;
+        const bx = vx + Math.round(Math.sin(phase * 0.6 + b) * 2.2);
+        const by = vy - 7 - Math.floor(phase);
+        ctx.fillStyle = phase < 10 ? '#b4ffff' : 'rgba(130, 248, 255, 0.55)';
+        ctx.fillRect(bx, by, 1, 1);
+      }
+    }
+
+    // Sealed East Observatory Gate Rune (visual indicator that it unlocks from inside)
+    if (!this.eastGateOpen) {
+      const gate = this.meta.eastGateRect;
+      const gp = this.worldToScreen(gate.x + 2, gate.y + 12);
+      if (gp.visible) {
+        const gx = Math.round(gp.sx);
+        const gy = Math.round(gp.sy);
+        const pulse = (this.animTick & 31) < 16 ? '#9e7bff' : '#5e4699';
+        ctx.fillStyle = pulse;
+        ctx.fillRect(gx - 1, gy - 4, 3, 2);
+        ctx.fillRect(gx, gy - 1, 1, 5);
+      }
     }
 
     // Launch Code Terminal inside Observatory
@@ -354,11 +428,19 @@ export class PlanetWorld {
       }
     }
 
-    // Star-Chart Chronicle Monolith at Ruin Overlook
+    // Star-Chart Chronicle Monolith & decorative background colonnade at Ruin Overlook
     const mono = this.worldToScreen(624, 148);
     if (mono.visible) {
       const mx = Math.round(mono.sx);
       const my = Math.round(mono.sy);
+      // Background twin temple columns (purely visual so player walks right through!)
+      ctx.fillStyle = 'rgba(72, 84, 114, 0.78)';
+      ctx.fillRect(mx - 23, my - 25, 4, 24);
+      ctx.fillRect(mx + 19, my - 25, 4, 24);
+      ctx.fillStyle = 'rgba(116, 130, 166, 0.65)';
+      ctx.fillRect(mx - 22, my - 24, 1, 22);
+      ctx.fillRect(mx + 20, my - 24, 1, 22);
+
       ctx.fillStyle = '#566280';
       ctx.fillRect(mx - 5, my - 17, 10, 17);
       ctx.fillStyle = '#f5c26b';

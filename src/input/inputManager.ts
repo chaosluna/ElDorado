@@ -10,38 +10,50 @@ export interface InputSnapshot {
   gunFiring: boolean;
   effectiveGunMode: GunMode;
   interactPressed: boolean;
+  dozePressed: boolean;
   brakeHeld: boolean;
+  matchVelocityPressed: boolean;
+  cycleTargetPressed: boolean;
 }
 
 export class InputManager {
   public gunMode: GunMode = 'vacuum';
-  public isTouchDevice = false;
+  public isTouchDevice: boolean;
 
   private keys = new Set<string>();
   private jumpEdgeQueued = false;
   private interactEdgeQueued = false;
+  private dozeEdgeQueued = false;
+  private matchVelocityEdgeQueued = false;
+  private cycleTargetEdgeQueued = false;
 
-  // Mouse state in viewport pixel coords (320x180)
+  // Mouse state in client coords & cached canvas rect (refreshed only on resize)
   private mouseClientX = 0;
   private mouseClientY = 0;
   private mouseHasMoved = false;
   private mouseLeftDown = false;
   private mouseRightDown = false;
+  private canvasRect: { left: number; top: number; width: number; height: number };
 
-  // Touch virtual joystick states
+  // Dynamic input-source hot-switching guard against synthesized compatibility mouse events
+  private lastTouchTimestamp = -10000;
+
+  // Touch virtual joystick & button states
   private touchLeftX = 0;
   private touchLeftY = 0;
   private touchRightX = 0;
   private touchRightY = 0;
   private touchRightActive = false;
   private touchBrakeHeld = false;
+  private touchJumpHeld = false;
   private touchJetPrev = false;
   private lastAimAngle = 0;
 
   private canvas: HTMLCanvasElement;
-  private onTouchDetected: () => void;
+  private onInputModeChange: (isTouch: boolean) => void;
   private onToggleLog: () => void;
   private onEscape: () => void;
+  private onCanvasClick: (canvasX: number, canvasY: number) => void;
 
   // Viewport transform info provided by renderer so mouse coords map accurately to 320x180
   private viewRect = { x: 0, y: 0, w: 320, h: 180, internalW: 320, internalH: 180 };
@@ -49,16 +61,47 @@ export class InputManager {
   constructor(
     canvas: HTMLCanvasElement,
     callbacks: {
-      onTouchDetected: () => void;
+      onInputModeChange: (isTouch: boolean) => void;
       onToggleLog: () => void;
       onEscape: () => void;
+      onCanvasClick: (canvasX: number, canvasY: number) => void;
     }
   ) {
     this.canvas = canvas;
-    this.onTouchDetected = callbacks.onTouchDetected;
+    this.onInputModeChange = callbacks.onInputModeChange;
     this.onToggleLog = callbacks.onToggleLog;
     this.onEscape = callbacks.onEscape;
+    this.onCanvasClick = callbacks.onCanvasClick;
+
+    this.isTouchDevice = InputManager.detectInitialTouch();
+    this.canvasRect = { left: 0, top: 0, width: Math.max(1, window.innerWidth), height: Math.max(1, window.innerHeight) };
+    this.refreshCanvasRect();
     this.bindEvents();
+  }
+
+  public static detectInitialTouch(): boolean {
+    const hasMatchMedia = typeof window.matchMedia === 'function';
+    const coarse = hasMatchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const noHover = hasMatchMedia && window.matchMedia('(hover: none)').matches;
+    const touchCapable = (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window;
+    const vw = window.visualViewport?.width ?? window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const minDim = Math.min(vw, vh);
+    const maxDim = Math.max(vw, vh);
+    // Treat phone-sized viewports (e.g. 844x390 landscape / 390x844 portrait) as touch-first on initial load;
+    // any real mouse move or keypress dynamically hot-switches back to PC mode immediately.
+    const mobileViewport = minDim <= 430 && maxDim <= 932;
+    return coarse || (noHover && touchCapable) || mobileViewport;
+  }
+
+  public refreshCanvasRect(): void {
+    const r = this.canvas.getBoundingClientRect();
+    this.canvasRect = {
+      left: r.left,
+      top: r.top,
+      width: Math.max(1, r.width),
+      height: Math.max(1, r.height),
+    };
   }
 
   public setViewportRect(
@@ -90,8 +133,23 @@ export class InputManager {
     this.touchBrakeHeld = held;
   }
 
+  public setTouchJump(held: boolean): void {
+    if (held && !this.touchJumpHeld) {
+      this.jumpEdgeQueued = true;
+    }
+    this.touchJumpHeld = held;
+  }
+
   public triggerInteract(): void {
     this.interactEdgeQueued = true;
+  }
+
+  public triggerDoze(): void {
+    this.dozeEdgeQueued = true;
+  }
+
+  public triggerCycleTarget(): void {
+    this.cycleTargetEdgeQueued = true;
   }
 
   public toggleGunMode(): GunMode {
@@ -113,15 +171,22 @@ export class InputManager {
     this.touchRightY = 0;
     this.touchRightActive = false;
     this.touchBrakeHeld = false;
+    this.touchJumpHeld = false;
     this.touchJetPrev = false;
     this.jumpEdgeQueued = false;
     this.interactEdgeQueued = false;
+    this.dozeEdgeQueued = false;
+    this.matchVelocityEdgeQueued = false;
+    this.cycleTargetEdgeQueued = false;
   }
 
   public sample(playerScreenX: number, playerScreenY: number, modalOpen: boolean): InputSnapshot {
     if (modalOpen) {
       this.jumpEdgeQueued = false;
       this.interactEdgeQueued = false;
+      this.dozeEdgeQueued = false;
+      this.matchVelocityEdgeQueued = false;
+      this.cycleTargetEdgeQueued = false;
       return {
         moveX: 0,
         moveY: 0,
@@ -132,7 +197,10 @@ export class InputManager {
         gunFiring: false,
         effectiveGunMode: this.gunMode,
         interactPressed: false,
+        dozePressed: false,
         brakeHeld: false,
+        matchVelocityPressed: false,
+        cycleTargetPressed: false,
       };
     }
 
@@ -152,10 +220,14 @@ export class InputManager {
     }
 
     const kbJumpHeld = this.keys.has('Space') || kbUp;
-    // Left joystick pushed upward past threshold automatically triggers jetpack!
-    const touchJetpack = this.touchLeftY < -0.52;
-    const touchJumpEdge = touchJetpack && !this.touchJetPrev;
-    this.touchJetPrev = touchJetpack;
+
+    // Issue #4: Strict upward cone filter prevents accidental jetpack while walking left/right!
+    // Requires deliberate upward push (ny < -0.74) AND predominantly vertical direction (|ny| > |nx| * 1.2)
+    const touchStickJetpack =
+      this.touchLeftY < -0.74 && Math.abs(this.touchLeftY) > Math.abs(this.touchLeftX) * 1.2;
+    const touchJetpack = touchStickJetpack || this.touchJumpHeld;
+    const touchJumpEdge = touchStickJetpack && !this.touchJetPrev;
+    this.touchJetPrev = touchStickJetpack;
     const jetpackHeld = kbJumpHeld || touchJetpack;
 
     const jumpPressed = this.jumpEdgeQueued || touchJumpEdge;
@@ -163,6 +235,15 @@ export class InputManager {
 
     const interactPressed = this.interactEdgeQueued;
     this.interactEdgeQueued = false;
+
+    const dozePressed = this.dozeEdgeQueued;
+    this.dozeEdgeQueued = false;
+
+    const matchVelocityPressed = this.matchVelocityEdgeQueued;
+    this.matchVelocityEdgeQueued = false;
+
+    const cycleTargetPressed = this.cycleTargetEdgeQueued;
+    this.cycleTargetEdgeQueued = false;
 
     // Aim & Sampling Gun fire resolution
     let aimAngle = this.lastAimAngle;
@@ -175,9 +256,9 @@ export class InputManager {
       gunFiring = true;
       effectiveGunMode = this.gunMode;
     } else if (!this.isTouchDevice && this.mouseHasMoved) {
-      const rect = this.canvas.getBoundingClientRect();
-      const canvasX = ((this.mouseClientX - rect.left) / Math.max(1, rect.width)) * this.canvas.width;
-      const canvasY = ((this.mouseClientY - rect.top) / Math.max(1, rect.height)) * this.canvas.height;
+      const rect = this.canvasRect;
+      const canvasX = ((this.mouseClientX - rect.left) / rect.width) * this.canvas.width;
+      const canvasY = ((this.mouseClientY - rect.top) / rect.height) * this.canvas.height;
       const sx = ((canvasX - this.viewRect.x) / Math.max(1, this.viewRect.w)) * this.viewRect.internalW;
       const sy = ((canvasY - this.viewRect.y) / Math.max(1, this.viewRect.h)) * this.viewRect.internalH;
       aimAngle = Math.atan2(sy - playerScreenY, sx - playerScreenX);
@@ -199,6 +280,7 @@ export class InputManager {
       this.keys.has('ShiftLeft') ||
       this.keys.has('ShiftRight') ||
       this.keys.has('Space') ||
+      this.keys.has('KeyV') ||
       this.touchBrakeHeld;
 
     return {
@@ -211,8 +293,37 @@ export class InputManager {
       gunFiring,
       effectiveGunMode,
       interactPressed,
+      dozePressed,
       brakeHeld,
+      matchVelocityPressed,
+      cycleTargetPressed,
     };
+  }
+
+  private setTouchMode(isTouch: boolean): void {
+    if (this.isTouchDevice === isTouch) return;
+    this.isTouchDevice = isTouch;
+    if (isTouch) {
+      this.mouseLeftDown = false;
+      this.mouseRightDown = false;
+    } else {
+      this.touchLeftX = 0;
+      this.touchLeftY = 0;
+      this.touchRightX = 0;
+      this.touchRightY = 0;
+      this.touchRightActive = false;
+      this.touchBrakeHeld = false;
+      this.touchJumpHeld = false;
+      this.touchJetPrev = false;
+    }
+    this.onInputModeChange(isTouch);
+  }
+
+  private emitCanvasClickFromClient(clientX: number, clientY: number): void {
+    const rect = this.canvasRect;
+    const canvasX = ((clientX - rect.left) / rect.width) * this.canvas.width;
+    const canvasY = ((clientY - rect.top) / rect.height) * this.canvas.height;
+    this.onCanvasClick(canvasX, canvasY);
   }
 
   private bindEvents(): void {
@@ -224,17 +335,58 @@ export class InputManager {
       { passive: false } as AddEventListenerOptions
     );
 
-    // Auto-detect touch devices on first touchstart
-    const markTouch = () => {
-      if (!this.isTouchDevice) {
-        this.isTouchDevice = true;
-        this.onTouchDetected();
+    // Dynamic pointer-coarse media query listener (e.g. toggling mobile emulation or detachable keyboard)
+    if (typeof window.matchMedia === 'function') {
+      const coarseQuery = window.matchMedia('(pointer: coarse)');
+      const onMediaChange = () => {
+        if (coarseQuery.matches) {
+          this.setTouchMode(true);
+        }
+      };
+      if (typeof coarseQuery.addEventListener === 'function') {
+        coarseQuery.addEventListener('change', onMediaChange);
       }
-    };
-    window.addEventListener('touchstart', markTouch, { passive: true });
+    }
 
-    // Keyboard controls
+    // Dynamic input-source hot-switching: Touch -> Touch mode
+    window.addEventListener(
+      'touchstart',
+      () => {
+        this.lastTouchTimestamp = performance.now();
+        this.setTouchMode(true);
+      },
+      { passive: true }
+    );
+
+    // Authoritative PointerEvent detection distinguishes real mouse from touch-emulated mouse events!
+    window.addEventListener(
+      'pointerdown',
+      (e: PointerEvent) => {
+        if (e.pointerType === 'touch') {
+          this.lastTouchTimestamp = performance.now();
+          this.setTouchMode(true);
+        } else if (e.pointerType === 'mouse') {
+          this.setTouchMode(false);
+        }
+      },
+      { passive: true }
+    );
+
+    window.addEventListener(
+      'pointermove',
+      (e: PointerEvent) => {
+        if (e.pointerType === 'mouse' && (Math.abs(e.movementX) > 1 || Math.abs(e.movementY) > 1)) {
+          this.setTouchMode(false);
+        }
+      },
+      { passive: true }
+    );
+
+    // Keyboard controls (real keyboard input immediately hot-switches back to PC mode!)
     window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Unidentified') {
+        this.setTouchMode(false);
+      }
       if (e.code === 'Escape') {
         this.onEscape();
         return;
@@ -250,6 +402,15 @@ export class InputManager {
       }
       if ((e.code === 'KeyE' || e.code === 'KeyF') && !e.repeat) {
         this.interactEdgeQueued = true;
+      }
+      if (e.code === 'KeyC' && !e.repeat) {
+        this.dozeEdgeQueued = true;
+      }
+      if (e.code === 'KeyT' && !e.repeat) {
+        this.cycleTargetEdgeQueued = true;
+      }
+      if (e.code === 'KeyV' && !e.repeat) {
+        this.matchVelocityEdgeQueued = true;
       }
       if ((e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp') && !e.repeat) {
         this.jumpEdgeQueued = true;
@@ -274,20 +435,41 @@ export class InputManager {
       this.clearTransient();
     });
 
-    // Mouse aiming & sampling gun firing
+    // Mouse aiming & sampling gun firing (guarded against post-touch synthetic mouse events)
     this.canvas.addEventListener('mousemove', (e) => {
+      if (performance.now() - this.lastTouchTimestamp < 650) return;
       this.mouseClientX = e.clientX;
       this.mouseClientY = e.clientY;
       this.mouseHasMoved = true;
+      if (this.isTouchDevice) {
+        this.setTouchMode(false);
+      }
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
+      if (performance.now() - this.lastTouchTimestamp < 650) return;
       this.mouseClientX = e.clientX;
       this.mouseClientY = e.clientY;
       this.mouseHasMoved = true;
-      if (e.button === 0) this.mouseLeftDown = true;
+      this.setTouchMode(false);
+      if (e.button === 0) {
+        this.mouseLeftDown = true;
+        this.emitCanvasClickFromClient(e.clientX, e.clientY);
+      }
       if (e.button === 2) this.mouseRightDown = true;
     });
+
+    // Allow tapping directly on canvas (e.g. tapping a planet in SPACE mode on touch devices!)
+    this.canvas.addEventListener(
+      'touchstart',
+      (e) => {
+        const t = e.changedTouches[0];
+        if (t) {
+          this.emitCanvasClickFromClient(t.clientX, t.clientY);
+        }
+      },
+      { passive: true }
+    );
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.mouseLeftDown = false;
