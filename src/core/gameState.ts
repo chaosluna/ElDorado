@@ -1,0 +1,129 @@
+import { GameMode, TransitionState } from './types';
+import { ShipLog } from './shipLog';
+import { TimeLoopManager } from './timeLoop';
+
+export interface SupernovaState {
+  progress: number; // 0..1
+  duration: number;
+  reason: string;
+}
+
+export class GameStateMachine {
+  public mode: GameMode = 'PLANET';
+  public shipUnlocked = false;
+  public transition: TransitionState | null = null;
+  public supernova: SupernovaState | null = null;
+  public memoryPulseTimer = 0;
+
+  public readonly log: ShipLog;
+  public readonly loop: TimeLoopManager;
+
+  private onWorldReset: () => void;
+  private onSwapWorld: (target: 'PLANET' | 'SPACE') => void;
+
+  constructor(
+    log: ShipLog,
+    onWorldReset: () => void,
+    onSwapWorld: (target: 'PLANET' | 'SPACE') => void
+  ) {
+    this.log = log;
+    this.loop = new TimeLoopManager(log.hasLinkedStatue);
+    this.shipUnlocked = log.launchCodeKnown && log.loopCount > 1;
+    this.onWorldReset = onWorldReset;
+    this.onSwapWorld = onSwapWorld;
+  }
+
+  public beginTransition(to: 'PLANET' | 'SPACE', label: string): void {
+    if (this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA') return;
+    const from = this.mode === 'SPACE' ? 'SPACE' : 'PLANET';
+    this.transition = {
+      from,
+      to,
+      progress: 0,
+      duration: 0.9,
+      label,
+      swapped: false,
+    };
+    this.mode = 'TRANSITION';
+  }
+
+  public triggerSupernova(reason = '恒星超新星爆发 — 记忆回溯至篝火营地'): void {
+    if (this.mode === 'SUPERNOVA') return;
+    this.transition = null;
+    this.supernova = {
+      progress: 0,
+      duration: 2.6,
+      reason,
+    };
+    this.mode = 'SUPERNOVA';
+  }
+
+  public triggerManualReset(): void {
+    this.triggerSupernova('冥想回溯 — 重置当前时间循环');
+  }
+
+  public triggerMemoryLink(): boolean {
+    const firstTime = !this.log.hasLinkedStatue;
+    this.log.markStatueLinked();
+    const activated = this.loop.activateLoop();
+    this.memoryPulseTimer = 2.4;
+    return firstTime || activated;
+  }
+
+  public update(dt: number, paused: boolean): void {
+    if (this.memoryPulseTimer > 0) {
+      this.memoryPulseTimer = Math.max(0, this.memoryPulseTimer - dt);
+    }
+
+    if (paused) return;
+
+    if (this.mode === 'SUPERNOVA' && this.supernova) {
+      this.supernova.progress += dt / this.supernova.duration;
+      if (this.supernova.progress >= 1) {
+        this.completeLoopReset();
+      }
+      return;
+    }
+
+    if (this.mode === 'TRANSITION' && this.transition) {
+      this.transition.progress += dt / this.transition.duration;
+      if (!this.transition.swapped && this.transition.progress >= 0.5) {
+        this.transition.swapped = true;
+        this.onSwapWorld(this.transition.to);
+      }
+      if (this.transition.progress >= 1) {
+        const dest = this.transition.to;
+        this.transition = null;
+        this.mode = dest;
+      }
+      return;
+    }
+
+    // Active simulation tick: advance countdown
+    const expired = this.loop.update(dt);
+    if (expired) {
+      this.triggerSupernova('太阳坍缩并爆发超新星 — 记忆正在回溯');
+    }
+  }
+
+  public completeLoopReset(): void {
+    this.supernova = null;
+    this.transition = null;
+    this.mode = 'PLANET';
+    this.log.incrementLoop();
+    // Once the launch code is recorded in ShipLog, subsequent loops allow direct boarding!
+    this.shipUnlocked = this.log.launchCodeKnown;
+    this.loop.reset(this.log.hasLinkedStatue);
+    this.onWorldReset();
+  }
+
+  public hardResetAll(): void {
+    this.log.resetAllProgress();
+    this.supernova = null;
+    this.transition = null;
+    this.mode = 'PLANET';
+    this.shipUnlocked = false;
+    this.loop.reset(false);
+    this.onWorldReset();
+  }
+}
