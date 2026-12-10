@@ -1,4 +1,4 @@
-import { DialoguePayload, GameMode, GunMode, OxygenStatus } from '../core/types';
+import { DialoguePayload, GameMode, GunMode, OxygenStatus, TIMELINE_WINDOWS } from '../core/types';
 
 export interface HudUpdateData {
   mode: GameMode;
@@ -13,9 +13,12 @@ export interface HudUpdateData {
   gunMode: GunMode;
   audioMuted: boolean;
   loopPhase: 'PRELUDE' | 'ACTIVE';
+  loopProgress: number;
   loopRemainingText: string;
   loopCritical: boolean;
   loopCount: number;
+  timelineHourglass: boolean;
+  timelineComet: boolean;
   hasUnreadLog: boolean;
   interactPrompt: string | null;
   secondaryPrompt: string | null;
@@ -35,6 +38,9 @@ export class HudUI {
   private readonly gunPill: HTMLButtonElement;
   private readonly gunPillText: HTMLSpanElement;
   private readonly timerMain: HTMLDivElement;
+  private readonly timelineEl: HTMLDivElement;
+  private readonly timelineFill: HTMLDivElement;
+  private readonly timelineNeedle: HTMLDivElement;
   private readonly timerSub: HTMLDivElement;
   private readonly spaceTelemetryEl: HTMLDivElement;
   private readonly muteBtn: HTMLButtonElement;
@@ -65,6 +71,8 @@ export class HudUI {
   private lastTimerClass = '';
   private lastTimerMain = '';
   private lastTimerSub = '';
+  private lastTimelineMask = -1;
+  private lastTimelineStep = -1;
   private lastUnreadLog: boolean | null = null;
   private lastInteractPrompt: string | null | undefined = undefined;
   private lastSecondaryPrompt: string | null | undefined = undefined;
@@ -130,9 +138,43 @@ export class HudUI {
     timer.className = 'hud-timer';
     this.timerMain = document.createElement('div');
     this.timerMain.className = 'timer-main prelude';
+
+    const pct = (sec: number) => `${((sec / TIMELINE_WINDOWS.durationSec) * 100).toFixed(3)}%`;
+    const mk = (tag: 'div' | 'span', cls: string, title?: string) => {
+      const el = document.createElement(tag);
+      el.className = cls;
+      if (title) el.title = title;
+      return el;
+    };
+    this.timelineEl = mk('div', 'hud-timeline') as HTMLDivElement;
+    this.timelineEl.setAttribute('aria-label', '180秒天体时间轴');
+    const tlStart = mk('span', 'tl-end');
+    tlStart.textContent = '0:00';
+    const tlTrack = mk('div', 'tl-track');
+    this.timelineFill = mk('div', 'tl-fill') as HTMLDivElement;
+
+    const tlComet = mk('div', 'tl-seg tl-comet', '1:05–2:05 冰彗星近星融冰窗口');
+    tlComet.style.left = pct(TIMELINE_WINDOWS.cometMeltStartSec);
+    tlComet.style.width = pct(TIMELINE_WINDOWS.cometMeltEndSec - TIMELINE_WINDOWS.cometMeltStartSec);
+
+    const tlDanger = mk('div', 'tl-seg tl-danger', '2:30–3:00 红巨星警戒区');
+    tlDanger.style.left = pct(TIMELINE_WINDOWS.redGiantStartSec);
+    tlDanger.style.width = pct(TIMELINE_WINDOWS.durationSec - TIMELINE_WINDOWS.redGiantStartSec);
+
+    const tlHgMid = mk('div', 'tl-mark tl-hg-mid', '0:55 沙漏星中窗 · 沙坡可登高');
+    tlHgMid.style.left = pct(TIMELINE_WINDOWS.hourglassMidSec);
+    const tlHgLate = mk('div', 'tl-mark tl-hg-late', '1:55 沙漏星晚窗 · 漏斗塔显露');
+    tlHgLate.style.left = pct(TIMELINE_WINDOWS.hourglassLateSec);
+
+    this.timelineNeedle = mk('div', 'tl-needle') as HTMLDivElement;
+    tlTrack.append(this.timelineFill, tlComet, tlDanger, tlHgMid, tlHgLate, this.timelineNeedle);
+    const tlEnd = mk('span', 'tl-end');
+    tlEnd.textContent = '3:00';
+    this.timelineEl.append(tlStart, tlTrack, tlEnd);
+
     this.timerSub = document.createElement('div');
     this.timerSub.className = 'timer-sub';
-    timer.append(this.timerMain, this.timerSub);
+    timer.append(this.timerMain, this.timelineEl, this.timerSub);
 
     this.spaceTelemetryEl = document.createElement('div');
     this.spaceTelemetryEl.className = 'space-telemetry';
@@ -328,6 +370,35 @@ export class HudUI {
     if (timerSub !== this.lastTimerSub) {
       this.lastTimerSub = timerSub;
       this.timerSub.textContent = timerSub;
+    }
+
+    const timelineActive = data.loopPhase === 'ACTIVE';
+    const timelineMask =
+      (timelineActive ? 1 : 0) |
+      (data.timelineHourglass ? 2 : 0) |
+      (data.timelineComet ? 4 : 0) |
+      (data.loopCritical ? 8 : 0);
+    if (timelineMask !== this.lastTimelineMask) {
+      this.lastTimelineMask = timelineMask;
+      this.timelineEl.classList.toggle('visible', timelineActive);
+      this.timelineEl.classList.toggle('has-hourglass', data.timelineHourglass);
+      this.timelineEl.classList.toggle('has-comet', data.timelineComet);
+      this.timelineEl.classList.toggle('critical', data.loopCritical);
+    }
+    if (timelineActive) {
+      const clampedP = Math.max(0, Math.min(1, data.loopProgress));
+      // Quantize to 0.5s ticks (360 steps across 180s) to avoid 60Hz DOM churn
+      const step = Math.round(clampedP * 360);
+      if (step !== this.lastTimelineStep) {
+        this.lastTimelineStep = step;
+        const pStr = `${((step / 360) * 100).toFixed(2)}%`;
+        this.timelineFill.style.width = pStr;
+        this.timelineNeedle.style.left = pStr;
+      }
+    } else if (this.lastTimelineStep !== 0) {
+      this.lastTimelineStep = 0;
+      this.timelineFill.style.width = '0%';
+      this.timelineNeedle.style.left = '0%';
     }
 
     const telemetry = inSpace ? data.spaceTelemetry : null;

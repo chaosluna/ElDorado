@@ -37,6 +37,8 @@ export interface OxygenVent {
   y: number;
   radius: number;
   label: string;
+  /** Whether this oxygen crystal is in a safe zone where portable +30s dozing is permitted */
+  canDoze?: boolean;
 }
 
 export interface PixelSensorRegion {

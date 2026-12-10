@@ -1,5 +1,33 @@
 import { ClueId } from '../core/types';
 
+export const COMET_MELT_HEAT_THRESHOLD = 0.65;
+export const ORBIT_LEAD_ARC_SECONDS = 10;
+const HEAT_DIST_FAR = 190;
+const HEAT_DIST_NEAR = 118;
+
+export interface PlanetExploreBadge {
+  hasMoreToExplore: boolean;
+  completed: boolean;
+}
+
+export type PlanetExploreBadgeMap = Partial<Record<PlanetBody['id'], PlanetExploreBadge>>;
+
+export interface OrbitStatePoint {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+}
+
+export interface CometThermalArc {
+  startAngle: number;
+  endAngle: number;
+  startTimeSec: number;
+  endTimeSec: number;
+  points: Array<{ x: number; y: number; heat: number }>;
+}
+
 export interface PlanetBody {
   id: 'homeworld' | 'hourglass' | 'comet' | 'hollow';
   name: string;
@@ -43,6 +71,7 @@ export class SolarSystem {
   public orbitTime = 0;
   public lastClickTargets: SpaceWaypointHitbox[] = [];
   private readonly stars: SpaceStar[];
+  private cachedCometThermalArc: CometThermalArc | null = null;
 
   constructor() {
     this.planets = [
@@ -154,14 +183,92 @@ export class SolarSystem {
   }
 
   /**
+   * Computes exact tilted-ellipse orbital position & velocity at arbitrary `timeSec`.
+   * Single source of truth shared by live simulation, locked lead-arc prediction, and thermal arc sampling.
+   */
+  public computeOrbitState(p: PlanetBody, timeSec: number): OrbitStatePoint {
+    const a = p.initialAngle + p.angularSpeed * timeSec;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const ex = ca * p.orbitRx;
+    const ey = sa * p.orbitRy;
+    const dex = -sa * p.orbitRx * p.angularSpeed;
+    const dey = ca * p.orbitRy * p.angularSpeed;
+    const ct = Math.cos(p.orbitTilt);
+    const st = Math.sin(p.orbitTilt);
+    return {
+      x: ex * ct - ey * st,
+      y: ex * st + ey * ct,
+      vx: dex * ct - dey * st,
+      vy: dex * st + dey * ct,
+      angle: a,
+    };
+  }
+
+  public getAmbientHeatAt(x: number, y: number): number {
+    const d = Math.hypot(x, y);
+    return Math.max(0, Math.min(1, (HEAT_DIST_FAR - d) / (HEAT_DIST_FAR - HEAT_DIST_NEAR)));
+  }
+
+  /**
    * Computes normalized solar ambient heat [0, 1] for a body based on heliocentric distance.
    * Pre-wired for Ice Comet perihelion melting (ambientHeat >= 0.65 during ~1:05..2:05).
    */
   public getPlanetAmbientHeat(planetId: PlanetBody['id']): number {
     const p = this.getPlanetById(planetId);
-    if (!p) return 0;
-    const d = Math.hypot(p.x, p.y);
-    return Math.max(0, Math.min(1, (190 - d) / (190 - 118)));
+    return p ? this.getAmbientHeatAt(p.x, p.y) : 0;
+  }
+
+  /**
+   * Computes the exact orbital arc on the Ice Comet's ellipse where `ambientHeat >= 0.65`
+   * during the 180s loop pass, derived directly from the live thermal formula & orbital parameters.
+   */
+  public getCometThermalArc(samples = 28): CometThermalArc | null {
+    const comet = this.getPlanetById('comet');
+    if (!comet) return null;
+    const rx2 = comet.orbitRx * comet.orbitRx;
+    const ry2 = comet.orbitRy * comet.orbitRy;
+    const dMax = HEAT_DIST_FAR - COMET_MELT_HEAT_THRESHOLD * (HEAT_DIST_FAR - HEAT_DIST_NEAR);
+    const cosLim = Math.sqrt(Math.max(0, Math.min(1, (dMax * dMax - ry2) / Math.max(1, rx2 - ry2))));
+    const startAngle = Math.acos(cosLim);
+    const endAngle = Math.PI - startAngle;
+    const ct = Math.cos(comet.orbitTilt);
+    const st = Math.sin(comet.orbitTilt);
+    const points: CometThermalArc['points'] = [];
+    for (let i = 0; i <= samples; i++) {
+      const a = startAngle + ((endAngle - startAngle) * i) / samples;
+      const ex = Math.cos(a) * comet.orbitRx;
+      const ey = Math.sin(a) * comet.orbitRy;
+      const x = ex * ct - ey * st;
+      const y = ex * st + ey * ct;
+      points.push({ x, y, heat: this.getAmbientHeatAt(x, y) });
+    }
+    return {
+      startAngle,
+      endAngle,
+      startTimeSec: (startAngle - comet.initialAngle) / comet.angularSpeed,
+      endTimeSec: (endAngle - comet.initialAngle) / comet.angularSpeed,
+      points,
+    };
+  }
+
+  /**
+   * Computes exact future orbital trajectory points over the next `durationSec` seconds (8-10s lead arc).
+   */
+  public getOrbitLeadArc(
+    planetId: PlanetBody['id'],
+    durationSec = ORBIT_LEAD_ARC_SECONDS,
+    segments = 16
+  ): Array<{ x: number; y: number; t: number }> {
+    const p = this.getPlanetById(planetId);
+    if (!p) return [];
+    const pts: Array<{ x: number; y: number; t: number }> = [];
+    for (let i = 0; i <= segments; i++) {
+      const dt = (durationSec * i) / segments;
+      const st = this.computeOrbitState(p, this.orbitTime + dt);
+      pts.push({ x: st.x, y: st.y, t: dt });
+    }
+    return pts;
   }
 
   public pickPlanetAtLogical(lx: number, ly: number): PlanetBody | null {
@@ -182,23 +289,12 @@ export class SolarSystem {
   public update(dt: number): void {
     this.orbitTime += dt;
     for (const p of this.planets) {
-      const a = p.initialAngle + p.angularSpeed * this.orbitTime;
-      p.angle = a;
-
-      // Parametric ellipse with optional tilt rotation & exact analytical orbital velocity
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const ex = ca * p.orbitRx;
-      const ey = sa * p.orbitRy;
-      const dex = -sa * p.orbitRx * p.angularSpeed;
-      const dey = ca * p.orbitRy * p.angularSpeed;
-      const ct = Math.cos(p.orbitTilt);
-      const st = Math.sin(p.orbitTilt);
-
-      p.x = ex * ct - ey * st;
-      p.y = ex * st + ey * ct;
-      p.vx = dex * ct - dey * st;
-      p.vy = dex * st + dey * ct;
+      const st = this.computeOrbitState(p, this.orbitTime);
+      p.angle = st.angle;
+      p.x = st.x;
+      p.y = st.y;
+      p.vx = st.vx;
+      p.vy = st.vy;
     }
   }
 
@@ -225,7 +321,8 @@ export class SolarSystem {
     shipX: number,
     shipY: number,
     shipVx: number,
-    shipVy: number
+    shipVy: number,
+    exploreBadges?: PlanetExploreBadgeMap
   ): void {
     this.lastClickTargets.length = 0;
 
@@ -270,6 +367,100 @@ export class SolarSystem {
         else ctx.lineTo(sx, sy);
       }
       ctx.stroke();
+    }
+
+    // Ice Comet perihelion melting thermal arc (exact ambientHeat >= 0.65 zone, orange-cyan highlight)
+    const thermalArc = (this.cachedCometThermalArc ??= this.getCometThermalArc(28));
+    if (thermalArc && thermalArc.points.length >= 2) {
+      const pts = thermalArc.points;
+      const p0 = pts[0];
+      const pMid = pts[pts.length >> 1];
+      const p1 = pts[pts.length - 1];
+      const sx0 = toScreenX(p0.x);
+      const sy0 = toScreenY(p0.y);
+      const sx1 = toScreenX(p1.x);
+      const sy1 = toScreenY(p1.y);
+      const cometHeat = this.getPlanetAmbientHeat('comet');
+      const isHotNow = cometHeat >= COMET_MELT_HEAT_THRESHOLD;
+
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const sx = toScreenX(pts[i].x);
+        const sy = toScreenY(pts[i].y);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.strokeStyle = isHotNow ? 'rgba(255, 158, 66, 0.34)' : 'rgba(255, 148, 62, 0.2)';
+      ctx.lineWidth = isHotNow ? 6.5 : 5;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      const arcGrad = ctx.createLinearGradient(sx0, sy0, sx1, sy1);
+      arcGrad.addColorStop(0, '#ff983c');
+      arcGrad.addColorStop(0.5, '#72f6ff');
+      arcGrad.addColorStop(1, '#ff983c');
+      ctx.strokeStyle = arcGrad;
+      ctx.lineWidth = isHotNow ? 2.6 : 2;
+      ctx.stroke();
+
+      // Crisp thermal window entry/exit pips
+      ctx.fillStyle = '#ffc978';
+      ctx.beginPath();
+      ctx.arc(sx0, sy0, 2.2, 0, Math.PI * 2);
+      ctx.arc(sx1, sy1, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle micro-tag slightly outward from perihelion midpoint when visible on screen
+      const midSX = toScreenX(pMid.x);
+      const midSY = toScreenY(pMid.y);
+      if (midSX >= 36 && midSX <= viewW - 36 && midSY >= 28 && midSY <= viewH - 24) {
+        const md = Math.hypot(pMid.x, pMid.y) || 1;
+        const lblX = midSX + (pMid.x / md) * 14;
+        const lblY = midSY + (pMid.y / md) * 14;
+        ctx.font = 'bold 7.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isHotNow ? '#a6fbff' : 'rgba(255, 206, 138, 0.85)';
+        ctx.fillText('☀ 融冰热区', lblX, lblY);
+      }
+    }
+
+    // Locked target future orbital lead arc (exact 10s predictive dashed trajectory)
+    if (lockedId) {
+      const leadPts = this.getOrbitLeadArc(lockedId, ORBIT_LEAD_ARC_SECONDS, 16);
+      if (leadPts.length >= 2) {
+        ctx.beginPath();
+        for (let i = 0; i < leadPts.length; i++) {
+          const sx = toScreenX(leadPts[i].x);
+          const sy = toScreenY(leadPts[i].y);
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.strokeStyle = 'rgba(116, 247, 255, 0.88)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const last = leadPts[leadPts.length - 1];
+        const prev = leadPts[leadPts.length - 2];
+        const ex = toScreenX(last.x);
+        const ey = toScreenY(last.y);
+        const dir = Math.atan2(last.y - prev.y, last.x - prev.x);
+
+        // Directional intercept arrowhead at t + 10s tip
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(dir);
+        ctx.fillStyle = '#74f7ff';
+        ctx.beginPath();
+        ctx.moveTo(4.5, 0);
+        ctx.lineTo(-2.5, -3);
+        ctx.lineTo(-1, 0);
+        ctx.lineTo(-2.5, 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
     }
     ctx.restore();
 
@@ -410,9 +601,25 @@ export class SolarSystem {
         ctx.stroke();
       }
 
-      // Crisp planet label & telemetry when on-screen
+      // Crisp planet label, exploration status badge & telemetry when on-screen
       const onScreen = px >= 14 && px <= viewW - 14 && py >= 20 && py <= viewH - 14;
+      const badgeInfo = p.landable ? exploreBadges?.[p.id] : undefined;
       if (onScreen) {
+        if (badgeInfo) {
+          this.drawTagPill(
+            ctx,
+            px,
+            py - p.radius - 23,
+            badgeInfo.completed ? '✓ 已全破' : '✦ 待探明',
+            'bold 7.5px sans-serif',
+            11,
+            badgeInfo.completed ? 'rgba(10, 32, 24, 0.86)' : 'rgba(32, 24, 12, 0.86)',
+            badgeInfo.completed ? 'rgba(105, 226, 156, 0.78)' : 'rgba(245, 180, 84, 0.78)',
+            badgeInfo.completed ? '#9ef5c2' : '#ffe29c',
+            0.9
+          );
+        }
+
         ctx.font = 'bold 9.5px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = isLocked ? '#74f7ff' : nearestId === p.id ? '#fff4d2' : 'rgba(210, 228, 248, 0.88)';
@@ -468,28 +675,50 @@ export class SolarSystem {
         // Compact readable pill slightly inward from arrow
         const labelX = Math.max(40, Math.min(viewW - 40, ix - Math.cos(ang) * 16));
         const labelY = Math.max(edgeMinY + 6, Math.min(edgeMaxY - 4, iy - Math.sin(ang) * 14));
-        const labelText = `${isLocked ? '◎ ' : ''}${p.shortName} ${Math.round(dist)}m`;
-
-        ctx.font = isLocked ? 'bold 8.5px sans-serif' : '8px sans-serif';
-        const tw = ctx.measureText(labelText).width;
-        const pw = tw + 8;
-        const ph = 13;
-
-        ctx.fillStyle = isLocked ? 'rgba(10, 32, 52, 0.92)' : 'rgba(7, 13, 26, 0.84)';
-        ctx.strokeStyle = isLocked ? '#6ef2ff' : p.colorCore;
-        ctx.lineWidth = isLocked ? 1.2 : 0.8;
-        ctx.beginPath();
-        ctx.roundRect(labelX - pw * 0.5, labelY - ph * 0.5, pw, ph, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = isLocked ? '#b8fbff' : '#e6f0ff';
-        ctx.fillText(labelText, labelX, labelY + 0.5);
-        ctx.textBaseline = 'alphabetic';
+        const statusGlyph = badgeInfo ? (badgeInfo.completed ? ' ✓' : ' ✦') : '';
+        const labelText = `${isLocked ? '◎ ' : ''}${p.shortName}${statusGlyph} ${Math.round(dist)}m`;
+        this.drawTagPill(
+          ctx,
+          labelX,
+          labelY,
+          labelText,
+          isLocked ? 'bold 8.5px sans-serif' : '8px sans-serif',
+          13,
+          isLocked ? 'rgba(10, 32, 52, 0.92)' : 'rgba(7, 13, 26, 0.84)',
+          isLocked ? '#6ef2ff' : p.colorCore,
+          isLocked ? '#b8fbff' : '#e6f0ff',
+          isLocked ? 1.2 : 0.8
+        );
       }
     }
+  }
+
+  private drawTagPill(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    text: string,
+    font: string,
+    h: number,
+    bg: string,
+    border: string,
+    fg: string,
+    lineW: number
+  ): void {
+    ctx.font = font;
+    const pw = ctx.measureText(text).width + 8;
+    ctx.fillStyle = bg;
+    ctx.strokeStyle = border;
+    ctx.lineWidth = lineW;
+    ctx.beginPath();
+    ctx.roundRect(cx - pw * 0.5, cy - h * 0.5, pw, h, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = fg;
+    ctx.fillText(text, cx, cy + 0.5);
+    ctx.textBaseline = 'alphabetic';
   }
 
   private generateStarfield(count: number): SpaceStar[] {

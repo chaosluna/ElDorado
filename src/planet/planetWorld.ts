@@ -73,8 +73,8 @@ export class PlanetWorld {
     this.snapCameraTo(this.meta.spawnX, this.meta.spawnY);
   }
 
-  public fastForwardCurrentPlanet(newElapsedSec: number): void {
-    this.manager.fastForwardActivePlanet(newElapsedSec);
+  public fastForwardCurrentPlanet(newElapsedSec: number, ambientHeat = 0): void {
+    this.manager.fastForwardActivePlanet(newElapsedSec, ambientHeat);
   }
 
   public openDoorById(doorId: string): boolean {
@@ -99,6 +99,22 @@ export class PlanetWorld {
       }
     }
     return null;
+  }
+
+  /**
+   * Verifies an oxygen crystal is both flagged safe for portable dozing AND not buried by solid terrain.
+   */
+  public isVentDozeSafe(vent: OxygenVent | null): boolean {
+    if (!vent || vent.canDoze === false) return false;
+    const grid = this.grid;
+    for (let dy = -12; dy <= -2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (grid.isSolid(vent.x + dx, vent.y + dy)) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   public snapCameraTo(targetX: number, targetY: number): void {
@@ -160,6 +176,9 @@ export class PlanetWorld {
     }
 
     grid.step(ambientHeat);
+    if (loopActive) {
+      this.manager.syncActiveElapsed(loopElapsed);
+    }
 
     // Evaluate PixelSensorRegions & GridDoors at 10Hz (every 6 ticks)
     if (meta.sensors.length > 0 && this.animTick % 6 === 0) {

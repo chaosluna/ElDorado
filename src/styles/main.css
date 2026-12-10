@@ -285,6 +285,82 @@ body {
   letter-spacing: 0.5px;
 }
 
+/* Knowledge-driven 180s Celestial Timeline Ruler */
+.hud-timeline {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 162px;
+  margin: 3px 0 2px;
+}
+.hud-timeline.visible { display: flex; }
+.tl-end {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1;
+  color: rgba(154, 177, 204, 0.78);
+  flex-shrink: 0;
+}
+.tl-track {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+.tl-fill,
+.tl-seg {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 999px;
+}
+.tl-fill { left: 0; width: 0%; background: rgba(245, 180, 84, 0.42); }
+.tl-seg { pointer-events: auto; z-index: 1; }
+.tl-comet {
+  display: none;
+  background: linear-gradient(90deg, #ff9e42eb, #6ef4fff5, #ff9e42eb);
+  box-shadow: 0 0 6px rgba(110, 244, 255, 0.45);
+}
+.hud-timeline.has-comet .tl-comet,
+.hud-timeline.has-hourglass .tl-mark { display: block; }
+.tl-danger { background: rgba(255, 82, 104, 0.8); }
+.tl-mark,
+.tl-needle {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 1px;
+}
+.tl-mark { display: none; pointer-events: auto; z-index: 2; }
+.tl-hg-mid {
+  width: 2px;
+  height: 8px;
+  background: #ffd36e;
+  box-shadow: 0 0 5px rgba(245, 180, 84, 0.85);
+}
+.tl-hg-late {
+  width: 5px;
+  height: 5px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: #ffe99e;
+  border: 1px solid #d48cff;
+  box-shadow: 0 0 6px rgba(212, 140, 255, 0.85);
+}
+.tl-needle {
+  left: 0%;
+  width: 2px;
+  height: 9px;
+  background: #fff;
+  box-shadow: 0 0 6px rgba(255, 240, 180, 0.95);
+  z-index: 3;
+}
+.hud-timeline.critical .tl-needle {
+  background: #ff98a4;
+  box-shadow: 0 0 7px rgba(255, 82, 104, 0.95);
+}
+
 @keyframes pulseWarn {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.65; transform: scale(1.04); }
@@ -352,7 +428,7 @@ body {
 /* ===== Toast & Dialogue ===== */
 .toast-banner {
   position: absolute;
-  top: 72px;
+  top: 108px;
   left: 50%;
   transform: translateX(-50%) translateY(-10px);
   background: rgba(14, 26, 48, 0.94);
@@ -1148,15 +1224,45 @@ body {
     padding: 1px 4px;
   }
   .hud-timer {
-    padding: 4px 10px;
-    min-width: 132px;
+    padding: 3px 10px;
+    min-width: 144px;
   }
   .timer-main {
-    font-size: 14px;
+    font-size: 13px;
+  }
+  .hud-timeline {
+    min-width: 136px;
+    margin: 2px 0 1px;
+    gap: 4px;
+  }
+  .tl-end {
+    font-size: 8px;
+  }
+  .tl-track {
+    height: 3px;
+  }
+  .tl-hg-mid {
+    height: 7px;
+  }
+  .tl-hg-late {
+    width: 4.5px;
+    height: 4.5px;
+  }
+  .tl-needle {
+    height: 8px;
+  }
+  .timer-sub {
+    font-size: 9px;
+    margin-top: 1px;
   }
   .space-telemetry {
     font-size: 10px;
     padding: 2px 9px;
+  }
+  .toast-banner {
+    top: 84px;
+    font-size: 11px;
+    padding: 4px 12px;
   }
   .joystick-zone {
     width: 108px;

@@ -64,6 +64,7 @@ function createCometMeta(): PlanetInstanceMeta {
       y: 96,
       radius: 24,
       label: '古代补氧晶簇 · 冰原裂隙口',
+      canDoze: true,
     },
     {
       id: 'vent_comet_mid',
@@ -71,6 +72,7 @@ function createCometMeta(): PlanetInstanceMeta {
       y: 166,
       radius: 26,
       label: '古代补氧晶簇 · 中层冰道',
+      canDoze: true,
     },
     {
       id: 'vent_comet_sanctuary',
@@ -78,6 +80,7 @@ function createCometMeta(): PlanetInstanceMeta {
       y: 104,
       radius: 26,
       label: '古代补氧晶簇 · 寒核圣殿',
+      canDoze: true,
     },
   ];
 

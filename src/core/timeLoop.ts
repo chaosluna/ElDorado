@@ -38,15 +38,15 @@ export class TimeLoopManager {
   }
 
   /**
-   * Fast-forwards active loop time (e.g. dozing by campfire or ship cabin).
+   * Fast-forwards active loop time (e.g. dozing by campfire, ship cabin, or safe oxygen crystal).
+   * Advances up to remaining loop time; reaching 0 triggers the normal 180s loop-end sequence.
    * Returns actual seconds advanced.
    */
   public fastForward(seconds: number): number {
-    if (this.phase !== 'ACTIVE' || seconds <= 0) return 0;
-    const actual = Math.min(seconds, Math.max(0, this.remaining - 20));
-    if (actual <= 0) return 0;
-    this.elapsed += actual;
-    this.remaining = Math.max(0, this.remaining - actual);
+    if (this.phase !== 'ACTIVE' || seconds <= 0 || this.remaining <= 0) return 0;
+    const actual = Math.min(seconds, this.remaining);
+    this.elapsed = Math.min(this.duration, this.elapsed + actual);
+    this.remaining = Math.max(0, this.duration - this.elapsed);
     return actual;
   }
 

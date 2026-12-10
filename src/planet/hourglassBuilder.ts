@@ -67,6 +67,7 @@ function createHourglassMeta(): PlanetInstanceMeta {
       y: 218,
       radius: 24,
       label: '古代补氧晶簇 · 下殿',
+      canDoze: false, // Deep lower hall gets buried by falling sand after 0:55
     },
     {
       id: 'vent_hg_mid',
@@ -74,6 +75,7 @@ function createHourglassMeta(): PlanetInstanceMeta {
       y: 184,
       radius: 24,
       label: '古代补氧晶簇 · 中殿',
+      canDoze: true,
     },
     {
       id: 'vent_hg_upper',
@@ -81,6 +83,7 @@ function createHourglassMeta(): PlanetInstanceMeta {
       y: 126,
       radius: 24,
       label: '古代补氧晶簇 · 上层回廊',
+      canDoze: true,
     },
   ];
 

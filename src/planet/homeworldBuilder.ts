@@ -92,6 +92,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       y: 182,
       radius: 24,
       label: '古代通风口 · 斜井阶台',
+      canDoze: true,
     },
     {
       id: 'vent_cavern',
@@ -99,6 +100,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       y: 217,
       radius: 24,
       label: '古代补氧晶簇 · 地热腔',
+      canDoze: true,
     },
   ];
 

@@ -106,9 +106,21 @@ export class PlanetManager {
   }
 
   /**
-   * Advances macroscopic state on the active planet (e.g. when player dozes +30s by campfire or ship).
+   * Keeps active planet's synced elapsed timestamp aligned with live simulation ticks,
+   * preventing double-injection of macroscopic time slices on subsequent doze or re-entry.
    */
-  public fastForwardActivePlanet(newElapsedSec: number): void {
+  public syncActiveElapsed(elapsedSec: number): void {
+    const entry = this.cache.get(this.currentId);
+    if (!entry) return;
+    if (elapsedSec > entry.lastSyncedElapsed) {
+      entry.lastSyncedElapsed = elapsedSec;
+    }
+  }
+
+  /**
+   * Advances macroscopic state on the active planet (e.g. when player dozes +30s by campfire, ship, or safe oxygen crystal).
+   */
+  public fastForwardActivePlanet(newElapsedSec: number, ambientHeat = 0): void {
     const entry = this.cache.get(this.currentId);
     if (!entry) return;
     if (entry.def.injectTimeSlice && newElapsedSec > entry.lastSyncedElapsed) {
@@ -118,6 +130,11 @@ export class PlanetManager {
         newElapsedSec,
         entry.lastSyncedElapsed
       );
+    }
+    if (ambientHeat >= 0.65) {
+      for (let i = 0; i < 6; i++) {
+        entry.liveGrid.step(ambientHeat);
+      }
     }
     entry.lastSyncedElapsed = newElapsedSec;
   }

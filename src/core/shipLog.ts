@@ -25,6 +25,19 @@ export interface ShipLogNodeState extends ClueDefinition {
   visibleInGraph: boolean;
 }
 
+export interface TimelineKnowledgeState {
+  hourglass: boolean;
+  comet: boolean;
+}
+
+export interface RegionExplorationSummary {
+  region: ClueRegion;
+  discovered: number;
+  total: number;
+  hasMoreToExplore: boolean;
+  completed: boolean;
+}
+
 export const REGION_LABELS: Record<ClueRegion, { name: string; color: string }> = {
   homeworld: { name: '壁炉星 · 母星', color: '#69e29c' },
   hourglass: { name: '沙漏星 · 流沙神殿', color: '#f5b454' },
@@ -369,6 +382,37 @@ export class ShipLog {
     const def = CLUE_CATALOG.find((c) => c.id === id);
     if (!def) return false;
     return def.links.some((targetId) => !this.discovered.has(targetId));
+  }
+
+  /**
+   * Knowledge-driven timeline unlock flags (zero spoilers before scanning relevant clues).
+   */
+  public getTimelineKnowledge(): TimelineKnowledgeState {
+    return {
+      hourglass:
+        this.discovered.has('hourglass_surface') ||
+        this.discovered.has('hourglass_hall') ||
+        this.discovered.has('hourglass_tower'),
+      comet:
+        this.discovered.has('comet_surface') ||
+        this.discovered.has('hourglass_freq') ||
+        this.discovered.has('comet_core_freq'),
+    };
+  }
+
+  /**
+   * Aggregates discovery completion for a planetary region to drive Space Map badges.
+   */
+  public getRegionExplorationStatus(region: ClueRegion): RegionExplorationSummary {
+    let discovered = 0;
+    let total = 0;
+    for (const item of CLUE_CATALOG) {
+      if (item.region !== region) continue;
+      total += 1;
+      if (this.discovered.has(item.id)) discovered += 1;
+    }
+    const completed = total > 0 && discovered >= total;
+    return { region, discovered, total, hasMoreToExplore: !completed, completed };
   }
 
   public getNodes(): ShipLogNodeState[] {

@@ -293,6 +293,56 @@ export class Astronaut {
     return null;
   }
 
+  public isOverlappingSolid(grid: CellularGrid): boolean {
+    return this.overlapsSolid(grid, this.x, this.y);
+  }
+
+  /**
+   * Ensures the astronaut is not embedded in solid pixels or lava after a time-slice fast-forward.
+   */
+  public ensureSafePosition(grid: CellularGrid, fallbackX: number, fallbackY: number): boolean {
+    const blocked = (cx: number, by: number): boolean =>
+      this.overlapsSolid(grid, cx, by) ||
+      grid.get(Math.floor(cx), Math.floor(by - 2)) === Material.LAVA ||
+      grid.get(Math.floor(cx), Math.floor(by - 7)) === Material.LAVA;
+
+    if (!blocked(this.x, this.y)) return true;
+
+    const tryRise = (cx: number, baseY: number): boolean => {
+      for (let up = 0; up <= 18; up++) {
+        const ny = baseY - up;
+        if (ny >= this.height + 2 && !blocked(cx, ny)) {
+          this.x = cx;
+          this.y = ny;
+          this.vx = 0;
+          this.vy = 0;
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (tryRise(this.x, this.y)) return true;
+    for (let step = 0; step <= 10; step += 2) {
+      if (tryRise(grid.wrapX(fallbackX + step), fallbackY)) return true;
+      if (step > 0 && tryRise(grid.wrapX(fallbackX - step), fallbackY)) return true;
+    }
+
+    // Final safety net: clear loose SAND only at safe anchor
+    const sx = Math.round(grid.wrapX(fallbackX));
+    const sy = Math.round(fallbackY);
+    for (let py = Math.max(2, sy - this.height - 1); py < sy; py++) {
+      for (let px = sx - 4; px <= sx + 4; px++) {
+        if (grid.get(px, py) === Material.SAND) grid.set(px, py, Material.EMPTY);
+      }
+    }
+    this.x = grid.wrapX(fallbackX);
+    this.y = fallbackY;
+    this.vx = 0;
+    this.vy = 0;
+    return !this.overlapsSolid(grid, this.x, this.y);
+  }
+
   private overlapsSolid(grid: CellularGrid, cx: number, bottomY: number): boolean {
     const left = Math.floor(cx - this.halfW);
     const right = Math.floor(cx + this.halfW - 0.01);

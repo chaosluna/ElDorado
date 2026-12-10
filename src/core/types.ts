@@ -66,3 +66,12 @@ export type OxygenStatus = 'surface' | 'vent' | 'underground' | 'vacuum' | 'wate
 
 export const LAUNCH_CODE = '7319';
 export const LOOP_DURATION_SECONDS = 180;
+
+export const TIMELINE_WINDOWS = {
+  hourglassMidSec: 55,
+  hourglassLateSec: 115,
+  cometMeltStartSec: 65,
+  cometMeltEndSec: 125,
+  redGiantStartSec: 150,
+  durationSec: LOOP_DURATION_SECONDS,
+} as const;
