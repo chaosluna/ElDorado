@@ -1,0 +1,144 @@
+import { CellularGrid, PlanetRenderTheme } from './cellularGrid';
+import { Material } from './materials';
+
+export type PlanetId = 'homeworld' | 'hourglass' | 'comet' | 'hollow';
+
+export type InteractableKind =
+  | 'campfire'
+  | 'npc_ela'
+  | 'ship'
+  | 'geothermal_stele'
+  | 'homeworld_freq'
+  | 'code_terminal'
+  | 'memory_statue'
+  | 'ruin_chronicle'
+  | 'obs_sensor_stele'
+  | 'hg_obs_stele'
+  | 'hg_guide_stele'
+  | 'hg_freq_stele'
+  | 'hg_tower_scroll';
+
+export interface PlanetInteractable {
+  id: string;
+  kind: InteractableKind;
+  x: number;
+  y: number; // ground contact y
+  radius: number;
+  title: string;
+}
+
+export interface OxygenVent {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  label: string;
+}
+
+export interface PixelSensorRegion {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  targetMaterials: Material[];
+  threshold: number;
+  releaseThreshold: number;
+  latch?: boolean;
+  label?: string;
+  /** Optional polyline connecting sensor to its driven door/lamp for visual feedback */
+  conduitPoints?: Array<{ x: number; y: number }>;
+  /** Where to draw the 5-bar energy gauge (defaults to left of basin) */
+  gaugeX?: number;
+  gaugeY?: number;
+  // Runtime state
+  count: number;
+  ratio: number;
+  active: boolean;
+  lastStepBucket: number;
+}
+
+export interface GridDoor {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  sensorIds: string[];
+  logic: 'AND' | 'OR';
+  initialOpen?: boolean;
+  /** If true, door is opened/closed programmatically (e.g., Memory Statue East Gate) */
+  manualOnly?: boolean;
+  // Runtime state
+  open: boolean;
+}
+
+export interface PlanetInstanceMeta {
+  planetId: PlanetId;
+  width: number;
+  height: number;
+  spawnX: number;
+  spawnY: number;
+  shipX: number;
+  shipY: number;
+  campfireX?: number;
+  campfireY?: number;
+  oxygenVents: OxygenVent[];
+  interactables: PlanetInteractable[];
+  sensors: PixelSensorRegion[];
+  doors: GridDoor[];
+  /** Planet-specific auxiliary data (trees, lanterns, fissure coords, etc.) */
+  extras: Record<string, unknown>;
+}
+
+export interface PlanetRenderState {
+  loopProgress: number;
+  loopElapsed: number;
+  shipUnlocked: boolean;
+  statueLinked: boolean;
+  memoryPulse: number;
+  animTick: number;
+}
+
+export interface WorldToScreenFn {
+  (wx: number, wy: number): { sx: number; sy: number; visible: boolean };
+}
+
+export interface PlanetDefinition {
+  id: PlanetId;
+  name: string;
+  shortName: string;
+  width: number;
+  height: number;
+  gravityScale: number;
+  hasAtmosphere: boolean;
+  /** When hasAtmosphere is true, y <= surfaceAtmoMaxY is breathable surface atmosphere */
+  surfaceAtmoMaxY: number;
+  theme: PlanetRenderTheme;
+  /** Builds fresh planet geometry + metadata (runs initial settle once before snapshot caching) */
+  build: (grid: CellularGrid) => PlanetInstanceMeta;
+  /** Creates fresh metadata matching the clean initial snapshot without re-running grid generation */
+  createMeta: () => PlanetInstanceMeta;
+  /** Injects macroscopic world state at `elapsedSec` (0..180) on landing or fast-forward */
+  injectTimeSlice?: (
+    grid: CellularGrid,
+    meta: PlanetInstanceMeta,
+    elapsedSec: number,
+    fromElapsedSec?: number
+  ) => void;
+  /** Per-tick dynamic emitters (campfire, spring, sandfall, funnel drain, etc.) */
+  updateDynamic?: (
+    grid: CellularGrid,
+    meta: PlanetInstanceMeta,
+    animTick: number,
+    loopActive: boolean,
+    loopElapsed: number
+  ) => void;
+  /** Renders planet-specific crisp pixel props (trees, ship, steles, statues, temple accents) */
+  renderProps?: (
+    ctx: CanvasRenderingContext2D,
+    meta: PlanetInstanceMeta,
+    worldToScreen: WorldToScreenFn,
+    state: PlanetRenderState
+  ) => void;
+}

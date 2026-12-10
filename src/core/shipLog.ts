@@ -1,85 +1,241 @@
-import { ClueDefinition, ClueId, LAUNCH_CODE } from './types';
+import { ClueDefinition, ClueId, ClueRegion, LAUNCH_CODE, ResonanceCode } from './types';
 
 const STORAGE_KEY = 'eldorado_ship_log_v1';
 
+/**
+ * Legacy Sprint 1 clue ID migration map for zero-breakage localStorage compatibility.
+ */
+const LEGACY_CLUE_MAP: Record<string, ClueId> = {
+  orbit_hourglass: 'hourglass_surface',
+  orbit_comet: 'comet_surface',
+};
+
+export interface ResonanceFrequencyInfo {
+  clueId: ClueId;
+  code: ResonanceCode;
+  name: string;
+  planetName: string;
+  unlocked: boolean;
+}
+
+export interface ShipLogNodeState extends ClueDefinition {
+  unlocked: boolean;
+  hasMoreToExplore: boolean;
+  /** True if discovered OR directly linked from at least one discovered node (shown as rumor silhouette) */
+  visibleInGraph: boolean;
+}
+
+export const REGION_LABELS: Record<ClueRegion, { name: string; color: string }> = {
+  homeworld: { name: '壁炉星 · 母星', color: '#69e29c' },
+  hourglass: { name: '沙漏星 · 流沙神殿', color: '#f5b454' },
+  comet: { name: '冰彗星 · 寒核裂隙', color: '#6ef2ff' },
+  hollow: { name: '碎空星 · 外环伏笔', color: '#b48cff' },
+};
+
+/**
+ * 15-node networked ShipLog graph strictly aligned with docs/02-vertical-slice-mvp.md §5.
+ */
 export const CLUE_CATALOG: ClueDefinition[] = [
+  // ===== Homeworld (7 nodes) =====
   {
     id: 'campfire_wake',
-    category: 'homeworld',
+    region: 'homeworld',
     title: '壁炉星 · 篝火营地',
-    lockedTitle: '壁炉星 · 营地线索',
+    shortTitle: '篝火营地',
+    lockedTitle: '壁炉星 · 营地',
     description:
-      '你在母星篝火旁醒来。东侧发射台上的探索飞船处于锁定状态；再往东的村庄观测站入口被山体落沙掩埋，需要用便携式采样枪清理进入。',
+      '你在母星篝火旁醒来。壁炉星地表拥有可呼吸大气；东侧发射台上的探索飞船处于锁定状态，再往东的村庄观测站西门被金沙掩埋，需要用采样枪清理进入。',
+    links: ['ship_locked', 'launch_code'],
+    graphX: 85,
+    graphY: 56,
   },
   {
     id: 'ship_locked',
-    category: 'homeworld',
-    title: '发射台 · 上锁的探索飞船',
-    lockedTitle: '发射台 · 未知机械',
+    region: 'homeworld',
+    title: '发射台 · 黄金乡号飞船',
+    shortTitle: '黄金乡号',
+    lockedTitle: '发射台 · 未知飞船',
     description:
-      '飞船舱门由四位数字发射密码锁死。密码记录在东侧村庄观测站的终端中；一旦记入日志，后续循环可直接解锁起飞。',
+      '飞船舱门由四位数字发射密码锁死。密码记录在东侧村庄观测站终端中；首次启航前还需激活古代记忆雕像同步时间回溯场。一旦记入日志，后续循环可直接登船起飞。',
+    links: ['launch_code'],
+    graphX: 85,
+    graphY: 136,
   },
   {
     id: 'launch_code',
-    category: 'homeworld',
+    region: 'homeworld',
     title: `村庄观测站 · 发射密码 ${LAUNCH_CODE}`,
-    lockedTitle: '村庄观测站 · 发射密码',
-    description: `已从观测站终端读取飞船发射密码：${LAUNCH_CODE}。可返回发射台解锁并登船升空，探索微型太阳系。`,
+    shortTitle: `密码 ${LAUNCH_CODE}`,
+    lockedTitle: '观测站 · 发射密码',
+    description: `已从观测站终端读取飞船发射密码：${LAUNCH_CODE}。隔间薄冰门后方供奉着古代记忆雕像，融冰激活雕像后即可驾船升空探索太阳系。`,
+    links: ['ship_locked', 'memory_statue'],
     keyClue: true,
+    graphX: 215,
+    graphY: 74,
   },
   {
     id: 'memory_statue',
-    category: 'homeworld',
+    region: 'homeworld',
     title: '观测站密室 · 古代记忆雕像',
-    lockedTitle: '观测站密室 · 古代遗物',
+    shortTitle: '记忆雕像',
+    lockedTitle: '观测站密室 · 遗物',
     description:
-      '雕像与你的记忆产生共振，太阳系 180 秒时间循环随之启动。每当恒星爆发超新星，世界物理将彻底重置，唯有日志中的线索得以跨越时间留存。',
+      '雕像与你的记忆产生共振，恒星赫利俄斯 180 秒时间循环随之启动，观测站东侧光门也同步解封。超新星爆发会重置所有地形与介质，唯有日志知识跨越循环永存。',
+    links: ['ruin_chronicle'],
     keyClue: true,
+    graphX: 215,
+    graphY: 152,
   },
   {
     id: 'geothermal_stele',
-    category: 'homeworld',
+    region: 'homeworld',
     title: '溪谷地热腔 · 相变石碑',
-    lockedTitle: '溪谷地下 · 未知石碑',
+    shortTitle: '相变石碑',
+    lockedTitle: '溪谷地下 · 石碑',
     description:
-      '石碑刻有古代建筑师手记：“薄冰遇热化水，水触熔岩成石并生蒸汽；唯古代遗迹基岩历劫不毁。”采样枪永远无法破坏遗迹基岩。',
+      '先民手记：“薄冰遇热化水，水触熔岩则凝为玄武岩桥，并激起足以托举身躯的炽热蒸汽。我们曾在熔池左上方凿出一间密龛，唯借蒸汽升力方可登临。”',
+    links: ['homeworld_freq'],
+    graphX: 85,
+    graphY: 222,
+  },
+  {
+    id: 'homeworld_freq',
+    region: 'homeworld',
+    title: '焰脉密龛 · 焰脉频率（▲-04）',
+    shortTitle: '焰脉 ▲-04',
+    lockedTitle: '地热顶室 · 未知频率',
+    description:
+      '【古代共鸣频率 I · 焰脉：▲-04】已入库！借水岩凝桥与蒸汽上升气流登临密龛后读取的铭文提示：水与熔岩赋予的玄武岩桥与蒸汽之翼，亦是踏足冰彗星寒核圣殿的唯一阶梯。',
+    links: ['echo_core'],
+    keyClue: true,
+    frequencyCode: '▲-04',
+    graphX: 215,
+    graphY: 248,
   },
   {
     id: 'ruin_chronicle',
-    category: 'homeworld',
+    region: 'homeworld',
     title: '遗迹高地 · 星图残碑',
-    lockedTitle: '遗迹高地 · 未知碑文',
+    shortTitle: '星图残碑',
+    lockedTitle: '遗迹高地 · 残碑',
     description:
-      '残碑记载了母星之外的三颗奇观天体：持续落沙填满神殿的「沙漏星」、近太阳融冰的「冰彗星」，以及岩浆腐蚀岩桥的「碎空星」。',
+      '残碑记载了先民在三处奇观埋下的共鸣频率：壁炉星地热腔「焰脉」、沙漏星流沙神殿「流沙」、冰彗星近星融开的寒核「霜轨」与终局调谐核心。外环碎空星的奇点仍在沉眠。',
+    links: ['hourglass_surface', 'comet_surface', 'orbit_hollow'],
+    graphX: 345,
+    graphY: 146,
+  },
+
+  // ===== Hourglass Planet (4 nodes) =====
+  {
+    id: 'hourglass_surface',
+    region: 'hourglass',
+    title: '沙漏星 · 先民观测碑',
+    shortTitle: '沙漏观测碑',
+    lockedTitle: '沙漏星 · 地表遗迹',
+    description:
+      '沙漏星无自然大气，须留意氧气表并善用飞船与地下补氧晶簇。天穹裂隙随 180 秒循环持续向三层流沙神殿倾泻金沙：早窗下殿畅通，中窗沙坡可登高，晚窗东侧大沙丘抽空露出逆向漏斗塔。',
+    links: ['hourglass_hall', 'hourglass_tower'],
+    graphX: 488,
+    graphY: 54,
   },
   {
-    id: 'orbit_hourglass',
-    category: 'solar_system',
-    title: '轨道扫描 · 沙漏星',
-    lockedTitle: '太阳系轨道 · 未知沙漠行星',
+    id: 'hourglass_hall',
+    region: 'hourglass',
+    title: '流沙神殿 · 导沙手记',
+    shortTitle: '导沙手记',
+    lockedTitle: '神殿下殿 · 未知手记',
     description:
-      '检测到巨大沙流在行星地下空洞持续倾泻。着陆与地下神殿谜题将在后续阶段开放。',
+      '下殿石碑揭示了中殿机关：主沙瀑直落中央分流楔石，默认七成半沙流向右堆成斜坡并最终掩埋下殿。若在楔石右侧喷沙筑堤改道，或将右翼沙搬入左侧压重感应皿（满 420 粒），即可打开上殿古代光门！',
+    links: ['hourglass_freq'],
+    graphX: 488,
+    graphY: 132,
   },
   {
-    id: 'orbit_comet',
-    category: 'solar_system',
-    title: '轨道扫描 · 冰彗星',
-    lockedTitle: '太阳系轨道 · 未知冰质天体',
+    id: 'hourglass_freq',
+    region: 'hourglass',
+    title: '流沙密室 · 流沙频率（◆-19）',
+    shortTitle: '流沙 ◆-19',
+    lockedTitle: '神殿上殿 · 未知频率',
     description:
-      '椭圆轨道周期性贴近恒星，表层冰壳在近星点剧烈融化，似乎包裹着一处古代核心。',
+      '【古代共鸣频率 II · 流沙：◆-19】已入库！密室星象铭文进一步指向椭圆轨道的冰彗星：每轮 1:05–2:05 掠过恒星近星点时，其北裂隙的万年玄冰将在炽热星光下自行融解。',
+    links: ['comet_surface', 'echo_core'],
+    keyClue: true,
+    frequencyCode: '◆-19',
+    graphX: 632,
+    graphY: 118,
   },
+  {
+    id: 'hourglass_tower',
+    region: 'hourglass',
+    title: '逆向漏斗塔 · 时间回溯残卷',
+    shortTitle: '漏斗塔残卷',
+    lockedTitle: '东侧沙丘 · 埋藏尖塔',
+    description:
+      '晚窗沙丘抽空后显露的尖塔内藏有先民残卷：先民构建 180 秒时间回溯场与三段共鸣频率，正是为了在恒星赫利俄斯坍缩前，于冰彗星寒核调谐核心奏响三频齐鸣、定格星云。塔内另有通往上层回廊的近道。',
+    links: ['echo_core'],
+    graphX: 632,
+    graphY: 54,
+  },
+
+  // ===== Ice Comet (3 nodes) =====
+  {
+    id: 'comet_surface',
+    region: 'comet',
+    title: '冰彗星 · 冰壳观测台',
+    shortTitle: '冰彗星观测',
+    lockedTitle: '冰彗星 · 椭圆轨道',
+    description:
+      '轨道扫描显示冰彗星沿大偏心率椭圆轨道运行，将于循环 1:05–2:05 掠过恒星近星点，表层万年玄冰剧烈融化泄洪，其深处似乎封存着第三段共鸣频率与核心控制台。',
+    links: ['comet_core_freq'],
+    graphX: 488,
+    graphY: 224,
+  },
+  {
+    id: 'comet_core_freq',
+    region: 'comet',
+    title: '寒核圣殿 · 霜轨频率（✦-82）',
+    shortTitle: '霜轨 ✦-82',
+    lockedTitle: '寒核圣殿 · 未知频率',
+    description:
+      '【古代共鸣频率 III · 霜轨：✦-82】藏于冰彗星近星点融通后的地核圣殿深处。',
+    links: ['echo_core'],
+    keyClue: true,
+    frequencyCode: '✦-82',
+    graphX: 632,
+    graphY: 214,
+  },
+  {
+    id: 'echo_core',
+    region: 'comet',
+    title: '恒星回响调谐核心',
+    shortTitle: '回响核心',
+    lockedTitle: '太阳系终局 · 未知核心',
+    description:
+      '汇聚「焰脉 ▲-04」「流沙 ◆-19」「霜轨 ✦-82」三段古代共鸣频率的终极谐振控制台，位于冰彗星寒核圣殿。',
+    links: [],
+    keyClue: true,
+    graphX: 632,
+    graphY: 292,
+  },
+
+  // ===== Hollow Planet (1 node) =====
   {
     id: 'orbit_hollow',
-    category: 'solar_system',
+    region: 'hollow',
     title: '轨道扫描 · 碎空星',
-    lockedTitle: '太阳系轨道 · 未知裂壳行星',
+    shortTitle: '碎空星扫描',
+    lockedTitle: '外环轨道 · 裂壳行星',
     description:
-      '地壳内部监测到强引力奇点与高热岩浆活动，悬空岩桥结构正在随时间瓦解。',
+      '地壳内部监测到强引力奇点与灼热岩浆流，悬空古石桥正在随循环时间蚀断。目前奇点引力场尚在沉眠，轨道遥测已记录其外环特征。',
+    links: [],
+    graphX: 345,
+    graphY: 292,
   },
 ];
 
 interface PersistedShipLog {
-  discovered: ClueId[];
+  version?: number;
+  discovered: string[];
   hasLinkedStatue: boolean;
   shipUnlocked: boolean;
   loopCount: number;
@@ -95,7 +251,6 @@ export class ShipLog {
 
   constructor() {
     this.load();
-    // Always start with the wake-up orientation clue
     if (!this.discovered.has('campfire_wake')) {
       this.discovered.add('campfire_wake');
       this.save();
@@ -180,11 +335,61 @@ export class ShipLog {
     return CLUE_CATALOG.length;
   }
 
-  public getEntries(): Array<ClueDefinition & { unlocked: boolean }> {
-    return CLUE_CATALOG.map((item) => ({
-      ...item,
-      unlocked: this.discovered.has(item.id),
-    }));
+  public getFrequencies(): ResonanceFrequencyInfo[] {
+    return [
+      {
+        clueId: 'homeworld_freq',
+        code: '▲-04',
+        name: '焰脉频率 (I)',
+        planetName: '壁炉星',
+        unlocked: this.discovered.has('homeworld_freq'),
+      },
+      {
+        clueId: 'hourglass_freq',
+        code: '◆-19',
+        name: '流沙频率 (II)',
+        planetName: '沙漏星',
+        unlocked: this.discovered.has('hourglass_freq'),
+      },
+      {
+        clueId: 'comet_core_freq',
+        code: '✦-82',
+        name: '霜轨频率 (III)',
+        planetName: '冰彗星',
+        unlocked: this.discovered.has('comet_core_freq'),
+      },
+    ];
+  }
+
+  /**
+   * Computes whether a discovered node still points to any undiscovered child clue.
+   */
+  public hasMoreToExplore(id: ClueId): boolean {
+    if (!this.discovered.has(id)) return false;
+    const def = CLUE_CATALOG.find((c) => c.id === id);
+    if (!def) return false;
+    return def.links.some((targetId) => !this.discovered.has(targetId));
+  }
+
+  public getNodes(): ShipLogNodeState[] {
+    const rumoredIds = new Set<ClueId>();
+    for (const item of CLUE_CATALOG) {
+      if (this.discovered.has(item.id)) {
+        for (const target of item.links) {
+          rumoredIds.add(target);
+        }
+      }
+    }
+
+    return CLUE_CATALOG.map((item) => {
+      const unlocked = this.discovered.has(item.id);
+      return {
+        ...item,
+        unlocked,
+        hasMoreToExplore: unlocked && item.links.some((t) => !this.discovered.has(t)),
+        visibleInGraph: unlocked || rumoredIds.has(item.id),
+      };
+    });
   }
 
   public resetAllProgress(): void {
@@ -209,10 +414,16 @@ export class ShipLog {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<PersistedShipLog>;
+      if (!parsed || typeof parsed !== 'object') return;
+
+      let migrated = false;
       if (Array.isArray(parsed.discovered)) {
-        for (const id of parsed.discovered) {
-          if (CLUE_CATALOG.some((c) => c.id === id)) {
-            this.discovered.add(id as ClueId);
+        for (const rawId of parsed.discovered) {
+          if (typeof rawId !== 'string') continue;
+          const mappedId = LEGACY_CLUE_MAP[rawId] ?? rawId;
+          if (mappedId !== rawId) migrated = true;
+          if (CLUE_CATALOG.some((c) => c.id === mappedId)) {
+            this.discovered.add(mappedId as ClueId);
           }
         }
       }
@@ -222,17 +433,22 @@ export class ShipLog {
       if (typeof parsed.shipUnlocked === 'boolean') {
         this.shipUnlockedFlag = parsed.shipUnlocked;
       }
-      if (typeof parsed.loopCount === 'number' && parsed.loopCount >= 1) {
+      if (typeof parsed.loopCount === 'number' && Number.isFinite(parsed.loopCount) && parsed.loopCount >= 1) {
         this.loopCounter = Math.floor(parsed.loopCount);
       }
+
+      if (migrated || parsed.version !== 2) {
+        this.save();
+      }
     } catch {
-      // Ignore storage failures (e.g. private browsing restrictions)
+      // Ignore storage or corrupted JSON failures gracefully
     }
   }
 
   private save(): void {
     try {
       const data: PersistedShipLog = {
+        version: 2,
         discovered: Array.from(this.discovered),
         hasLinkedStatue: this.hasLinkedStatueFlag,
         shipUnlocked: this.shipUnlockedFlag,

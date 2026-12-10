@@ -2,12 +2,16 @@ import { DialoguePayload, GameMode, GunMode, OxygenStatus } from '../core/types'
 
 export interface HudUpdateData {
   mode: GameMode;
+  planetName: string;
+  planetSubStatus: string | null;
   oxygen: number;
   oxygenStatus: OxygenStatus;
+  inSteamUpdraft: boolean;
   fuel: number;
   sand: number;
   maxSand: number;
   gunMode: GunMode;
+  audioMuted: boolean;
   loopPhase: 'PRELUDE' | 'ACTIVE';
   loopRemainingText: string;
   loopCritical: boolean;
@@ -33,6 +37,7 @@ export class HudUI {
   private readonly timerMain: HTMLDivElement;
   private readonly timerSub: HTMLDivElement;
   private readonly spaceTelemetryEl: HTMLDivElement;
+  private readonly muteBtn: HTMLButtonElement;
   private readonly unreadDot: HTMLSpanElement;
   private readonly toastEl: HTMLDivElement;
   private readonly dialogueBox: HTMLDivElement;
@@ -46,7 +51,7 @@ export class HudUI {
   private toastTimer: number | null = null;
   private dialogueTimer: number | null = null;
 
-  // Value cache for dirty-checking (eliminates 60Hz DOM thrashing & innerHTML rewrites)
+  // Value cache for dirty-checking (eliminates 60Hz DOM thrashing)
   private lastO2Pct = -1;
   private lastO2Low: boolean | null = null;
   private lastAtmoKey = '';
@@ -56,6 +61,7 @@ export class HudUI {
   private lastSand = -1;
   private lastMaxSand = -1;
   private lastGunMode: GunMode | null = null;
+  private lastAudioMuted: boolean | null = null;
   private lastTimerClass = '';
   private lastTimerMain = '';
   private lastTimerSub = '';
@@ -70,6 +76,7 @@ export class HudUI {
     container: HTMLElement,
     callbacks: {
       onToggleGunMode: () => void;
+      onToggleMute: () => void;
       onOpenLog: () => void;
       onResetLoop: () => void;
       onInteractClick: () => void;
@@ -131,9 +138,20 @@ export class HudUI {
     this.spaceTelemetryEl.className = 'space-telemetry';
     centerCol.append(timer, this.spaceTelemetryEl);
 
-    // Top-right quick buttons: [日志] and [重置]
+    // Top-right quick buttons: [🔊/🔇], [日志], and [重置]
     const actions = document.createElement('div');
     actions.className = 'hud-actions';
+
+    this.muteBtn = document.createElement('button');
+    this.muteBtn.type = 'button';
+    this.muteBtn.className = 'hud-btn icon-btn';
+    this.muteBtn.textContent = '🔊';
+    this.muteBtn.title = '切换音效静音 / 开启';
+    this.muteBtn.setAttribute('aria-label', '切换音效静音');
+    this.muteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onToggleMute();
+    });
 
     const logBtn = document.createElement('button');
     logBtn.type = 'button';
@@ -158,7 +176,7 @@ export class HudUI {
       callbacks.onResetLoop();
     });
 
-    actions.append(logBtn, resetBtn);
+    actions.append(this.muteBtn, logBtn, resetBtn);
     top.append(gauges, centerCol, actions);
 
     // Toast notification
@@ -228,10 +246,10 @@ export class HudUI {
       this.o2Fill.classList.toggle('low', o2Low);
     }
 
-    const atmoKey = `${data.oxygenStatus}:${o2Low ? 1 : 0}`;
+    const atmoKey = `${data.oxygenStatus}:${o2Low ? 1 : 0}:${data.inSteamUpdraft ? 1 : 0}`;
     if (atmoKey !== this.lastAtmoKey) {
       this.lastAtmoKey = atmoKey;
-      this.applyAtmoBadge(data.oxygenStatus, o2Low);
+      this.applyAtmoBadge(data.oxygenStatus, o2Low, data.inSteamUpdraft);
     }
 
     const fuelPct = Math.round(data.fuel);
@@ -272,6 +290,13 @@ export class HudUI {
       }
     }
 
+    if (data.audioMuted !== this.lastAudioMuted) {
+      this.lastAudioMuted = data.audioMuted;
+      this.muteBtn.textContent = data.audioMuted ? '🔇' : '🔊';
+      this.muteBtn.classList.toggle('muted', data.audioMuted);
+      this.muteBtn.title = data.audioMuted ? '音效已静音（点击开启）' : '音效已开启（点击静音）';
+    }
+
     let timerClass: string;
     let timerMain: string;
     let timerSub: string;
@@ -284,9 +309,11 @@ export class HudUI {
       timerMain = `⏳ ${data.loopRemainingText}`;
       const locText = inSpace
         ? '太阳系太空层'
-        : data.oxygenStatus === 'underground' || data.oxygenStatus === 'vent'
-          ? '壁炉星地下洞穴'
-          : '壁炉星地表';
+        : data.planetSubStatus
+          ? `${data.planetName} · ${data.planetSubStatus}`
+          : data.oxygenStatus === 'underground' || data.oxygenStatus === 'vent'
+            ? `${data.planetName}地下`
+            : `${data.planetName}地表`;
       timerSub = `循环 #${data.loopCount} · ${locText}`;
     }
 
@@ -350,7 +377,12 @@ export class HudUI {
     }
   }
 
-  private applyAtmoBadge(status: OxygenStatus, isLow: boolean): void {
+  private applyAtmoBadge(status: OxygenStatus, isLow: boolean, inSteam: boolean): void {
+    if (inSteam && !isLow) {
+      this.atmoBadge.className = 'atmo-badge steam';
+      this.atmoBadge.textContent = '↑ 蒸汽气流托举中（不耗燃料）';
+      return;
+    }
     switch (status) {
       case 'surface':
         this.atmoBadge.className = 'atmo-badge surface';
@@ -358,11 +390,15 @@ export class HudUI {
         break;
       case 'vent':
         this.atmoBadge.className = 'atmo-badge vent';
-        this.atmoBadge.textContent = '✦ 地下通风口 · 补氧中';
+        this.atmoBadge.textContent = '✦ 补氧区 · 快速补氧中';
         break;
       case 'underground':
         this.atmoBadge.className = `atmo-badge draining${isLow ? ' critical' : ''}`;
-        this.atmoBadge.textContent = isLow ? '⚠ 低氧！寻找通风口或返回地表' : '地下洞穴 · 耗氧中';
+        this.atmoBadge.textContent = isLow ? '⚠ 低氧！寻找晶簇或返回地表' : '地下洞穴 · 耗氧中';
+        break;
+      case 'vacuum':
+        this.atmoBadge.className = `atmo-badge draining${isLow ? ' critical' : ''}`;
+        this.atmoBadge.textContent = isLow ? '⚠ 无大气低氧！靠近飞船或晶簇' : '无大气外星 · 耗氧中';
         break;
       case 'water':
         this.atmoBadge.className = `atmo-badge draining${isLow ? ' critical' : ''}`;
@@ -370,7 +406,7 @@ export class HudUI {
         break;
       case 'space':
         this.atmoBadge.className = `atmo-badge space${isLow ? ' critical' : ''}`;
-        this.atmoBadge.textContent = isLow ? '⚠ 船舱氧气不足！请返航壁炉星' : '太空船舱 · 维生耗氧';
+        this.atmoBadge.textContent = isLow ? '⚠ 船舱氧气不足！请着陆补氧' : '太空船舱 · 维生耗氧';
         break;
     }
   }
@@ -384,7 +420,7 @@ export class HudUI {
     }, 3600);
   }
 
-  public showDialogue(payload: DialoguePayload, autoHideMs = 8000): void {
+  public showDialogue(payload: DialoguePayload, autoHideMs = 8500): void {
     this.dialogueSpeaker.textContent = payload.speaker;
     this.dialogueText.textContent = payload.text;
     this.dialogueBox.classList.add('visible');

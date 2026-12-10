@@ -1,11 +1,12 @@
 import './styles/main.css';
+import { SoundEngine } from './audio/soundEngine';
 import { GameStateMachine } from './core/gameState';
 import { ShipLog } from './core/shipLog';
 import { LAUNCH_CODE, LOOP_DURATION_SECONDS, OxygenStatus } from './core/types';
 import { Astronaut } from './entities/astronaut';
 import { SamplingGun } from './entities/samplingGun';
 import { InputManager } from './input/inputManager';
-import { PlanetInteractable } from './planet/homeworldBuilder';
+import { PlanetId, PlanetInteractable } from './planet/planetTypes';
 import { PlanetWorld, VIEW_H, VIEW_W } from './planet/planetWorld';
 import { PlanetBody, SolarSystem } from './space/solarSystem';
 import { SpaceShip } from './space/spaceShip';
@@ -18,8 +19,8 @@ const FIXED_DT = 1 / 60;
 const TARGET_CYCLE_ORDER: Array<PlanetBody['id'] | null> = [
   'hourglass',
   'homeworld',
-  'hollow',
   'comet',
+  'hollow',
   null,
 ];
 
@@ -28,6 +29,7 @@ class ElDoradoGame {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly uiRoot: HTMLElement;
 
+  private readonly sound: SoundEngine;
   private readonly log: ShipLog;
   private readonly state: GameStateMachine;
   private readonly planet: PlanetWorld;
@@ -49,6 +51,9 @@ class ElDoradoGame {
   private lowO2WarnCooldown = 0;
   private dozeOverlayTimer = 0;
   private dozeOverlayLabel = '';
+  private lastCountdownPulseSec = -1;
+  private supernovaBoomPlayed = false;
+  private wasUndergroundHomeworld = false;
 
   private accumulator = 0;
   private lastTime = 0;
@@ -69,6 +74,7 @@ class ElDoradoGame {
     this.ctx = ctx;
 
     // Core modules
+    this.sound = new SoundEngine();
     this.log = new ShipLog();
     this.planet = new PlanetWorld();
     this.astronaut = new Astronaut(this.planet.meta.spawnX, this.planet.meta.spawnY);
@@ -79,7 +85,7 @@ class ElDoradoGame {
     this.state = new GameStateMachine(
       this.log,
       () => this.handleWorldReset(),
-      (target) => this.handleWorldSwap(target)
+      (target, targetPlanetId) => this.handleWorldSwap(target, targetPlanetId)
     );
 
     // Unified Input + UI
@@ -95,6 +101,7 @@ class ElDoradoGame {
         if (!this.logModal.isOpen) {
           this.resetInputAndTouches();
         }
+        this.sound.playUiClick(true);
         this.logModal.toggle();
       },
       onEscape: () => {
@@ -113,18 +120,27 @@ class ElDoradoGame {
     });
 
     this.hud = new HudUI(this.uiRoot, {
-      onToggleGunMode: () => this.input.toggleGunMode(),
+      onToggleGunMode: () => {
+        this.input.toggleGunMode();
+        this.sound.playUiClick(true);
+      },
+      onToggleMute: () => {
+        const muted = this.sound.toggleMute();
+        this.hud.showToast(muted ? '🔇 游戏音效已静音' : '🔊 游戏音效已开启');
+      },
       onOpenLog: () => {
         if (this.keypad.isOpen) return;
         if (!this.logModal.isOpen) {
           this.resetInputAndTouches();
         }
+        this.sound.playUiClick(true);
         this.logModal.toggle();
       },
       onResetLoop: () => {
         if (this.keypad.isOpen) this.keypad.close();
         if (this.logModal.isOpen) this.logModal.close();
         this.resetInputAndTouches();
+        this.sound.setSteamUpdraftActive(false);
         this.state.triggerManualReset();
       },
       onInteractClick: () => this.input.triggerInteract(),
@@ -133,6 +149,7 @@ class ElDoradoGame {
 
     this.keypad = new KeypadModal(this.uiRoot, {
       onSuccess: () => {
+        this.sound.playClueChime(false);
         this.state.shipUnlocked = true;
         this.log.discover('launch_code');
         this.log.markShipUnlocked();
@@ -157,19 +174,22 @@ class ElDoradoGame {
 
     this.logModal = new LogModal(this.uiRoot, this.log, () => {
       this.resetInputAndTouches();
+      this.sound.setSteamUpdraftActive(false);
       this.state.hardResetAll();
       this.hud.showToast('存档已清空，重新开始母星引导阶段');
     });
 
     this.touchUI = new TouchControlsUI(this.uiRoot, this.input);
-
-    // Issue #7: Apply detected initial touch mode immediately before first touch event!
     document.body.classList.toggle('touch-active', this.input.isTouchDevice);
 
-    // Toast notification when a new Ship Log entry is recorded
+    // Toast + Procedural Chime when a new Ship Log entry or Resonance Frequency is recorded
     this.log.onChange((newClue) => {
       if (newClue) {
-        this.hud.showToast(`✦ 飞船日志已更新：${newClue.title}`);
+        this.sound.playClueChime(Boolean(newClue.frequencyCode));
+        const prefix = newClue.frequencyCode
+          ? `✦ 共鸣频率 ${newClue.frequencyCode} 已收录：`
+          : '✦ 飞船日志已更新：';
+        this.hud.showToast(`${prefix}${newClue.title}`);
       }
     });
 
@@ -193,7 +213,7 @@ class ElDoradoGame {
         9500
       );
     } else if (this.state.shipUnlocked) {
-      this.hud.showToast(`循环 #${this.log.loopCount} 已开始 · 密码已记录，可直接登船起飞`);
+      this.hud.showToast(`循环 #${this.log.loopCount} 已开始 · 密码已记录，可直接登船飞往沙漏星`);
     }
 
     this.syncUI();
@@ -224,6 +244,7 @@ class ElDoradoGame {
     const picked = this.solar.pickPlanetAtLogical(lx, ly);
     if (!picked) return;
 
+    this.sound.playUiClick(true);
     if (this.lockedPlanetId === picked.id) {
       this.lockedPlanetId = null;
       this.hud.showToast(`已取消锁定 ${picked.shortName}`);
@@ -238,6 +259,7 @@ class ElDoradoGame {
     const nextId = TARGET_CYCLE_ORDER[(idx + 1) % TARGET_CYCLE_ORDER.length];
     this.lockedPlanetId = nextId;
     const nextPlanet = this.solar.getPlanetById(nextId);
+    this.sound.playUiClick(true);
     if (nextPlanet) {
       this.hud.showToast(`◎ 已锁定目标：${nextPlanet.name}`);
     } else {
@@ -246,7 +268,8 @@ class ElDoradoGame {
   }
 
   private handleWorldReset(): void {
-    this.planet.reset();
+    this.sound.setSteamUpdraftActive(false);
+    this.planet.resetForNewLoop();
     this.astronaut.reset(this.planet.meta.spawnX, this.planet.meta.spawnY);
     this.gun.reset();
     this.solar.reset();
@@ -254,35 +277,64 @@ class ElDoradoGame {
     this.lastVentId = null;
     this.lowO2WarnCooldown = 0;
     this.dozeOverlayTimer = 0;
+    this.lastCountdownPulseSec = -1;
+    this.supernovaBoomPlayed = false;
+    this.wasUndergroundHomeworld = false;
     this.hud.hideDialogue();
     this.resetInputAndTouches();
 
     if (this.state.shipUnlocked && this.log.hasLinkedStatue) {
       this.hud.showToast(`记忆已回溯（循环 #${this.log.loopCount}）· 密码已保存，可直接登船`);
     } else if (this.log.hasLinkedStatue) {
-      this.hud.showToast(`记忆已回溯（循环 #${this.log.loopCount}）· ${LOOP_DURATION_SECONDS} 秒倒计时重启`);
+      this.hud.showToast(
+        `记忆已回溯（循环 #${this.log.loopCount}）· ${LOOP_DURATION_SECONDS} 秒倒计时重启`
+      );
     }
   }
 
-  private handleWorldSwap(target: 'PLANET' | 'SPACE'): void {
+  private handleWorldSwap(target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId): void {
     this.hud.hideDialogue();
     this.resetInputAndTouches();
+    this.sound.setSteamUpdraftActive(false);
+    this.gun.clearAirborneOnPlanetSwap();
+    this.lastVentId = null;
+
     if (target === 'SPACE') {
-      const home = this.solar.getHomeworld();
-      this.ship.launchFrom(home);
+      const originBody =
+        this.solar.getPlanetById(this.planet.planetId) ?? this.solar.getHomeworld();
+      this.ship.launchFrom(originBody);
       this.spaceCamX = this.ship.x;
       this.spaceCamY = this.ship.y;
     } else {
-      // Land back cleanly on Homeworld Launch Pad beside the ship with full atmospheric O2
-      this.astronaut.x = this.planet.meta.shipX - 18;
-      this.astronaut.y = this.planet.meta.shipY;
+      const destId: PlanetId = targetPlanetId ?? 'homeworld';
+      this.planet.switchToPlanet(destId, this.state.loop.elapsed);
+      const meta = this.planet.meta;
+      const def = this.planet.def;
+
+      // Place astronaut cleanly beside the parked ship on landing pad
+      this.astronaut.x = meta.shipX - 18;
+      this.astronaut.y = meta.shipY;
       this.astronaut.vx = 0;
       this.astronaut.vy = 0;
       this.astronaut.oxygen = 100;
-      this.astronaut.oxygenStatus = 'surface';
+      this.astronaut.oxygenStatus = def.hasAtmosphere ? 'surface' : 'vent';
       this.astronaut.fuel = 100;
       this.planet.snapCameraTo(this.astronaut.x, this.astronaut.y);
+
+      if (destId === 'hourglass') {
+        const winLabel = this.getHourglassWindowLabel();
+        this.hud.showToast(
+          `✦ 已着陆沙漏星（${winLabel}）· 无大气耗氧，飞船与地下晶簇可补氧`
+        );
+      }
     }
+  }
+
+  private getHourglassWindowLabel(): string {
+    const t = this.state.loop.elapsed;
+    if (t < 55) return '流沙早窗 · 下殿畅通';
+    if (t < 115) return '流沙中窗 · 沙坡已升';
+    return '晚窗 · 漏斗塔已显露';
   }
 
   private loop(now: number): void {
@@ -301,7 +353,33 @@ class ElDoradoGame {
 
   private fixedUpdate(dt: number): void {
     const modalOpen = this.keypad.isOpen || this.logModal.isOpen;
+    const prevMode = this.state.mode;
     this.state.update(dt, modalOpen);
+
+    // Trigger Supernova audio boom upon entering SUPERNOVA
+    if (this.state.mode === 'SUPERNOVA' && !this.supernovaBoomPlayed) {
+      this.supernovaBoomPlayed = true;
+      this.sound.setSteamUpdraftActive(false);
+      this.sound.playSupernovaBoom();
+    } else if (prevMode === 'SUPERNOVA' && this.state.mode !== 'SUPERNOVA') {
+      this.supernovaBoomPlayed = false;
+    }
+
+    // Final 30s Supernova countdown prelude pulse
+    if (
+      !modalOpen &&
+      this.state.loop.phase === 'ACTIVE' &&
+      this.state.mode !== 'SUPERNOVA' &&
+      this.state.loop.remaining <= 30 &&
+      this.state.loop.remaining > 0
+    ) {
+      const sec = Math.ceil(this.state.loop.remaining);
+      const shouldPulse = sec <= 12 || sec % 2 === 0;
+      if (shouldPulse && sec !== this.lastCountdownPulseSec) {
+        this.lastCountdownPulseSec = sec;
+        this.sound.playSupernovaPulse(sec);
+      }
+    }
 
     if (this.dozeOverlayTimer > 0) {
       this.dozeOverlayTimer = Math.max(0, this.dozeOverlayTimer - dt);
@@ -310,7 +388,7 @@ class ElDoradoGame {
       this.lowO2WarnCooldown = Math.max(0, this.lowO2WarnCooldown - dt);
     }
 
-    // Keep solar system orbiting continuously during active loop (even while on planet!)
+    // Keep solar system orbiting continuously during active loop
     if (!modalOpen && this.state.loop.phase === 'ACTIVE' && this.state.mode !== 'SUPERNOVA') {
       this.solar.update(dt);
     }
@@ -318,7 +396,10 @@ class ElDoradoGame {
     if (this.state.mode === 'PLANET') {
       this.updatePlanetMode(dt, modalOpen);
     } else if (this.state.mode === 'SPACE') {
+      this.sound.setSteamUpdraftActive(false);
       this.updateSpaceMode(dt, modalOpen);
+    } else {
+      this.sound.setSteamUpdraftActive(false);
     }
 
     this.syncUI();
@@ -329,109 +410,176 @@ class ElDoradoGame {
     const shoulderScreen = this.planet.worldToScreen(shoulder.x, shoulder.y);
     const snap = this.input.sample(shoulderScreen.sx, shoulderScreen.sy, modalOpen);
 
-    if (!modalOpen) {
-      // Fuel recharge near campfire or spaceship
-      const dCamp = Math.hypot(
-        this.planet.grid.shortestDeltaX(this.astronaut.x, this.planet.meta.campfireX),
-        this.astronaut.y - this.planet.meta.campfireY
-      );
-      const dShip = Math.hypot(
-        this.planet.grid.shortestDeltaX(this.astronaut.x, this.planet.meta.shipX),
-        this.astronaut.y - this.planet.meta.shipY
-      );
-      const nearFuelSource = dCamp < 34 || dShip < 38;
+    if (modalOpen) {
+      this.sound.setSteamUpdraftActive(false);
+      return;
+    }
 
-      // Issue #6: Homeworld surface has breathable atmosphere; underground cavern consumes O2 except near glowing vents
-      const activeVent = this.planet.findActiveOxygenVent(this.astronaut.x, this.astronaut.y);
-      const hasSurfaceAtmo = this.astronaut.y <= 166;
+    const def = this.planet.def;
+    const meta = this.planet.meta;
+    const grid = this.planet.grid;
 
-      if (activeVent && this.lastVentId !== activeVent.id) {
-        this.lastVentId = activeVent.id;
-        if (this.astronaut.oxygen < 96) {
-          this.hud.showToast(`✦ 靠近${activeVent.label} · 正在快速补充氧气`);
+    // Fuel & O2 recharge near campfire or landed spaceship (radius 40px)
+    const dCamp =
+      meta.campfireX !== undefined && meta.campfireY !== undefined
+        ? Math.hypot(
+            grid.shortestDeltaX(this.astronaut.x, meta.campfireX),
+            this.astronaut.y - meta.campfireY
+          )
+        : Infinity;
+    const dShip = Math.hypot(
+      grid.shortestDeltaX(this.astronaut.x, meta.shipX),
+      this.astronaut.y - meta.shipY
+    );
+    const nearShipOrCamp = dCamp < 34 || dShip < 40;
+
+    // Oxygen zone logic: Homeworld surface has atmosphere; underground & airless planets consume O2 except near ship/vents!
+    const activeVent = this.planet.findActiveOxygenVent(this.astronaut.x, this.astronaut.y);
+    const hasSurfaceAtmo = def.hasAtmosphere && this.astronaut.y <= def.surfaceAtmoMaxY;
+    const nearOxygenSupply = activeVent !== null || (!def.hasAtmosphere && dShip < 40);
+
+    // Subtle toast upon descending into Homeworld underground cavern
+    if (def.id === 'homeworld') {
+      const undergroundNow = !hasSurfaceAtmo;
+      if (undergroundNow && !this.wasUndergroundHomeworld && !activeVent) {
+        this.hud.showToast('进入地下地热腔 · 氧气开始消耗，靠近发光晶簇可补氧');
+      }
+      this.wasUndergroundHomeworld = undergroundNow;
+    }
+
+    if (activeVent && this.lastVentId !== activeVent.id) {
+      this.lastVentId = activeVent.id;
+      if (this.astronaut.oxygen < 96) {
+        this.hud.showToast(`✦ 靠近${activeVent.label} · 正在快速补充氧气与燃料`);
+      }
+    } else if (!activeVent) {
+      this.lastVentId = null;
+    }
+
+    const deathReason = this.astronaut.update(
+      dt,
+      grid,
+      {
+        moveX: snap.moveX,
+        jumpPressed: snap.jumpPressed,
+        jumpHeld: snap.jumpHeld,
+        jetpackHeld: snap.jetpackHeld,
+        aimAngle: snap.aimAngle,
+      },
+      {
+        hasPlanetAtmo: def.hasAtmosphere,
+        hasSurfaceAtmo,
+        nearOxygenVent: nearOxygenSupply,
+        nearFuelSource: nearShipOrCamp,
+        gravityScale: def.gravityScale,
+      }
+    );
+
+    // Continuous steam updraft wind SFX
+    this.sound.setSteamUpdraftActive(this.astronaut.inSteamUpdraft);
+
+    if (deathReason) {
+      this.resetInputAndTouches();
+      this.state.triggerSupernova(deathReason);
+      return;
+    }
+
+    // Low O2 alert while draining
+    if (
+      (this.astronaut.oxygenStatus === 'underground' ||
+        this.astronaut.oxygenStatus === 'vacuum' ||
+        this.astronaut.oxygenStatus === 'water') &&
+      this.astronaut.oxygen < 28 &&
+      this.lowO2WarnCooldown <= 0
+    ) {
+      this.lowO2WarnCooldown = 7;
+      this.hud.showToast(
+        this.astronaut.oxygenStatus === 'water'
+          ? '⚠ 水下氧气不足！请尽快浮出水面呼吸'
+          : this.astronaut.oxygenStatus === 'vacuum'
+            ? '⚠ 沙漏星无大气低氧！请尽快靠近飞船或古代补氧晶簇'
+            : '⚠ 氧气不足！请靠近地下发光晶簇或沿东侧阶台返回地表'
+      );
+    }
+
+    const updatedShoulder = this.astronaut.getShoulderPos();
+    const gunEvents = this.gun.update(
+      dt,
+      grid,
+      updatedShoulder.x,
+      updatedShoulder.y,
+      snap.aimAngle,
+      snap.gunFiring,
+      snap.effectiveGunMode
+    );
+    if (gunEvents.feedback) {
+      this.hud.showToast(gunEvents.feedback);
+    }
+    if (gunEvents.vacuumed > 0) {
+      this.sound.playSandVacuum();
+    }
+    if (gunEvents.sprayed > 0) {
+      this.sound.playSandSpray();
+    }
+    if (gunEvents.meltedIce > 0) {
+      this.sound.playIceMelt();
+    }
+
+    // Step cellular automata simulation + 10Hz mechanisms
+    const ambientHeat = this.solar.getPlanetAmbientHeat(def.id);
+    const mechEvents = this.planet.update(
+      this.state.loop.phase === 'ACTIVE',
+      this.state.loop.elapsed,
+      ambientHeat
+    );
+
+    if (grid.waterLavaReactionsThisStep > 0) {
+      this.sound.playSteamBoil();
+    }
+
+    if (mechEvents) {
+      for (const p of mechEvents.sensorProgressed) {
+        this.sound.playSensorProgress(p.ratio);
+      }
+      for (const s of mechEvents.sensorActivated) {
+        this.sound.playSensorProgress(1);
+        if (s.id === 'obs_sand_lamp') {
+          this.sound.playClueChime(false);
+          this.hud.showToast(
+            '✦ 试验感应皿已注满金沙！观测站穹顶星图灯点亮——沙漏星也有同源机关'
+          );
+        } else if (s.id === 'hg_sand_scale') {
+          this.hud.showToast('✦ 左秤压重感应皿已充能满格！上殿古代光门已开启！');
         }
-      } else if (!activeVent) {
-        this.lastVentId = null;
       }
-
-      const deathReason = this.astronaut.update(
-        dt,
-        this.planet.grid,
-        {
-          moveX: snap.moveX,
-          jumpPressed: snap.jumpPressed,
-          jumpHeld: snap.jumpHeld,
-          jetpackHeld: snap.jetpackHeld,
-          aimAngle: snap.aimAngle,
-        },
-        {
-          hasSurfaceAtmo,
-          nearOxygenVent: activeVent !== null,
-          nearFuelSource,
-        }
-      );
-
-      if (deathReason) {
-        this.resetInputAndTouches();
-        this.state.triggerSupernova(deathReason);
-        return;
+      for (const d of mechEvents.doorsToggled) {
+        this.sound.playGateToggle(d.open);
       }
+    }
 
-      // Low O2 alert while draining underground or underwater
-      if (
-        (this.astronaut.oxygenStatus === 'underground' || this.astronaut.oxygenStatus === 'water') &&
-        this.astronaut.oxygen < 28 &&
-        this.lowO2WarnCooldown <= 0
-      ) {
-        this.lowO2WarnCooldown = 7;
-        this.hud.showToast(
-          this.astronaut.oxygenStatus === 'water'
-            ? '⚠ 水下氧气不足！请尽快浮出水面呼吸'
-            : '⚠ 氧气不足！请靠近地下发光通风口或沿东侧阶台返回地表'
-        );
-      }
+    // Camera smooth wrap-around follow
+    this.planet.followCamera(this.astronaut.x, this.astronaut.y - 10, dt);
 
-      const updatedShoulder = this.astronaut.getShoulderPos();
-      const gunMsg = this.gun.update(
-        dt,
-        this.planet.grid,
-        updatedShoulder.x,
-        updatedShoulder.y,
-        snap.aimAngle,
-        snap.gunFiring,
-        snap.effectiveGunMode
-      );
-      if (gunMsg) {
-        this.hud.showToast(gunMsg);
-      }
+    // Check nearby interactables
+    this.currentInteractable = this.planet.findNearestInteractable(
+      this.astronaut.x,
+      this.astronaut.y
+    );
 
-      // Step cellular automata simulation
-      this.planet.update(this.state.loop.phase === 'ACTIVE');
+    // Outer-Wilds-style auto-resonance on Homeworld Memory Statue
+    if (
+      this.currentInteractable?.kind === 'memory_statue' &&
+      this.log.launchCodeKnown &&
+      !this.log.hasLinkedStatue
+    ) {
+      this.activateMemoryStatue();
+    }
 
-      // Camera smooth wrap-around follow
-      this.planet.followCamera(this.astronaut.x, this.astronaut.y - 10, dt);
-
-      // Check nearby interactables
-      this.currentInteractable = this.planet.findNearestInteractable(
-        this.astronaut.x,
-        this.astronaut.y
-      );
-
-      // Outer-Wilds-style auto-resonance if player has read the code & walks right up to the unlinked Memory Statue!
-      if (
-        this.currentInteractable?.kind === 'memory_statue' &&
-        this.log.launchCodeKnown &&
-        !this.log.hasLinkedStatue
-      ) {
-        this.activateMemoryStatue();
-      }
-
-      if (snap.dozePressed && this.canDozeHere()) {
-        const place = this.currentInteractable?.kind === 'ship' ? '飞船舱内' : '篝火旁';
-        this.performDoze(place);
-      } else if (snap.interactPressed && this.currentInteractable) {
-        this.handlePlanetInteract(this.currentInteractable);
-      }
+    if (snap.dozePressed && this.canDozeHere()) {
+      const place = this.currentInteractable?.kind === 'ship' ? '飞船舱内' : '篝火旁';
+      this.performDoze(place);
+    } else if (snap.interactPressed && this.currentInteractable) {
+      this.handlePlanetInteract(this.currentInteractable);
     }
   }
 
@@ -465,27 +613,46 @@ class ElDoradoGame {
 
     if (this.ship.oxygen < 25 && this.lowO2WarnCooldown <= 0) {
       this.lowO2WarnCooldown = 8;
-      this.hud.showToast('⚠ 飞船维生氧气偏低！请返航壁炉星再入大气层补氧');
+      this.hud.showToast('⚠ 飞船维生氧气偏低！请着陆壁炉星或沙漏星停机坪补氧');
     }
 
-    // Smooth space camera follows ship
     const lerp = Math.min(1, dt * 6);
     this.spaceCamX += (this.ship.x - this.spaceCamX) * lerp;
     this.spaceCamY += (this.ship.y - this.spaceCamY) * lerp;
 
     if (snap.interactPressed && this.ship.nearestPlanet) {
       const target = this.ship.nearestPlanet;
-      if (target.landable) {
+      if (target.landable && this.planet.manager.isLandable(target.id)) {
+        if (target.scanClue) {
+          this.log.discover(target.scanClue);
+        }
         this.resetInputAndTouches();
-        this.state.beginTransition('PLANET', `正在再入 ${target.name} 大气层...`);
+        this.sound.playUiClick(false);
+        const label =
+          target.id === 'homeworld'
+            ? '正在再入 壁炉星 大气层...'
+            : `正在减速降落至 ${target.name} 地表...`;
+        this.state.beginTransition('PLANET', label, target.id);
       } else {
         if (target.scanClue) {
           this.log.discover(target.scanClue);
         }
-        this.hud.showDialogue({
-          speaker: `飞船轨道扫描仪 · ${target.name}`,
-          text: `${target.subtitle}。轨道遥测数据已同步至飞船推理日志！该星球的完整像素地表与时间奇观将在下一阶段开放着陆。`,
-        });
+        if (target.id === 'comet') {
+          const heat = this.solar.getPlanetAmbientHeat('comet');
+          const heatDesc =
+            heat >= 0.65
+              ? '当前正处于恒星近星点高温窗口，表层万年玄冰剧烈融化！'
+              : '当前位于远星点，表层万年玄冰致密封锁；推算每轮 1:05–2:05 掠过近星点时将自融。';
+          this.hud.showDialogue({
+            speaker: '飞船轨道扫描仪 · 冰彗星',
+            text: `【轨道遥测已入库】${heatDesc}深层读数指向第三段共鸣频率「霜轨 ✦-82」与恒星回响调谐核心。`,
+          });
+        } else {
+          this.hud.showDialogue({
+            speaker: `飞船轨道扫描仪 · ${target.name}`,
+            text: '【轨道遥测已入库】检测到地壳深处存在沉眠中的强引力奇点与熔岩蚀桥活动，极强潮汐扰动使当前无法安全降落。相关轨迹已记入推理星图。',
+          });
+        }
       }
     }
   }
@@ -508,8 +675,8 @@ class ElDoradoGame {
       this.hud.showToast('时间静止中，激活观测站记忆雕像开启时间循环后可打盹快进');
       return;
     }
-    if (this.state.loop.remaining < 15) {
-      this.hud.showToast('⚠ 距离超新星爆发不足 15 秒，无法继续打盹快进！');
+    if (this.state.loop.remaining <= 22) {
+      this.hud.showToast('⚠ 距离超新星爆发已不足 20 秒，无法继续打盹快进！');
       return;
     }
 
@@ -519,16 +686,22 @@ class ElDoradoGame {
       return;
     }
 
-    // Synchronize solar system planetary orbits & top off suit vitals
+    // Synchronize solar system orbits AND current planet macroscopic time slice!
     this.solar.update(advanced);
+    this.planet.fastForwardCurrentPlanet(this.state.loop.elapsed);
     this.astronaut.oxygen = 100;
     this.astronaut.fuel = 100;
+    this.sound.playUiClick(true);
 
     const secs = Math.round(advanced);
     this.dozeOverlayTimer = 0.85;
     this.dozeOverlayLabel = `✦ 在${placeLabel}打盹 · 时间快进 +${secs} 秒...`;
+    const extra =
+      this.planet.planetId === 'hourglass'
+        ? ` · ${this.getHourglassWindowLabel()}`
+        : ' · 太阳系轨道同步推进';
     this.hud.showToast(
-      `✦ 已快进 +${secs} 秒（剩余 ${this.state.loop.formatRemaining()}）· 太阳系轨道同步推进`
+      `✦ 已快进 +${secs} 秒（剩余 ${this.state.loop.formatRemaining()}）${extra}`
     );
   }
 
@@ -542,7 +715,7 @@ class ElDoradoGame {
         } else {
           this.hud.showDialogue({
             speaker: '篝火营地',
-            text: '温暖的火光补满了你的喷气燃料。壁炉星地表自带可呼吸大气；一旦激活观测站记忆雕像开启时间循环，还可在此打盹快进时间（+30 秒）！',
+            text: '温暖的火光补满了你的喷气燃料。壁炉星地表自带可呼吸大气；一旦激活观测站记忆雕像开启 180 秒时间循环，还可在此打盹快进时间（+30 秒）！',
           });
         }
         break;
@@ -551,7 +724,7 @@ class ElDoradoGame {
         if (this.log.launchCodeKnown && this.log.hasLinkedStatue) {
           this.hud.showDialogue({
             speaker: '领航员 艾拉',
-            text: `你拿到发射密码 ${LAUNCH_CODE} 并且唤醒了古代雕像？快去发射台登船起飞吧！在太空中点击天体或按 T 可锁定目标，按 Shift/Space/V 可一键匹配相对速度！`,
+            text: `你拿到发射密码 ${LAUNCH_CODE} 并且唤醒了古代雕像？快去发射台登船飞向沙漏星吧！对了，溪谷地下的地热腔里藏着先民留下的第一段共鸣频率，听说融化溪底薄冰就能借助水岩蒸汽飞上密龛！`,
           });
         } else if (this.log.launchCodeKnown) {
           this.hud.showDialogue({
@@ -561,13 +734,19 @@ class ElDoradoGame {
         } else {
           this.hud.showDialogue({
             speaker: '领航员 艾拉',
-            text: '早安，探险家！飞船的发射密码锁在东边山坡的村庄观测站里，但西门入口被滑沙堵住了。用你的采样枪（吸沙/融冰）一口气清出通道吧——放心，它绝不会损伤古代遗迹基岩。',
+            text: '早安，探险家！飞船的发射密码锁在东边山坡的村庄观测站里，可入口被滑坡金沙彻底堵死了。用你的采样枪（吸沙/融冰）清出一条路吧——放心，先民的古代遗迹基岩坚不可摧。对了，壁炉星地表空气充足，但下到深层洞穴或飞去外星时一定要留意氧气表！',
           });
         }
         break;
 
       case 'ship':
         this.log.discover('ship_locked');
+        if (this.planet.planetId !== 'homeworld') {
+          this.resetInputAndTouches();
+          this.sound.playUiClick(false);
+          this.state.beginTransition('SPACE', `主引擎点火 — 正在脱离${this.planet.def.name}...`);
+          return;
+        }
         if (this.state.shipUnlocked) {
           if (!this.log.hasLinkedStatue) {
             this.hud.showDialogue({
@@ -578,12 +757,24 @@ class ElDoradoGame {
             return;
           }
           this.resetInputAndTouches();
+          this.sound.playUiClick(false);
           this.state.beginTransition('SPACE', '主引擎点火 — 正在脱离壁炉星大气层...');
         } else {
           this.resetInputAndTouches();
           this.keypad.open(this.log.launchCodeKnown);
         }
         break;
+
+      case 'obs_sensor_stele': {
+        const lamp = this.planet.meta.sensors.find((s) => s.id === 'obs_sand_lamp');
+        this.hud.showDialogue({
+          speaker: '试验感应皿短碑',
+          text: lamp?.active
+            ? '“金沙已盈石皿，穹顶星图灯应声而亮。沙漏星神殿中的压重光门亦循此理。”'
+            : '“以金沙注满脚下石皿，可点亮穹顶星图灯。”——试试切换采样枪为 [喷射模式]（右键或 Q 键），把刚吸进仓里的沙子喷入石槽吧！',
+        });
+        break;
+      }
 
       case 'code_terminal': {
         const isNew = this.log.discover('launch_code');
@@ -605,7 +796,15 @@ class ElDoradoGame {
         this.log.discover('geothermal_stele');
         this.hud.showDialogue({
           speaker: '古代相变石碑',
-          text: '“薄冰遇温热则化为流水，流水遇熔岩则凝为玄武岩并腾起蒸汽。唯有先民铸造的遗迹基岩，在时间与采样束面前永恒不毁。”注意洞内发光通风口可随时补充氧气！',
+          text: '先民手记：“薄冰遇热化水，水触熔岩则凝为玄武岩桥，并激起足以托举身躯的炽热蒸汽。我们曾在熔池左上方凿出一间密龛，唯借蒸汽升力方可登临。”——抬头看看头顶溪底的薄冰吧！',
+        });
+        break;
+
+      case 'homeworld_freq':
+        this.log.discover('homeworld_freq');
+        this.hud.showDialogue({
+          speaker: '焰脉频率碑 · 共鸣符文 I',
+          text: '【古代共鸣频率 I · 焰脉：▲-04】已记入飞船日志！铭文附注：“若想踏足冰彗星深处的寒核圣殿，记住方才水与熔岩赋予你的玄武岩桥与蒸汽之翼——那是冰与火交汇的唯一阶梯。”',
         });
         break;
 
@@ -613,7 +812,40 @@ class ElDoradoGame {
         this.log.discover('ruin_chronicle');
         this.hud.showDialogue({
           speaker: '太阳系星图残碑',
-          text: `“恒星赫利俄斯每 ${LOOP_DURATION_SECONDS} 秒走向寂灭。其周遭环绕三处奇观：沙漏星落沙吞没神殿、冰彗星近星融出核心、碎空星熔岩蚀断岩桥。”继续向右前行，即可环绕星球回到篝火营地！`,
+          text: `恒星赫利俄斯每 ${LOOP_DURATION_SECONDS} 秒走向寂灭。先民在三处奇观埋下共鸣频率：壁炉星地热腔藏有「焰脉」、沙漏星流沙神殿封存「流沙」、冰彗星近星融开的寒核中藏有「霜轨」与终局调谐核心。至于外环的碎空星，其重力奇点仍在沉眠。继续向右前行，即可环绕星球回到篝火营地。`,
+        });
+        break;
+
+      // ===== Hourglass Planet Interactables =====
+      case 'hg_obs_stele':
+        this.log.discover('hourglass_surface');
+        this.hud.showDialogue({
+          speaker: '沙漏星 · 先民观测碑',
+          text: '“无氧沙海之上，天穹裂隙每 180 秒倾泻不绝。早窗下殿畅通，中窗流沙筑坡可登高台，晚窗 1:55 后东侧巨沙丘抽空，逆向漏斗塔将重见天日。”（可在飞船舱内按 C 打盹快进，观察不同时间窗的局势！）',
+        });
+        break;
+
+      case 'hg_guide_stele':
+        this.log.discover('hourglass_hall');
+        this.hud.showDialogue({
+          speaker: '流沙神殿 · 导沙实验手记碑',
+          text: '“中殿正中立有不朽分流楔石，默认七成半沙流倾向右翼填埋下殿，唯余少量落入左秤感应皿。若在楔石右侧喷沙筑堤改道，或直接吸取右翼金沙注入左皿（满 420 粒），上殿古代光门便会洞开！”',
+        });
+        break;
+
+      case 'hg_freq_stele':
+        this.log.discover('hourglass_freq');
+        this.hud.showDialogue({
+          speaker: '流沙频率碑 · 共鸣符文 II',
+          text: '【古代共鸣频率 II · 流沙：◆-19】已记入飞船日志！旁侧星象铭文刻道：“循大椭圆轨道巡行的冰彗星将于每轮 1:05–2:05 贴近赫利俄斯，炽热星光会自行融穿其北裂隙的万年玄冰。”',
+        });
+        break;
+
+      case 'hg_tower_scroll':
+        this.log.discover('hourglass_tower');
+        this.hud.showDialogue({
+          speaker: '逆向漏斗塔 · 先民时间回溯残卷',
+          text: '“巨沙丘抽空之时，这座尖塔便为迟来的探索者敞开。我们立下三段共鸣频率，正是为了在 180 秒坍缩之前于冰彗星寒核奏响回响、定格星云。”——沿西侧地下坡道可直抵上殿光门外侧回廊！',
         });
         break;
     }
@@ -622,22 +854,27 @@ class ElDoradoGame {
   private activateMemoryStatue(): void {
     const activated = this.state.triggerMemoryLink();
     const gateOpened = this.planet.openObservatoryEastGate();
+    if (gateOpened) {
+      this.sound.playGateToggle(true);
+    }
     if (activated) {
-      this.hud.showToast(`✦ 记忆雕像已激活！${LOOP_DURATION_SECONDS} 秒时间循环启动 · 东侧暗门已开启`);
+      this.hud.showToast(
+        `✦ 记忆雕像已激活！${LOOP_DURATION_SECONDS} 秒时间循环启动 · 东侧光门已解封`
+      );
       this.hud.showDialogue({
         speaker: '古代记忆雕像 · 记忆同步完成',
-        text: `雕像的三只眼睛骤然亮起青紫色光芒，观测站东侧遗迹暗门随之开启！太阳系 ${LOOP_DURATION_SECONDS} 秒时间循环正式启动——现在可从东侧绕行星球，或返回发射台登船升空！`,
+        text: `雕像的三只眼睛骤然亮起青紫色光芒，你的记忆被刻录进古代时间回溯场！恒星赫利俄斯 ${LOOP_DURATION_SECONDS} 秒倒计时正式启动——观测站东门也随之解封。每当超新星吞没星系，万物重置，唯有飞船日志中的知识伴你归来。`,
       });
     } else if (gateOpened) {
-      this.hud.showToast('✦ 观测站东侧遗迹暗门已从内侧开启！');
+      this.hud.showToast('✦ 观测站东侧古代光门已从内侧解封！');
       this.hud.showDialogue({
         speaker: '古代记忆雕像',
-        text: '雕像再次与你共鸣，观测站东侧遗迹暗门已缓缓开启。你可以从东门直通星图残碑与环星步道。',
+        text: '雕像再次与你共鸣，观测站东侧古代光门已缓缓开启。你可以从东门直通星图残碑与环星步道。',
       });
     } else {
       this.hud.showDialogue({
         speaker: '古代记忆雕像',
-        text: '雕像正与你的飞船日志保持共振。无论超新星重置世界多少次，你发现的密码与线索都将伴随你归来。',
+        text: '雕像正与你的飞船日志保持共振。无论超新星重置世界多少次，你发现的密码、线索与共鸣频率都将伴随你归来。',
       });
     }
   }
@@ -651,7 +888,7 @@ class ElDoradoGame {
     if (this.state.mode === 'SPACE') {
       const p = this.ship.nearestPlanet;
       if (!p) return { desktop: null, secondary: null, touch: null, touchDoze: null };
-      if (p.landable) {
+      if (p.landable && this.planet.manager.isLandable(p.id)) {
         return { desktop: `着陆 · ${p.name}`, secondary: null, touch: '着陆', touchDoze: null };
       }
       return { desktop: `轨道扫描 · ${p.name}`, secondary: null, touch: '扫描', touchDoze: null };
@@ -665,12 +902,13 @@ class ElDoradoGame {
 
     switch (this.currentInteractable.kind) {
       case 'ship': {
-        const canLaunch = this.state.shipUnlocked && this.log.hasLinkedStatue;
+        const onAlien = this.planet.planetId !== 'homeworld';
+        const canLaunch = onAlien || (this.state.shipUnlocked && this.log.hasLinkedStatue);
         const secondary = canLaunch && activeLoop ? '船舱打盹（快进 30s）' : null;
         const touchDoze = canLaunch && activeLoop ? '打盹 +30s' : null;
         if (canLaunch) {
           return {
-            desktop: '登船起飞（进入太阳系）',
+            desktop: onAlien ? `登船升空（离开${this.planet.def.shortName}）` : '登船起飞（进入太阳系）',
             secondary,
             touch: '登船',
             touchDoze,
@@ -693,20 +931,12 @@ class ElDoradoGame {
       }
       case 'campfire':
         return activeLoop
-          ? {
-              desktop: '篝火打盹（快进 30s）',
-              secondary: null,
-              touch: '打盹 +30s',
-              touchDoze: null,
-            }
-          : {
-              desktop: '靠近篝火（补满燃料）',
-              secondary: null,
-              touch: '篝火',
-              touchDoze: null,
-            };
+          ? { desktop: '篝火打盹（快进 30s）', secondary: null, touch: '打盹 +30s', touchDoze: null }
+          : { desktop: '靠近篝火（补满燃料）', secondary: null, touch: '篝火', touchDoze: null };
       case 'npc_ela':
         return { desktop: '与 领航员艾拉 对话', secondary: null, touch: '对话', touchDoze: null };
+      case 'obs_sensor_stele':
+        return { desktop: '阅读 试验感应皿短碑', secondary: null, touch: '阅读', touchDoze: null };
       case 'code_terminal':
         return { desktop: '扫描 发射密码终端', secondary: null, touch: '扫描', touchDoze: null };
       case 'memory_statue':
@@ -718,8 +948,18 @@ class ElDoradoGame {
         };
       case 'geothermal_stele':
         return { desktop: '扫描 古代相变石碑', secondary: null, touch: '扫描', touchDoze: null };
+      case 'homeworld_freq':
+        return { desktop: '扫描 焰脉频率碑（▲-04）', secondary: null, touch: '收录频率', touchDoze: null };
       case 'ruin_chronicle':
         return { desktop: '扫描 太阳系星图残碑', secondary: null, touch: '扫描', touchDoze: null };
+      case 'hg_obs_stele':
+        return { desktop: '扫描 沙漏星观测碑', secondary: null, touch: '扫描', touchDoze: null };
+      case 'hg_guide_stele':
+        return { desktop: '扫描 导沙实验手记碑', secondary: null, touch: '扫描', touchDoze: null };
+      case 'hg_freq_stele':
+        return { desktop: '扫描 流沙频率碑（◆-19）', secondary: null, touch: '收录频率', touchDoze: null };
+      case 'hg_tower_scroll':
+        return { desktop: '阅读 先民时间回溯残卷', secondary: null, touch: '阅读', touchDoze: null };
     }
   }
 
@@ -742,15 +982,21 @@ class ElDoradoGame {
     const inSpace = this.state.mode === 'SPACE';
     const lockedPlanet = inSpace ? this.solar.getPlanetById(this.lockedPlanetId) : null;
     const oxygenStatus: OxygenStatus = inSpace ? 'space' : this.astronaut.oxygenStatus;
+    const planetSubStatus =
+      !inSpace && this.planet.planetId === 'hourglass' ? this.getHourglassWindowLabel() : null;
 
     this.hud.update({
       mode: this.state.mode,
+      planetName: this.planet.def.shortName,
+      planetSubStatus,
       oxygen: inSpace ? this.ship.oxygen : this.astronaut.oxygen,
       oxygenStatus,
+      inSteamUpdraft: !inSpace && this.astronaut.inSteamUpdraft,
       fuel: inSpace ? this.ship.fuel : this.astronaut.fuel,
       sand: this.gun.sandStored,
       maxSand: this.gun.maxSand,
       gunMode: this.input.gunMode,
+      audioMuted: this.sound.isMuted,
       loopPhase: this.state.loop.phase,
       loopRemainingText: this.state.loop.formatRemaining(),
       loopCritical: this.state.loop.isCritical,
@@ -792,7 +1038,7 @@ class ElDoradoGame {
 
     // Smooth Doze / Time Fast-Forward Overlay
     if (this.dozeOverlayTimer > 0) {
-      const p = 1 - this.dozeOverlayTimer / 0.85; // 0 -> 1
+      const p = 1 - this.dozeOverlayTimer / 0.85;
       const alpha = Math.sin(p * Math.PI) * 0.78;
       ctx.fillStyle = `rgba(6, 10, 24, ${alpha.toFixed(3)})`;
       ctx.fillRect(0, 0, cw, ch);
@@ -824,7 +1070,14 @@ class ElDoradoGame {
       const maxR = Math.hypot(cw, ch) * 0.85;
       const r = Math.min(maxR, p * maxR * 1.45);
 
-      const grad = ctx.createRadialGradient(cw * 0.5, ch * 0.5, r * 0.1, cw * 0.5, ch * 0.5, Math.max(1, r));
+      const grad = ctx.createRadialGradient(
+        cw * 0.5,
+        ch * 0.5,
+        r * 0.1,
+        cw * 0.5,
+        ch * 0.5,
+        Math.max(1, r)
+      );
       grad.addColorStop(0, `rgba(235, 252, 255, ${Math.min(1, p * 1.6)})`);
       grad.addColorStop(0.55, `rgba(110, 200, 255, ${Math.min(0.95, p * 1.4)})`);
       grad.addColorStop(1, 'rgba(30, 60, 140, 0)');
@@ -848,9 +1101,9 @@ class ElDoradoGame {
     const shoulder = this.astronaut.getShoulderPos();
     const aimAngle = this.input.getCurrentAimAngle();
 
-    // Draw pixel grid + entities onto crisp 320x180 offscreen canvas
     const offscreen = this.planet.renderToOffscreen(
       this.state.loop.progress,
+      this.state.loop.elapsed,
       this.state.shipUnlocked,
       this.log.hasLinkedStatue,
       this.state.memoryPulseTimer,
@@ -870,7 +1123,6 @@ class ElDoradoGame {
       }
     );
 
-    // Scale crisp pixel viewport cleanly to fill display while preserving exact 16:9 aspect
     ctx.fillStyle = '#050811';
     ctx.fillRect(0, 0, cw, ch);
 
@@ -886,7 +1138,6 @@ class ElDoradoGame {
   }
 
   private renderSpaceView(ctx: CanvasRenderingContext2D, cw: number, ch: number): void {
-    // Crisp scaled logical coordinate frame for top-down solar system
     const scale = Math.max(1, Math.min(cw / 560, ch / 330));
     this.lastSpaceScale = scale;
     const logicalW = cw / scale;

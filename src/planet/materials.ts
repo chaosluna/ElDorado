@@ -13,6 +13,8 @@ export const enum Material {
   GRASS = 11,
   GLASS = 12,
   BASALT = 13,
+  ANCIENT_GATE = 14,
+  THICK_ICE = 15,
 }
 
 export function isSolidForActor(m: Material): boolean {
@@ -23,14 +25,16 @@ export function isSolidForActor(m: Material): boolean {
     m === Material.WOOD ||
     m === Material.SAND ||
     m === Material.THIN_ICE ||
+    m === Material.THICK_ICE ||
     m === Material.GRASS ||
     m === Material.GLASS ||
-    m === Material.BASALT
+    m === Material.BASALT ||
+    m === Material.ANCIENT_GATE
   );
 }
 
 export function isAncientProtected(m: Material): boolean {
-  return m === Material.BEDROCK || m === Material.RUIN_STONE;
+  return m === Material.BEDROCK || m === Material.RUIN_STONE || m === Material.ANCIENT_GATE;
 }
 
 export function isVacuumable(m: Material): boolean {
@@ -39,6 +43,10 @@ export function isVacuumable(m: Material): boolean {
 
 export function isMeltable(m: Material): boolean {
   return m === Material.THIN_ICE;
+}
+
+export function isThickIce(m: Material): boolean {
+  return m === Material.THICK_ICE;
 }
 
 export function packABGR(r: number, g: number, b: number, a = 255): number {
@@ -65,7 +73,7 @@ export function getMaterialColor(
   wx: number,
   wy: number
 ): number {
-  const n = ((v & 31) - 16); // -16..15 subtle pixel grain
+  const n = (v & 31) - 16; // -16..15 subtle pixel grain
 
   switch (mat) {
     case Material.BEDROCK: {
@@ -78,7 +86,7 @@ export function getMaterialColor(
     }
     case Material.RUIN_STONE: {
       // Carved ancient indigo-slate masonry with faint golden mortar inlay
-      const brickEdge = (wy % 6 === 0) || ((wx + ((wy / 6) | 0) * 5) % 10 === 0);
+      const brickEdge = wy % 6 === 0 || (wx + ((wy / 6) | 0) * 5) % 10 === 0;
       if (brickEdge) {
         return packABGR(
           clampByte(68 + (n >> 2)),
@@ -112,7 +120,7 @@ export function getMaterialColor(
       );
     }
     case Material.WOOD: {
-      const grain = ((wx + (v & 3)) % 7 === 0) ? -12 : 0;
+      const grain = (wx + (v & 3)) % 7 === 0 ? -12 : 0;
       return packABGR(
         clampByte(132 + (n >> 1) + grain),
         clampByte(88 + (n >> 1) + grain),
@@ -128,7 +136,7 @@ export function getMaterialColor(
       );
     }
     case Material.WATER: {
-      const shimmer = (((wx + (tick >> 2) + wy * 3) & 15) === 0) ? 26 : 0;
+      const shimmer = ((wx + (tick >> 2) + wy * 3) & 15) === 0 ? 26 : 0;
       return packABGR(
         clampByte(42 + (n >> 2) + shimmer),
         clampByte(152 + (n >> 1) + shimmer),
@@ -136,7 +144,7 @@ export function getMaterialColor(
       );
     }
     case Material.LAVA: {
-      const pulse = Math.sin((tick * 0.12) + wx * 0.25 + wy * 0.2) * 24;
+      const pulse = Math.sin(tick * 0.12 + wx * 0.25 + wy * 0.2) * 24;
       const hot = v > 200 ? 35 : 0;
       return packABGR(
         clampByte(242 + (pulse >> 1)),
@@ -154,9 +162,27 @@ export function getMaterialColor(
         clampByte(250)
       );
     }
+    case Material.THICK_ICE: {
+      // Dense indigo-azure ancient ice; brightens with cyan melt fissures as `life` rises
+      const crack = ((wx * 3 + wy * 5 + (v & 7)) & 15) === 0;
+      const meltGlow = (life * 1.1) | 0;
+      if (crack && life > 10) {
+        return packABGR(
+          clampByte(115 + meltGlow),
+          clampByte(218 + (meltGlow >> 1)),
+          255
+        );
+      }
+      const crystal = ((wx - wy) & 7) === 0 ? 18 : 0;
+      return packABGR(
+        clampByte(64 + (n >> 2) + crystal + (meltGlow >> 1)),
+        clampByte(116 + (n >> 1) + crystal + (meltGlow >> 1)),
+        clampByte(192 + (n >> 2) + (crystal >> 1))
+      );
+    }
     case Material.STEAM: {
-      const fade = Math.min(1, life / 70);
-      const c = clampByte(160 + fade * 75 + (n >> 1));
+      const fade = Math.min(1, life / 120);
+      const c = clampByte(155 + fade * 82 + (n >> 1));
       return packABGR(c, clampByte(c + 10), clampByte(c + 22));
     }
     case Material.FIRE: {
@@ -169,7 +195,7 @@ export function getMaterialColor(
       return packABGR(214, 62, 26);
     }
     case Material.GLASS: {
-      const glint = ((wx + wy) % 11 === 0) ? 40 : 0;
+      const glint = (wx + wy) % 11 === 0 ? 40 : 0;
       return packABGR(
         clampByte(120 + glint),
         clampByte(192 + glint),
@@ -181,6 +207,23 @@ export function getMaterialColor(
         clampByte(54 + (n >> 1)),
         clampByte(52 + (n >> 1)),
         clampByte(62 + (n >> 1))
+      );
+    }
+    case Material.ANCIENT_GATE: {
+      // Luminous cyan-gold ancient energy lattice with subtle vertical harmonic wave
+      const wave = Math.sin(tick * 0.14 + wy * 0.32) * 28;
+      const bar = wy % 4 === 0 || (wx + ((tick >> 3) & 1)) % 3 === 0;
+      if (bar) {
+        return packABGR(
+          clampByte(110 + (wave >> 1)),
+          clampByte(230 + (wave >> 2)),
+          clampByte(245)
+        );
+      }
+      return packABGR(
+        clampByte(48 + (wave >> 2)),
+        clampByte(138 + (wave >> 1)),
+        clampByte(178 + (wave >> 2))
       );
     }
     default:

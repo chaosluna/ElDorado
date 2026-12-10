@@ -1,6 +1,13 @@
 import { GunMode } from '../core/types';
 import { CellularGrid } from '../planet/cellularGrid';
-import { isAncientProtected, isMeltable, isSolidForActor, isVacuumable, Material } from '../planet/materials';
+import {
+  isAncientProtected,
+  isMeltable,
+  isSolidForActor,
+  isThickIce,
+  isVacuumable,
+  Material,
+} from '../planet/materials';
 
 interface FlyingGrain {
   kind: 'vacuum' | 'spray';
@@ -21,9 +28,16 @@ interface Spark {
   color: string;
 }
 
+export interface GunFrameEvents {
+  feedback: string | null;
+  vacuumed: number;
+  sprayed: number;
+  meltedIce: number;
+}
+
 export class SamplingGun {
-  public readonly maxSand = 900;
-  public sandStored = 30;
+  public readonly maxSand = 800;
+  public sandStored = 60;
   public isFiring = false;
   public activeFireMode: GunMode = 'vacuum';
 
@@ -35,9 +49,10 @@ export class SamplingGun {
   private beamEndY = 0;
   private beamHitAncient = false;
   private fullWarnCooldown = 0;
+  private thickIceWarnCooldown = 0;
 
   public reset(): void {
-    this.sandStored = 30;
+    this.sandStored = 60;
     this.grains = [];
     this.flyingVacuumCount = 0;
     this.sparks = [];
@@ -45,11 +60,24 @@ export class SamplingGun {
     this.isFiring = false;
     this.beamHitAncient = false;
     this.fullWarnCooldown = 0;
+    this.thickIceWarnCooldown = 0;
+  }
+
+  public clearAirborneOnPlanetSwap(): void {
+    // Return any in-flight grains cleanly to canister on planet transition so sand is conserved
+    for (const g of this.grains) {
+      this.sandStored = Math.min(this.maxSand, this.sandStored + 1);
+      if (g.kind === 'vacuum') {
+        this.flyingVacuumCount = Math.max(0, this.flyingVacuumCount - 1);
+      }
+    }
+    this.grains = [];
+    this.flyingVacuumCount = 0;
+    this.sparks = [];
   }
 
   /**
    * Updates sampling gun beams, vacuumed grains, sprayed grains, and thin-ice melting.
-   * Returns an optional status message (e.g., canister full hint or indestructible ruin feedback).
    */
   public update(
     dt: number,
@@ -59,28 +87,34 @@ export class SamplingGun {
     aimAngle: number,
     firing: boolean,
     mode: GunMode
-  ): string | null {
+  ): GunFrameEvents {
     this.isFiring = firing;
     this.activeFireMode = mode;
     this.beamHitAncient = false;
     if (this.fullWarnCooldown > 0) this.fullWarnCooldown -= dt;
+    if (this.thickIceWarnCooldown > 0) this.thickIceWarnCooldown -= dt;
 
-    let feedback: string | null = null;
+    const events: GunFrameEvents = {
+      feedback: null,
+      vacuumed: 0,
+      sprayed: 0,
+      meltedIce: 0,
+    };
 
     const dirX = Math.cos(aimAngle);
     const dirY = Math.sin(aimAngle);
     const nozzleX = grid.wrapX(originX + dirX * 6);
     const nozzleY = originY + dirY * 6;
 
-    const maxRange = 46;
+    const maxRange = 48;
     this.beamEndX = grid.wrapX(nozzleX + dirX * maxRange);
     this.beamEndY = nozzleY + dirY * maxRange;
 
     if (firing) {
       if (mode === 'vacuum') {
-        feedback = this.performVacuumAndMelt(grid, nozzleX, nozzleY, dirX, dirY, maxRange);
+        this.performVacuumAndMelt(grid, nozzleX, nozzleY, dirX, dirY, maxRange, events);
       } else {
-        this.performSpray(dt, grid, nozzleX, nozzleY, dirX, dirY, maxRange);
+        this.performSpray(dt, grid, nozzleX, nozzleY, dirX, dirY, maxRange, events);
       }
     }
 
@@ -171,11 +205,16 @@ export class SamplingGun {
       }
     }
 
-    return feedback;
+    return events;
   }
 
   private canDepositSand(mat: Material): boolean {
-    return mat === Material.EMPTY || mat === Material.WATER || mat === Material.STEAM || mat === Material.FIRE;
+    return (
+      mat === Material.EMPTY ||
+      mat === Material.WATER ||
+      mat === Material.STEAM ||
+      mat === Material.FIRE
+    );
   }
 
   /**
@@ -206,13 +245,12 @@ export class SamplingGun {
     nozzleY: number,
     dirX: number,
     dirY: number,
-    maxRange: number
-  ): string | null {
+    maxRange: number,
+    events: GunFrameEvents
+  ): void {
     let pulledCount = 0;
     const maxPullPerFrame = 10;
-    let feedback: string | null = null;
 
-    // March beam outward from nozzle
     for (let dist = 4; dist <= maxRange; dist += 1.5) {
       const bx = nozzleX + dirX * dist;
       const by = nozzleY + dirY * dist;
@@ -248,10 +286,11 @@ export class SamplingGun {
                 });
                 this.flyingVacuumCount += 1;
                 pulledCount += 1;
+                events.vacuumed += 1;
               }
             } else if (this.fullWarnCooldown <= 0) {
               this.fullWarnCooldown = 3.5;
-              feedback = '采样仓已满！请切换 [喷射]（右键或 Q 键）将沙子喷到空处';
+              events.feedback = '采样仓已满！请切换 [喷射]（右键或 Q 键）将沙子喷到空处';
             }
             continue;
           }
@@ -259,6 +298,7 @@ export class SamplingGun {
           // 2. Melt THIN_ICE cleanly into WATER with sparkling thermal feedback
           if (isMeltable(mat)) {
             const melted = grid.heatIce(cx, cy, 14);
+            if (melted) events.meltedIce += 1;
             if (melted || Math.random() < 0.08) {
               this.sparks.push({
                 x: cx,
@@ -272,7 +312,29 @@ export class SamplingGun {
             continue;
           }
 
-          // 3. Ancient ruin / bedrock / terrain is NEVER damaged — emit deflection spark!
+          // 3. THICK_ICE resists sampling gun thermal beam — emit cold-blue sparks!
+          if (ox === 0 && oy === 0 && isThickIce(mat)) {
+            centerBlockedBySolid = true;
+            this.beamEndX = cx;
+            this.beamEndY = cy;
+            if (Math.random() < 0.45) {
+              this.sparks.push({
+                x: cx - dirX * 1.5,
+                y: cy - dirY * 1.5,
+                vx: -dirX * 26 + (Math.random() - 0.5) * 32,
+                vy: -dirY * 26 - Math.random() * 22,
+                life: 0.22,
+                color: '#7cc8ff',
+              });
+            }
+            if (this.thickIceWarnCooldown <= 0) {
+              this.thickIceWarnCooldown = 4.5;
+              events.feedback = '万年玄冰过于致密，采样枪热束无法融化';
+            }
+            continue;
+          }
+
+          // 4. Ancient ruin / bedrock / ancient gate / terrain is NEVER damaged — emit deflection spark!
           if (ox === 0 && oy === 0 && isSolidForActor(mat)) {
             centerBlockedBySolid = true;
             this.beamEndX = cx;
@@ -296,8 +358,6 @@ export class SamplingGun {
 
       if (centerBlockedBySolid) break;
     }
-
-    return feedback;
   }
 
   private performSpray(
@@ -307,19 +367,21 @@ export class SamplingGun {
     nozzleY: number,
     dirX: number,
     dirY: number,
-    maxRange: number
+    maxRange: number,
+    events: GunFrameEvents
   ): void {
-    // Spray stored sand grains out at ~110 grains/sec
-    this.sprayAccum += dt * 110;
+    // Spray stored sand grains out at ~115 grains/sec
+    this.sprayAccum += dt * 115;
     const count = Math.min(4, Math.floor(this.sprayAccum));
     this.sprayAccum -= count;
 
     for (let i = 0; i < count; i++) {
       if (this.sandStored <= 0) break;
       this.sandStored -= 1;
-      const spread = (Math.random() - 0.5) * 0.26;
+      events.sprayed += 1;
+      const spread = (Math.random() - 0.5) * 0.24;
       const angle = Math.atan2(dirY, dirX) + spread;
-      const speed = 110 + Math.random() * 42;
+      const speed = 112 + Math.random() * 40;
       this.grains.push({
         kind: 'spray',
         x: grid.wrapX(nozzleX + Math.cos(angle) * 2),
@@ -337,7 +399,7 @@ export class SamplingGun {
       const cy = Math.floor(nozzleY + dirY * dist);
       const mat = grid.get(cx, cy);
       if (isMeltable(mat)) {
-        grid.heatIce(cx, cy, 8);
+        if (grid.heatIce(cx, cy, 8)) events.meltedIce += 1;
       } else if (isSolidForActor(mat)) {
         this.beamEndX = cx;
         this.beamEndY = cy;
@@ -356,7 +418,6 @@ export class SamplingGun {
     const start = worldToScreen(originX + Math.cos(aimAngle) * 6, originY + Math.sin(aimAngle) * 6);
     const end = worldToScreen(this.beamEndX, this.beamEndY);
 
-    // Draw subtle beam cone when firing
     if (this.isFiring && start.visible) {
       const isVac = this.activeFireMode === 'vacuum';
       ctx.save();
@@ -371,7 +432,6 @@ export class SamplingGun {
       ctx.lineTo(end.sx, end.sy);
       ctx.stroke();
 
-      // Soft suction/thermal halo at target tip
       ctx.fillStyle = isVac ? 'rgba(110, 248, 255, 0.28)' : 'rgba(255, 206, 108, 0.25)';
       ctx.beginPath();
       ctx.arc(end.sx, end.sy, isVac ? 4 : 3, 0, Math.PI * 2);
@@ -379,7 +439,6 @@ export class SamplingGun {
       ctx.restore();
     }
 
-    // Draw airborne sand grains
     for (const g of this.grains) {
       const sp = worldToScreen(g.x, g.y);
       if (!sp.visible) continue;
@@ -387,7 +446,6 @@ export class SamplingGun {
       ctx.fillRect(Math.round(sp.sx), Math.round(sp.sy), 1, 1);
     }
 
-    // Draw sparks
     for (const s of this.sparks) {
       const sp = worldToScreen(s.x, s.y);
       if (!sp.visible) continue;

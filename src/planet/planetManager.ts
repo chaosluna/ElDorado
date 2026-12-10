@@ -1,0 +1,162 @@
+import { CellularGrid, GridSnapshot } from './cellularGrid';
+import { HOMEWORLD_DEF } from './homeworldBuilder';
+import { HOURGLASS_DEF } from './hourglassBuilder';
+import { evaluateMechanisms, syncAllDoorsToGrid } from './mechanisms';
+import { PlanetDefinition, PlanetId, PlanetInstanceMeta } from './planetTypes';
+
+export interface ActivePlanetState {
+  def: PlanetDefinition;
+  grid: CellularGrid;
+  meta: PlanetInstanceMeta;
+  visitedInCurrentLoop: boolean;
+  lastSyncedElapsed: number;
+}
+
+interface CachedPlanetEntry {
+  def: PlanetDefinition;
+  snapshot: GridSnapshot;
+  liveGrid: CellularGrid;
+  liveMeta: PlanetInstanceMeta;
+  visitedInCurrentLoop: boolean;
+  lastSyncedElapsed: number;
+}
+
+/**
+ * Manages multiple configurable planets with millisecond binary snapshot restoration
+ * and macroscopic time-slice injection (`injectTimeSlice`) upon landing or dozing.
+ */
+export class PlanetManager {
+  private readonly registry = new Map<PlanetId, PlanetDefinition>();
+  private readonly cache = new Map<PlanetId, CachedPlanetEntry>();
+  private currentId: PlanetId = 'homeworld';
+
+  constructor(definitions: PlanetDefinition[] = [HOMEWORLD_DEF, HOURGLASS_DEF]) {
+    for (const def of definitions) {
+      this.register(def);
+    }
+    // Pre-warm Homeworld immediately on boot; Hourglass builds lazily on first landing (or warm-up)
+    this.ensureEntry('homeworld');
+  }
+
+  public register(def: PlanetDefinition): void {
+    this.registry.set(def.id, def);
+  }
+
+  public isLandable(id: PlanetId): boolean {
+    return this.registry.has(id);
+  }
+
+  public getDefinition(id: PlanetId): PlanetDefinition | undefined {
+    return this.registry.get(id);
+  }
+
+  public get currentPlanetId(): PlanetId {
+    return this.currentId;
+  }
+
+  public getActive(): ActivePlanetState {
+    const entry = this.ensureEntry(this.currentId);
+    return {
+      def: entry.def,
+      grid: entry.liveGrid,
+      meta: entry.liveMeta,
+      visitedInCurrentLoop: entry.visitedInCurrentLoop,
+      lastSyncedElapsed: entry.lastSyncedElapsed,
+    };
+  }
+
+  /**
+   * Switches active surface planet.
+   * - First visit in a loop restores from cached binary snapshot (< 1ms) & injects time slice at `elapsedSec`.
+   * - Returning within the same loop preserves player edits (cleared sand, dams, open doors) and applies delta time slice!
+   */
+  public activatePlanet(id: PlanetId, elapsedSec: number): ActivePlanetState {
+    const entry = this.ensureEntry(id);
+    this.currentId = id;
+
+    if (!entry.visitedInCurrentLoop) {
+      entry.liveGrid.restoreSnapshot(entry.snapshot);
+      entry.liveMeta = entry.def.createMeta();
+      syncAllDoorsToGrid(entry.liveGrid, entry.liveMeta.doors);
+      if (entry.def.injectTimeSlice && elapsedSec > 0) {
+        entry.def.injectTimeSlice(entry.liveGrid, entry.liveMeta, elapsedSec, 0);
+      } else {
+        evaluateMechanisms(entry.liveGrid, entry.liveMeta.sensors, entry.liveMeta.doors, false);
+      }
+      entry.visitedInCurrentLoop = true;
+      entry.lastSyncedElapsed = elapsedSec;
+    } else if (entry.def.injectTimeSlice && elapsedSec > entry.lastSyncedElapsed + 0.5) {
+      entry.def.injectTimeSlice(
+        entry.liveGrid,
+        entry.liveMeta,
+        elapsedSec,
+        entry.lastSyncedElapsed
+      );
+      entry.lastSyncedElapsed = elapsedSec;
+    }
+
+    return {
+      def: entry.def,
+      grid: entry.liveGrid,
+      meta: entry.liveMeta,
+      visitedInCurrentLoop: entry.visitedInCurrentLoop,
+      lastSyncedElapsed: entry.lastSyncedElapsed,
+    };
+  }
+
+  /**
+   * Advances macroscopic state on the active planet (e.g. when player dozes +30s by campfire or ship).
+   */
+  public fastForwardActivePlanet(newElapsedSec: number): void {
+    const entry = this.cache.get(this.currentId);
+    if (!entry) return;
+    if (entry.def.injectTimeSlice && newElapsedSec > entry.lastSyncedElapsed) {
+      entry.def.injectTimeSlice(
+        entry.liveGrid,
+        entry.liveMeta,
+        newElapsedSec,
+        entry.lastSyncedElapsed
+      );
+    }
+    entry.lastSyncedElapsed = newElapsedSec;
+  }
+
+  /**
+   * Marks all planets for clean binary snapshot restoration on a new 180s loop and resets Homeworld immediately.
+   */
+  public resetAllForNewLoop(): ActivePlanetState {
+    for (const entry of this.cache.values()) {
+      entry.visitedInCurrentLoop = false;
+      entry.lastSyncedElapsed = 0;
+    }
+    return this.activatePlanet('homeworld', 0);
+  }
+
+  /**
+   * Ensures a planet's initial binary snapshot is built & cached (built only once per session!).
+   */
+  public ensureEntry(id: PlanetId): CachedPlanetEntry {
+    const existing = this.cache.get(id);
+    if (existing) return existing;
+
+    const def = this.registry.get(id);
+    if (!def) {
+      throw new Error(`PlanetDefinition not registered for id: ${id}`);
+    }
+
+    const liveGrid = new CellularGrid(def.width, def.height);
+    const liveMeta = def.build(liveGrid);
+    const snapshot = liveGrid.createSnapshot();
+
+    const entry: CachedPlanetEntry = {
+      def,
+      snapshot,
+      liveGrid,
+      liveMeta,
+      visitedInCurrentLoop: id === 'homeworld',
+      lastSyncedElapsed: 0,
+    };
+    this.cache.set(id, entry);
+    return entry;
+  }
+}

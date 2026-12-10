@@ -21,9 +21,11 @@ export interface AstronautInput {
 }
 
 export interface AstronautEnvironment {
+  hasPlanetAtmo: boolean;
   hasSurfaceAtmo: boolean;
   nearOxygenVent: boolean;
   nearFuelSource: boolean;
+  gravityScale: number;
 }
 
 export class Astronaut {
@@ -34,6 +36,8 @@ export class Astronaut {
   public facing = 1; // 1 right, -1 left
   public grounded = false;
   public inWater = false;
+  public inSteamUpdraft = false;
+  public steamDensity = 0;
   public jetpacking = false;
 
   public readonly halfW = 3.5;
@@ -61,6 +65,8 @@ export class Astronaut {
     this.facing = 1;
     this.grounded = false;
     this.inWater = false;
+    this.inSteamUpdraft = false;
+    this.steamDensity = 0;
     this.jetpacking = false;
     this.oxygen = 100;
     this.oxygenStatus = 'surface';
@@ -78,7 +84,26 @@ export class Astronaut {
   }
 
   /**
-   * Updates physics, jetpack, oxygen, and returns death reason string if fatal hazard occurs.
+   * Samples STEAM pixel density in the astronaut's torso/feet updraft window.
+   */
+  private sampleSteamDensity(grid: CellularGrid): number {
+    const cx = Math.floor(this.x);
+    const py = Math.floor(this.y);
+    let count = 0;
+    const yTop = Math.max(0, py - 16);
+    const yBot = Math.min(grid.height - 1, py + 2);
+    for (let y = yTop; y <= yBot; y++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        if (grid.get(cx + dx, y) === Material.STEAM) {
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  /**
+   * Updates physics, jetpack, steam updraft lift, oxygen, and returns death reason if fatal hazard occurs.
    */
   public update(
     dt: number,
@@ -117,7 +142,7 @@ export class Astronaut {
 
     // Horizontal acceleration & crisp control
     const maxWalkSpeed = this.inWater ? 34 : 52;
-    const accel = this.grounded ? 420 : 240;
+    const accel = this.grounded ? 420 : 250;
     const targetVx = input.moveX * maxWalkSpeed;
 
     if (Math.abs(input.moveX) > 0.08) {
@@ -147,25 +172,35 @@ export class Astronaut {
 
     // Jump impulse
     if (input.jumpPressed && (this.coyoteTimer > 0 || this.inWater)) {
-      this.vy = this.inWater ? -64 : -92;
+      this.vy = this.inWater ? -62 : -78;
       this.grounded = false;
       this.coyoteTimer = 0;
     }
 
-    // Jetpack thrust (Space / W / Up on PC, or left joystick pushed up on touch)
-    const wantsJet = input.jetpackHeld && (!this.grounded || input.moveX === 0 || this.vy < -10 || this.fuel > 12);
+    // Gravity scaled by planet
+    const gScale = env.gravityScale || 1;
+    const gravity = (this.inWater ? 115 : 235) * gScale;
+
+    // Steam Updraft detection (zero fuel cost!)
+    this.steamDensity = this.sampleSteamDensity(grid);
+    this.inSteamUpdraft = this.steamDensity >= 8;
+
+    // Jetpack thrust (calibrated so a full 100-fuel tank climbs ~40-44px vertically on Homeworld)
+    const wantsJet =
+      input.jetpackHeld && (!this.grounded || input.moveX === 0 || this.vy < -10 || this.fuel > 12);
     this.jetpacking = false;
 
     if (wantsJet && this.fuel > 0.5) {
-      // If standing on ground and pushing up, give gentle lift-off impulse
       if (this.grounded) {
-        this.vy = -48;
+        this.vy = -44;
         this.grounded = false;
       }
       this.jetpacking = true;
-      const jetAccel = this.inWater ? 235 : 320;
-      this.vy = Math.max(-96, this.vy - jetAccel * dt);
-      this.fuel = Math.max(0, this.fuel - 32 * dt);
+      const jetAccel = (this.inWater ? 230 : 290) * gScale;
+      if (this.vy > -50) {
+        this.vy = Math.max(-50, this.vy - jetAccel * dt);
+      }
+      this.fuel = Math.max(0, this.fuel - 122 * dt);
 
       // Spawn jetpack flame particles
       if (Math.random() < 0.85) {
@@ -181,13 +216,35 @@ export class Astronaut {
         });
       }
     } else if (this.grounded || env.nearFuelSource || env.nearOxygenVent) {
-      const recharge = env.nearFuelSource ? 68 : env.nearOxygenVent ? 44 : 30;
+      const recharge = env.nearFuelSource ? 68 : env.nearOxygenVent ? 56 : 32;
       this.fuel = Math.min(100, this.fuel + recharge * dt);
     }
 
-    // Gravity
-    const gravity = this.inWater ? 115 : 235;
+    // Apply gravity
     this.vy = Math.min(this.inWater ? 55 : 155, this.vy + gravity * dt);
+
+    // Apply Steam Updraft lift (smooth upward acceleration up to vy = -74 px/s, zero fuel drain!)
+    if (this.inSteamUpdraft) {
+      const liftFactor = Math.min(1, Math.max(0.25, (this.steamDensity - 6) / 18));
+      const updraftAccel = gravity + 125 * liftFactor; // reaches ~360 px/s^2 at full density
+      if (this.vy > -74) {
+        this.vy = Math.max(-74, this.vy - updraftAccel * dt);
+      }
+      this.grounded = false;
+
+      // Rising white airflow streak particles around boots & visor
+      if (Math.random() < 0.72) {
+        this.particles.push({
+          x: grid.wrapX(this.x + (Math.random() - 0.5) * 8),
+          y: this.y - 2 - Math.random() * 6,
+          vx: (Math.random() - 0.5) * 10,
+          vy: -48 - Math.random() * 34,
+          life: 0.22 + Math.random() * 0.16,
+          maxLife: 0.38,
+          color: Math.random() < 0.5 ? '#e8ffff' : '#a8eeff',
+        });
+      }
+    }
 
     // Move horizontally with pixel micro-stepping and auto step-up over 1..4px bumps
     this.moveHorizontal(this.vx * dt, grid);
@@ -195,28 +252,34 @@ export class Astronaut {
     // Move vertically with pixel micro-stepping
     this.moveVertical(this.vy * dt, grid);
 
-    // Oxygen management: Homeworld surface has breathable atmosphere; underground caves & underwater consume O2
+    // Oxygen management across atmospheric & airless planets
     if (submerged && !env.nearOxygenVent) {
       this.oxygenStatus = 'water';
-      this.oxygen = Math.max(0, this.oxygen - 2.4 * dt);
+      this.oxygen = Math.max(0, this.oxygen - 3.2 * dt);
       if (this.oxygen <= 0) {
         return '水下屏息氧气耗尽 — 记忆回溯至篝火';
       }
     } else if (env.nearOxygenVent) {
       this.oxygenStatus = 'vent';
-      this.oxygen = Math.min(100, this.oxygen + 42 * dt);
-    } else if (env.hasSurfaceAtmo) {
+      this.oxygen = Math.min(100, this.oxygen + 38 * dt);
+    } else if (env.hasPlanetAtmo && env.hasSurfaceAtmo) {
       this.oxygenStatus = 'surface';
-      this.oxygen = Math.min(100, this.oxygen + 45 * dt);
+      this.oxygen = Math.min(100, this.oxygen + 36 * dt);
+    } else if (!env.hasPlanetAtmo) {
+      this.oxygenStatus = 'vacuum';
+      this.oxygen = Math.max(0, this.oxygen - 1.1 * dt);
+      if (this.oxygen <= 0) {
+        return '外星无氧环境氧气耗尽 — 记忆回溯至篝火';
+      }
     } else {
       this.oxygenStatus = 'underground';
-      this.oxygen = Math.max(0, this.oxygen - 1.35 * dt);
+      this.oxygen = Math.max(0, this.oxygen - 1.1 * dt);
       if (this.oxygen <= 0) {
         return '地下洞穴氧气耗尽 — 记忆回溯至篝火';
       }
     }
 
-    // Update jetpack exhaust particles
+    // Update exhaust & updraft wind particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.x = grid.wrapX(p.x + p.vx * dt);
@@ -308,19 +371,31 @@ export class Astronaut {
     worldToScreen: (wx: number, wy: number) => { sx: number; sy: number; visible: boolean },
     aimAngle: number
   ): void {
-    // Draw jetpack exhaust particles
+    // Draw jetpack & steam updraft wind particles
     for (const p of this.particles) {
       const sp = worldToScreen(p.x, p.y);
       if (!sp.visible) continue;
       ctx.fillStyle = p.color;
-      const sz = p.life > 0.14 ? 2 : 1;
-      ctx.fillRect(Math.round(sp.sx), Math.round(sp.sy), sz, sz);
+      const isUpdraft = p.vy < 0;
+      if (isUpdraft) {
+        ctx.fillRect(Math.round(sp.sx), Math.round(sp.sy), 1, 3);
+      } else {
+        const sz = p.life > 0.14 ? 2 : 1;
+        ctx.fillRect(Math.round(sp.sx), Math.round(sp.sy), sz, sz);
+      }
     }
 
     const pos = worldToScreen(this.x, this.y);
     if (!pos.visible) return;
     const px = Math.round(pos.sx);
     const py = Math.round(pos.sy);
+
+    // Subtle upward airflow chevrons around astronaut when lifted by steam
+    if (this.inSteamUpdraft) {
+      ctx.fillStyle = 'rgba(204, 250, 255, 0.72)';
+      ctx.fillRect(px - 6, py - 9, 1, 4);
+      ctx.fillRect(px + 6, py - 11, 1, 4);
+    }
 
     // Backpack (opposite facing direction)
     const packOffset = this.facing > 0 ? -5 : 2;

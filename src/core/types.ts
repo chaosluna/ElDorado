@@ -4,7 +4,9 @@ export type LoopPhase = 'PRELUDE' | 'ACTIVE';
 
 export type GunMode = 'vacuum' | 'spray';
 
-export type ClueCategory = 'homeworld' | 'solar_system';
+export type ClueRegion = 'homeworld' | 'hourglass' | 'comet' | 'hollow';
+
+export type ResonanceCode = '▲-04' | '◆-19' | '✦-82';
 
 export type ClueId =
   | 'campfire_wake'
@@ -12,18 +14,29 @@ export type ClueId =
   | 'launch_code'
   | 'memory_statue'
   | 'geothermal_stele'
+  | 'homeworld_freq'
   | 'ruin_chronicle'
-  | 'orbit_hourglass'
-  | 'orbit_comet'
+  | 'hourglass_surface'
+  | 'hourglass_hall'
+  | 'hourglass_freq'
+  | 'hourglass_tower'
+  | 'comet_surface'
+  | 'comet_core_freq'
+  | 'echo_core'
   | 'orbit_hollow';
 
 export interface ClueDefinition {
   id: ClueId;
-  category: ClueCategory;
+  region: ClueRegion;
   title: string;
+  shortTitle: string;
   lockedTitle: string;
   description: string;
+  links: ClueId[];
   keyClue?: boolean;
+  frequencyCode?: ResonanceCode;
+  graphX: number; // 0..760 logical graph coordinates
+  graphY: number; // 0..340 logical graph coordinates
 }
 
 export interface InteractableHint {
@@ -42,13 +55,14 @@ export interface DialoguePayload {
 export interface TransitionState {
   from: 'PLANET' | 'SPACE';
   to: 'PLANET' | 'SPACE';
+  targetPlanetId?: 'homeworld' | 'hourglass' | 'comet' | 'hollow';
   progress: number; // 0..1
   duration: number;
   label: string;
   swapped: boolean;
 }
 
-export type OxygenStatus = 'surface' | 'vent' | 'underground' | 'water' | 'space';
+export type OxygenStatus = 'surface' | 'vent' | 'underground' | 'vacuum' | 'water' | 'space';
 
 export const LAUNCH_CODE = '7319';
 export const LOOP_DURATION_SECONDS = 180;

@@ -112,6 +112,12 @@ body {
   color: #b4ffff;
 }
 
+.atmo-badge.steam {
+  background: rgba(145, 245, 255, 0.24);
+  border: 1px solid rgba(180, 252, 255, 0.72);
+  color: #e6ffff;
+}
+
 .atmo-badge.draining {
   background: rgba(245, 168, 66, 0.18);
   border: 1px solid rgba(245, 180, 84, 0.45);
@@ -316,6 +322,17 @@ body {
   transform: scale(0.95);
 }
 
+.hud-btn.icon-btn {
+  padding: 7px 9px;
+  min-width: 34px;
+  justify-content: center;
+}
+
+.hud-btn.icon-btn.muted {
+  opacity: 0.7;
+  border-color: rgba(255, 92, 108, 0.45);
+}
+
 .hud-btn .unread-dot {
   position: absolute;
   top: -3px;
@@ -499,7 +516,11 @@ body {
 }
 
 .modal-card.wide {
-  width: min(640px, 94vw);
+  width: min(760px, 95vw);
+}
+
+.modal-card.graph-modal {
+  max-height: 92vh;
 }
 
 .modal-header {
@@ -628,83 +649,296 @@ body {
   font-size: 13px;
 }
 
-/* Ship Log specific */
+/* Ship Log Networked Graph & Resonance Bar */
 .log-stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 12px;
-  font-size: 12px;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 11px;
   color: var(--text-dim);
 }
 
 .log-stat-chip {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(130, 180, 230, 0.22);
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 999px;
 }
 
-.log-section-title {
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.8px;
-  color: var(--accent-cyan);
-  margin: 12px 0 8px;
-}
-
-.log-grid {
+.freq-bar {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
-.log-card {
-  background: rgba(15, 25, 48, 0.88);
-  border: 1px solid rgba(130, 180, 230, 0.26);
-  border-radius: 8px;
-  padding: 10px 12px;
-}
-
-.log-card.locked {
-  opacity: 0.55;
-  border-style: dashed;
-}
-
-.log-card.key-clue {
-  border-color: rgba(245, 180, 84, 0.65);
-}
-
-.log-card-title {
-  font-size: 13px;
-  font-weight: 700;
-  margin-bottom: 4px;
-  color: var(--text-main);
+.freq-slot {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px dashed rgba(130, 180, 230, 0.28);
+  background: rgba(12, 20, 38, 0.72);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
 }
 
-.log-card-badge {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(245, 180, 84, 0.2);
+.freq-slot.unlocked {
+  border-style: solid;
+  border-color: rgba(245, 180, 84, 0.75);
+  background: linear-gradient(180deg, rgba(42, 32, 18, 0.85), rgba(16, 28, 48, 0.88));
+  color: #fff3d2;
+  box-shadow: 0 0 12px rgba(245, 180, 84, 0.18);
+}
+
+.freq-code {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: var(--accent-cyan);
+}
+
+.freq-slot.unlocked .freq-code {
   color: var(--accent-amber);
 }
 
-.log-card-desc {
-  font-size: 12px;
-  line-height: 1.5;
+.freq-meta {
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+.log-graph-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: 9px;
+  border: 1px solid rgba(120, 178, 226, 0.28);
+  background: radial-gradient(circle at 50% 45%, #0f1b36 0%, #070d1c 100%);
+  margin-bottom: 10px;
+  touch-action: pan-x pan-y;
+}
+
+.log-graph-canvas {
+  position: relative;
+  margin: 0 auto;
+  flex-shrink: 0;
+}
+
+.log-graph-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.log-region-box {
+  position: absolute;
+  border: 1px dashed rgba(130, 180, 230, 0.25);
+  border-radius: 10px;
+  background: rgba(12, 22, 42, 0.34);
+  pointer-events: none;
+}
+
+.log-region-label {
+  position: absolute;
+  top: 4px;
+  left: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: rgba(205, 224, 248, 0.72);
+}
+
+.log-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  min-width: 96px;
+  max-width: 118px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(130, 180, 230, 0.32);
+  background: rgba(13, 24, 46, 0.94);
+  color: var(--text-main);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+  transition: transform 0.12s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.log-node:hover {
+  transform: translate(-50%, -50%) scale(1.04);
+}
+
+.log-node.unlocked.region-homeworld {
+  border-color: rgba(105, 226, 156, 0.6);
+}
+
+.log-node.unlocked.region-hourglass {
+  border-color: rgba(245, 180, 84, 0.65);
+}
+
+.log-node.unlocked.region-comet {
+  border-color: rgba(110, 242, 255, 0.65);
+}
+
+.log-node.unlocked.region-hollow {
+  border-color: rgba(180, 140, 255, 0.65);
+}
+
+.log-node.freq-node {
+  background: linear-gradient(180deg, rgba(46, 36, 18, 0.96), rgba(18, 28, 52, 0.96));
+  border-color: var(--accent-amber);
+  box-shadow: 0 0 10px rgba(245, 180, 84, 0.28);
+}
+
+.log-node.rumor {
+  border-style: dashed;
+  border-color: rgba(245, 180, 84, 0.5);
+  background: rgba(18, 24, 42, 0.82);
+  color: #d8c298;
+}
+
+.log-node.locked {
+  border-style: dotted;
+  border-color: rgba(120, 150, 190, 0.25);
+  background: rgba(10, 16, 30, 0.72);
+  color: rgba(154, 177, 204, 0.5);
+}
+
+.log-node.selected {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+  z-index: 3;
+}
+
+.log-node-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 102px;
+}
+
+.log-more-badge {
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #ff9c38;
+  color: #160d04;
+  box-shadow: 0 0 8px rgba(255, 156, 56, 0.75);
+  animation: pulseWarn 1.4s ease-in-out infinite;
+  white-space: nowrap;
+}
+
+.log-detail-card {
+  background: rgba(14, 24, 46, 0.92);
+  border: 1px solid rgba(110, 210, 240, 0.35);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+
+.log-detail-card.locked {
+  border-style: dashed;
+  border-color: rgba(140, 175, 215, 0.28);
+}
+
+.log-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.log-detail-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.log-detail-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.log-detail-chip {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
   color: var(--text-dim);
 }
 
+.log-detail-chip.freq {
+  background: rgba(245, 180, 84, 0.22);
+  color: #ffd880;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.log-detail-chip.more {
+  background: rgba(255, 156, 56, 0.22);
+  color: #ffc27a;
+  font-weight: 700;
+}
+
+.log-detail-desc {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cfdff2;
+}
+
+.log-detail-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(130, 180, 230, 0.16);
+}
+
+.log-link-prefix {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.log-link-chip {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 242, 255, 0.4);
+  background: rgba(14, 34, 58, 0.85);
+  color: #b4f7ff;
+  cursor: pointer;
+}
+
+.log-link-chip.pending {
+  border-color: rgba(245, 180, 84, 0.55);
+  background: rgba(44, 30, 12, 0.8);
+  color: #ffdfa0;
+}
+
 .log-footer {
-  margin-top: 14px;
-  padding-top: 10px;
+  margin-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid rgba(130, 180, 230, 0.18);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
@@ -951,6 +1185,30 @@ body {
     padding: 7px 10px;
     font-size: 11px;
     min-width: 72px;
+  }
+  .hud-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+  .hud-btn.icon-btn {
+    padding: 5px 7px;
+    min-width: 30px;
+  }
+  .modal-header {
+    padding: 8px 12px;
+  }
+  .modal-body {
+    padding: 8px 12px;
+  }
+  .freq-bar {
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .freq-slot {
+    padding: 4px 6px;
+  }
+  .freq-code {
+    font-size: 12px;
   }
 }
 

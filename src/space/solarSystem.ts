@@ -50,18 +50,18 @@ export class SolarSystem {
         id: 'hourglass',
         name: '沙漏星',
         shortName: '沙漏星',
-        subtitle: '落沙掩埋地下神殿',
+        subtitle: '流沙神殿随时间倾泻 · 可着陆',
         orbitRx: 98,
         orbitRy: 98,
         orbitTilt: 0,
         angularSpeed: 0.16,
         initialAngle: 0.7,
         radius: 10,
-        interactRadius: 34,
+        interactRadius: 36,
         colorCore: '#e2b25e',
         colorAccent: '#b06d2e',
-        landable: false,
-        scanClue: 'orbit_hourglass',
+        landable: true,
+        scanClue: 'hourglass_surface',
         x: 0,
         y: 0,
         vx: 0,
@@ -115,23 +115,23 @@ export class SolarSystem {
         id: 'comet',
         name: '冰彗星',
         shortName: '冰彗星',
-        subtitle: '椭圆轨道 · 近星融冰',
+        subtitle: '椭圆轨道 · 近星点 (1:05–2:05) 融冰',
         orbitRx: 255,
         orbitRy: 118,
         orbitTilt: 0.35,
-        angularSpeed: 0.115,
-        initialAngle: -2.2,
+        angularSpeed: 0.0175,
+        initialAngle: -0.092,
         radius: 8,
-        interactRadius: 32,
+        interactRadius: 34,
         colorCore: '#8eeeff',
         colorAccent: '#d9fbff',
         landable: false,
-        scanClue: 'orbit_comet',
+        scanClue: 'comet_surface',
         x: 0,
         y: 0,
         vx: 0,
         vy: 0,
-        angle: -2.2,
+        angle: -0.092,
       },
     ];
 
@@ -151,6 +151,17 @@ export class SolarSystem {
   public getPlanetById(id: PlanetBody['id'] | null): PlanetBody | null {
     if (!id) return null;
     return this.planets.find((p) => p.id === id) ?? null;
+  }
+
+  /**
+   * Computes normalized solar ambient heat [0, 1] for a body based on heliocentric distance.
+   * Pre-wired for Ice Comet perihelion melting (ambientHeat >= 0.65 during ~1:05..2:05).
+   */
+  public getPlanetAmbientHeat(planetId: PlanetBody['id']): number {
+    const p = this.getPlanetById(planetId);
+    if (!p) return 0;
+    const d = Math.hypot(p.x, p.y);
+    return Math.max(0, Math.min(1, (190 - d) / (190 - 118)));
   }
 
   public pickPlanetAtLogical(lx: number, ly: number): PlanetBody | null {
@@ -351,9 +362,12 @@ export class SolarSystem {
       ctx.arc(px + p.radius * 0.25, py - p.radius * 0.15, p.radius * 0.45, 0, Math.PI * 2);
       ctx.fill();
 
-      // Atmospheric rim for landable Homeworld
+      // Landable ring halo (emerald-cyan for Homeworld, warm gold for Hourglass)
       if (p.landable) {
-        ctx.strokeStyle = 'rgba(130, 238, 255, 0.55)';
+        ctx.strokeStyle =
+          p.id === 'hourglass'
+            ? 'rgba(255, 214, 118, 0.68)'
+            : 'rgba(130, 238, 255, 0.55)';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(px, py, p.radius + 2.5, 0, Math.PI * 2);

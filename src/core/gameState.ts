@@ -1,3 +1,4 @@
+import { PlanetId } from '../planet/planetTypes';
 import { GameMode, TransitionState } from './types';
 import { ShipLog } from './shipLog';
 import { TimeLoopManager } from './timeLoop';
@@ -19,12 +20,12 @@ export class GameStateMachine {
   public readonly loop: TimeLoopManager;
 
   private onWorldReset: () => void;
-  private onSwapWorld: (target: 'PLANET' | 'SPACE') => void;
+  private onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId) => void;
 
   constructor(
     log: ShipLog,
     onWorldReset: () => void,
-    onSwapWorld: (target: 'PLANET' | 'SPACE') => void
+    onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId) => void
   ) {
     this.log = log;
     this.loop = new TimeLoopManager(log.hasLinkedStatue);
@@ -33,12 +34,13 @@ export class GameStateMachine {
     this.onSwapWorld = onSwapWorld;
   }
 
-  public beginTransition(to: 'PLANET' | 'SPACE', label: string): void {
+  public beginTransition(to: 'PLANET' | 'SPACE', label: string, targetPlanetId?: PlanetId): void {
     if (this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA') return;
     const from = this.mode === 'SPACE' ? 'SPACE' : 'PLANET';
     this.transition = {
       from,
       to,
+      targetPlanetId,
       progress: 0,
       duration: 0.9,
       label,
@@ -89,7 +91,7 @@ export class GameStateMachine {
       this.transition.progress += dt / this.transition.duration;
       if (!this.transition.swapped && this.transition.progress >= 0.5) {
         this.transition.swapped = true;
-        this.onSwapWorld(this.transition.to);
+        this.onSwapWorld(this.transition.to, this.transition.targetPlanetId);
       }
       if (this.transition.progress >= 1) {
         const dest = this.transition.to;

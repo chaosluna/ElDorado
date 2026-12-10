@@ -1,54 +1,49 @@
-import { CellularGrid } from './cellularGrid';
+import { CellularGrid, DEFAULT_PLANET_THEME } from './cellularGrid';
 import { Material } from './materials';
+import { syncAllDoorsToGrid } from './mechanisms';
+import {
+  GridDoor,
+  OxygenVent,
+  PixelSensorRegion,
+  PlanetDefinition,
+  PlanetInstanceMeta,
+  PlanetInteractable,
+  PlanetRenderState,
+  WorldToScreenFn,
+} from './planetTypes';
 
-export type InteractableKind =
-  | 'campfire'
-  | 'npc_ela'
-  | 'ship'
-  | 'geothermal_stele'
-  | 'code_terminal'
-  | 'memory_statue'
-  | 'ruin_chronicle';
+export const HOMEWORLD_W = 720;
+export const HOMEWORLD_H = 256;
 
-export interface PlanetInteractable {
-  id: string;
-  kind: InteractableKind;
-  x: number;
-  y: number; // ground contact y
-  radius: number;
-  title: string;
-}
-
-export interface OxygenVent {
-  id: string;
-  x: number;
-  y: number;
-  radius: number;
-  label: string;
-}
-
-export interface HomeworldMeta {
-  width: number;
-  height: number;
-  spawnX: number;
-  spawnY: number;
-  campfireX: number;
-  campfireY: number;
-  shipX: number;
-  shipY: number;
+interface HomeworldExtras {
   sandFissureX: number;
   sandFissureY: number;
   springX: number;
   springY: number;
-  eastGateRect: { x: number; y: number; w: number; h: number };
-  oxygenVents: OxygenVent[];
   lanterns: Array<{ x: number; y: number }>;
   trees: Array<{ x: number; y: number; height: number }>;
-  interactables: PlanetInteractable[];
 }
 
-export const HOMEWORLD_W = 720;
-export const HOMEWORLD_H = 224;
+function computeSurfaceY(w: number): Int16Array {
+  const surfaceY = new Int16Array(w);
+  for (let x = 0; x < w; x++) {
+    const theta = (x / w) * Math.PI * 2;
+    let y = 155 + Math.sin(theta) * 5 + Math.cos(theta * 2) * 3.5 + Math.sin(theta * 3) * 1.5;
+
+    if (x >= 56 && x <= 144) {
+      y = lerpZone(x, 56, 144, 14, y, 156); // Campfire meadow
+    } else if (x >= 166 && x <= 246) {
+      y = lerpZone(x, 166, 246, 12, y, 154); // Launch pad
+    } else if (x >= 382 && x <= 558) {
+      y = lerpZone(x, 382, 558, 14, y, 152); // Observatory plateau
+    } else if (x >= 594 && x <= 656) {
+      y = lerpZone(x, 594, 656, 12, y, 148); // Ruin overlook
+    }
+
+    surfaceY[x] = Math.round(y);
+  }
+  return surfaceY;
+}
 
 function fillRect(
   grid: CellularGrid,
@@ -87,237 +82,64 @@ function fillCircle(
   }
 }
 
-/**
- * Builds the seamless horizontally wrapping Homeworld ("壁炉星") pixel map.
- */
-export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
-  grid.clear();
-  const w = grid.width;
-  const h = grid.height;
-
-  // 1. Periodic seamless surface elevation function
-  const surfaceY = new Int16Array(w);
-  for (let x = 0; x < w; x++) {
-    const theta = (x / w) * Math.PI * 2;
-    let y = 155 + Math.sin(theta) * 5 + Math.cos(theta * 2) * 3.5 + Math.sin(theta * 3) * 1.5;
-
-    // Gentle flattening around key architectural zones
-    if (x >= 56 && x <= 144) {
-      y = lerpZone(x, 56, 144, 14, y, 156); // Campfire meadow
-    } else if (x >= 166 && x <= 246) {
-      y = lerpZone(x, 166, 246, 12, y, 154); // Launch pad
-    } else if (x >= 382 && x <= 558) {
-      y = lerpZone(x, 382, 558, 14, y, 152); // Observatory plateau
-    } else if (x >= 594 && x <= 656) {
-      y = lerpZone(x, 594, 656, 12, y, 148); // Ruin overlook
-    }
-
-    surfaceY[x] = Math.round(y);
-  }
-
-  // 2. Fill planetary strata: Grass -> Soil -> Bedrock core
-  for (let x = 0; x < w; x++) {
-    const sy = surfaceY[x];
-    for (let y = sy; y < h; y++) {
-      if (y >= h - 14 + ((Math.sin((x / w) * Math.PI * 10) * 2) | 0)) {
-        grid.set(x, y, Material.BEDROCK);
-      } else if (y === sy || y === sy + 1) {
-        grid.set(x, y, Material.GRASS);
-      } else {
-        grid.set(x, y, Material.SOIL);
-      }
-    }
-  }
-
-  // 3. Campfire Meadow details (x = 104, y = 156)
-  fillRect(grid, 96, 155, 17, 3, Material.RUIN_STONE); // Hearth stone ring base
-  fillRect(grid, 99, 154, 11, 2, Material.WOOD); // Campfire logs
-  fillRect(grid, 72, 154, 10, 2, Material.WOOD); // Wooden bench left
-
-  // 4. Launch Pad & Steps (x = 176..234, deck y = 149)
-  fillRect(grid, 176, 149, 58, 6, Material.RUIN_STONE);
-  fillRect(grid, 182, 148, 46, 1, Material.WOOD); // Timber landing deck
-  // Smooth access stairs left & right
-  fillRect(grid, 171, 151, 5, 4, Material.RUIN_STONE);
-  fillRect(grid, 167, 153, 4, 3, Material.RUIN_STONE);
-  fillRect(grid, 234, 151, 5, 4, Material.RUIN_STONE);
-  fillRect(grid, 239, 153, 4, 3, Material.RUIN_STONE);
-
-  // 5. Crystal Brook & Underground Geothermal Cavern (x = 274..358)
-  // Carve brook basin
-  for (let x = 278; x <= 332; x++) {
-    const distFromCenter = Math.abs(x - 305) / 27;
-    const basinDepth = Math.round((1 - distFromCenter * distFromCenter) * 14);
-    const floorY = 154 + basinDepth;
-    for (let y = 148; y < floorY; y++) {
-      grid.set(x, y, y >= 156 ? Material.WATER : Material.EMPTY);
-    }
-    // Stone liner beneath brook
-    grid.set(x, floorY, Material.RUIN_STONE);
-    grid.set(x, floorY + 1, Material.RUIN_STONE);
-  }
-
-  // Footbridge arching over the brook so surface crossing is effortless
-  fillRect(grid, 272, 151, 50, 2, Material.WOOD);
-  fillRect(grid, 274, 153, 4, 4, Material.RUIN_STONE);
-  fillRect(grid, 332, 153, 5, 4, Material.RUIN_STONE);
-  fillRect(grid, 332, 152, 6, 1, Material.WOOD); // Smooth east landing without overhang lip
-
-  // Carve underground Geothermal Cavern below the brook (x = 284..371, y = 173..206)
-  // Ledge at y = 194 gives 21px vertical headroom (astronaut height = 14px)
-  fillRect(grid, 284, 173, 88, 34, Material.EMPTY);
-  // Protect cavern shell with indestructible RUIN_STONE & BEDROCK
-  fillRect(grid, 281, 172, 3, 37, Material.RUIN_STONE);
-  fillRect(grid, 372, 172, 3, 37, Material.RUIN_STONE);
-  fillRect(grid, 281, 207, 94, 6, Material.BEDROCK);
-
-  // Thin ice window in the ceiling separating the brook water above from the lava pool below!
-  for (let x = 297; x <= 313; x++) {
-    for (let y = 166; y <= 172; y++) {
-      grid.set(x, y, Material.THIN_ICE);
-    }
-  }
-
-  // Glowing Lava Pool inside west cavern basin
-  fillRect(grid, 284, 199, 36, 8, Material.LAVA);
-  // Raised ancient stone ledge on east side of cavern for Geothermal Stele & Cavern Oxygen Vent
-  fillRect(grid, 320, 194, 52, 13, Material.RUIN_STONE);
-
-  // Wide, gently sloped cavern access shaft (effective horizontal clearance >= 20px over any 14px band)
-  for (let sy = 148; sy < 194; sy++) {
-    const dy = Math.max(0, sy - 150);
-    const leftX = 346 - Math.floor(dy * 0.2);
-    const rightX = 371 - Math.floor(dy * 0.05);
-    for (let x = leftX; x <= rightX; x++) {
-      grid.set(x, sy, Material.EMPTY);
-    }
-  }
-  // Ensure wide open throat into the stele chamber
-  fillRect(grid, 338, 173, 28, 21, Material.EMPTY);
-
-  // Natural climbable ancient stone ledges on the east wall of the shaft (for easy return even without jetpack)
-  // Open shaft to the left of these ledges remains >= 20px wide!
-  fillRect(grid, 364, 178, 8, 3, Material.RUIN_STONE); // Mid-shaft oxygen vent step (16px above cavern floor)
-  fillRect(grid, 367, 164, 6, 3, Material.RUIN_STONE); // Upper shaft return step (14px above mid-step, 12px below surface)
-
-  // Diggable golden sand drift partially plugging the cave mouth & throat (~200 grains, easy to clear)
-  for (let y = 179; y < 194; y++) {
-    const progress = (y - 179) / 15;
-    const halfW = Math.round(4 + progress * 6);
-    const cx = 353;
-    for (let x = cx - halfW; x <= cx + halfW; x++) {
-      if (grid.get(x, y) === Material.EMPTY) {
-        grid.set(x, y, Material.SAND);
-      }
-    }
-  }
-  // Light surface sand marking the cave opening rim
-  fillCircle(grid, 345, 152, 4, Material.SAND, true);
-
-  // 6. Village Observatory (x = 398..545, floor y = 152)
-  // Indestructible ancient stone foundation
-  fillRect(grid, 398, 152, 148, 10, Material.RUIN_STONE);
-  // Clear interior air space
-  fillRect(grid, 405, 111, 134, 41, Material.EMPTY);
-
-  // West wall with tall entrance doorway (y = 126..151 open)
-  fillRect(grid, 401, 110, 5, 16, Material.RUIN_STONE);
-  // Decorative lintel beam
-  fillRect(grid, 398, 124, 11, 3, Material.WOOD);
-
-  // East wall: completely sealed with indestructible RUIN_STONE until unlocked from inside via Memory Statue!
-  const eastGateRect = { x: 538, y: 128, w: 5, h: 24 };
-  fillRect(grid, 538, 110, 5, 18, Material.RUIN_STONE);
-  fillRect(grid, 535, 126, 11, 3, Material.WOOD);
-  fillRect(grid, eastGateRect.x, eastGateRect.y, eastGateRect.w, eastGateRect.h, Material.RUIN_STONE);
-
-  // Completely sealed indestructible RUIN_STONE roof (prevents any roof bypass / cheese)
-  fillRect(grid, 398, 107, 148, 4, Material.RUIN_STONE);
-  // Decorative arched glass dome mounted above the sealed roof
-  for (let dx = -24; dx <= 24; dx++) {
-    const archH = Math.round(Math.sqrt(Math.max(0, 24 * 24 - dx * dx)) * 0.65);
-    const cx = 445 + dx;
-    const cy = 107 - archH;
-    for (let y = cy; y <= Math.min(106, cy + 2); y++) {
-      grid.set(cx, y, Material.GLASS);
-    }
-  }
-  fillRect(grid, 420, 104, 3, 4, Material.RUIN_STONE);
-  fillRect(grid, 468, 104, 3, 4, Material.RUIN_STONE);
-  // Roof telescope/spire detail
-  fillRect(grid, 468, 97, 3, 10, Material.RUIN_STONE);
-  fillRect(grid, 470, 96, 9, 2, Material.WOOD);
-
-  // Exterior stone terrace steps on east wall so player can optionally hop over the sealed roof when circling the planet
-  fillRect(grid, 546, 140, 6, 3, Material.RUIN_STONE);
-  fillRect(grid, 546, 125, 6, 3, Material.RUIN_STONE);
-
-  // Interior partition wall separating Main Hall from Memory Statue Sanctum
-  // Solid RUIN_STONE upper wall + THIN_ICE doorway barrier!
-  fillRect(grid, 480, 111, 5, 16, Material.RUIN_STONE);
-  fillRect(grid, 480, 127, 5, 25, Material.THIN_ICE);
-
-  // Elevated wooden observation shelf inside main hall
-  fillRect(grid, 412, 134, 16, 2, Material.WOOD);
-  // Pedestal for Memory Statue in Inner Sanctum with smooth 2px side steps
-  fillRect(grid, 504, 148, 18, 4, Material.RUIN_STONE);
-  fillRect(grid, 501, 150, 3, 2, Material.RUIN_STONE);
-  fillRect(grid, 522, 150, 3, 2, Material.RUIN_STONE);
-
-  // 7. Sand Pile blocking the Observatory West Entrance!
-  // Balanced (~430-490 grains) so a single continuous vacuum pass with the 900-cap gun clears it smoothly
-  fillRect(grid, 384, 102, 15, 4, Material.RUIN_STONE);
-  for (let y = 123; y < 152; y++) {
-    const progress = (y - 123) / 29;
-    const halfWidth = Math.round(4 + progress * 11);
-    const cx = 402;
-    for (let x = cx - halfWidth; x <= cx + halfWidth; x++) {
-      if (grid.get(x, y) === Material.EMPTY) {
-        grid.set(x, y, Material.SAND);
-      }
-    }
-  }
-
-  // 8. Ancient Ruin Overlook & Wrap-Around Trail (x = 568..700 -> wraps seamlessly to 0..55)
-  // Open-sided ancient pavilion so Star-Chart Monolith (x = 624) is 100% walkable from both west & east!
-  fillRect(grid, 594, 148, 60, 6, Material.RUIN_STONE);
-  // Low decorative stone plinths (2px tall, effortless auto step-up) & elevated ancient lintel roof
-  fillRect(grid, 598, 146, 6, 2, Material.RUIN_STONE);
-  fillRect(grid, 644, 146, 6, 2, Material.RUIN_STONE);
-  fillRect(grid, 600, 122, 5, 5, Material.RUIN_STONE); // Left upper capital (open doorway y=127..145 = 19px tall)
-  fillRect(grid, 643, 122, 5, 5, Material.RUIN_STONE); // Right upper capital
-  fillRect(grid, 598, 119, 52, 4, Material.RUIN_STONE);
-  // Playable golden sand heap on east slope for building ramps / testing physics
-  fillCircle(grid, 672, 148, 10, Material.SAND, true);
-
-  // Settle initial falling sand/water slightly (45 frames) so map starts looking completely natural!
-  for (let i = 0; i < 45; i++) {
-    grid.step();
-  }
-
-  // Re-ensure west entrance is firmly sealed by sand after settling (no walking/jumping through gap)
-  for (let y = 126; y < 152; y++) {
-    for (let x = 399; x <= 407; x++) {
-      if (grid.get(x, y) === Material.EMPTY) {
-        grid.set(x, y, Material.SAND);
-      }
-    }
-  }
+function createHomeworldMeta(): PlanetInstanceMeta {
+  const surfaceY = computeSurfaceY(HOMEWORLD_W);
 
   const oxygenVents: OxygenVent[] = [
     {
       id: 'vent_shaft',
       x: 368,
-      y: 178,
+      y: 182,
       radius: 24,
       label: '古代通风口 · 斜井阶台',
     },
     {
       id: 'vent_cavern',
-      x: 344,
-      y: 194,
+      x: 346,
+      y: 217,
       radius: 24,
       label: '古代补氧晶簇 · 地热腔',
+    },
+  ];
+
+  const sensors: PixelSensorRegion[] = [
+    {
+      id: 'obs_sand_lamp',
+      x: 414,
+      y: 152,
+      w: 22,
+      h: 6,
+      targetMaterials: [Material.SAND],
+      threshold: 105,
+      releaseThreshold: 88,
+      latch: true,
+      label: '观测站试验感应皿',
+      conduitPoints: [
+        { x: 425, y: 152 },
+        { x: 425, y: 112 },
+        { x: 445, y: 100 },
+      ],
+      gaugeX: 410,
+      gaugeY: 152,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
+  ];
+
+  const doors: GridDoor[] = [
+    {
+      id: 'obs_east_gate',
+      x: 538,
+      y: 128,
+      w: 5,
+      h: 24,
+      sensorIds: [],
+      logic: 'AND',
+      initialOpen: false,
+      manualOnly: true,
+      open: false,
     },
   ];
 
@@ -347,19 +169,35 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
       title: '黄金乡号飞船',
     },
     {
+      id: 'homeworld_freq',
+      kind: 'homeworld_freq',
+      x: 266,
+      y: 190,
+      radius: 24,
+      title: '焰脉频率碑',
+    },
+    {
       id: 'geothermal_stele',
       kind: 'geothermal_stele',
       x: 334,
-      y: 194,
+      y: 217,
       radius: 24,
       title: '古代相变石碑',
     },
     {
+      id: 'obs_sensor_stele',
+      kind: 'obs_sensor_stele',
+      x: 424,
+      y: 152,
+      radius: 17,
+      title: '试验感应皿短碑',
+    },
+    {
       id: 'code_terminal',
       kind: 'code_terminal',
-      x: 446,
+      x: 452,
       y: 152,
-      radius: 24,
+      radius: 22,
       title: '发射密码终端',
     },
     {
@@ -399,25 +237,516 @@ export function buildHomeworld(grid: CellularGrid): HomeworldMeta {
     { x: 704, y: surfaceY[704], height: 19 },
   ];
 
+  const extras: HomeworldExtras = {
+    sandFissureX: 392,
+    sandFissureY: 107,
+    springX: 294,
+    springY: 154,
+    lanterns,
+    trees,
+  };
+
   return {
-    width: w,
-    height: h,
+    planetId: 'homeworld',
+    width: HOMEWORLD_W,
+    height: HOMEWORLD_H,
     spawnX: 84,
     spawnY: 155,
     campfireX: 104,
     campfireY: 153,
     shipX: 205,
     shipY: 148,
-    sandFissureX: 392,
-    sandFissureY: 107,
-    springX: 284,
-    springY: 153,
-    eastGateRect,
     oxygenVents,
-    lanterns,
-    trees,
     interactables,
+    sensors,
+    doors,
+    extras: extras as unknown as Record<string, unknown>,
   };
+}
+
+/**
+ * Builds the seamless horizontally wrapping Homeworld ("壁炉星") pixel map (720 x 256).
+ * Preserves all Sprint 1 fixes while deepening the Geothermal Cavern & adding the Flame Vein Alcove (▲-04).
+ */
+export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
+  grid.clear();
+  const w = grid.width;
+  const h = grid.height;
+  const surfaceY = computeSurfaceY(w);
+
+  // 1. Fill planetary strata: Grass -> Soil -> Bedrock core
+  for (let x = 0; x < w; x++) {
+    const sy = surfaceY[x];
+    for (let y = sy; y < h; y++) {
+      if (y >= h - 18 + ((Math.sin((x / w) * Math.PI * 10) * 2) | 0)) {
+        grid.set(x, y, Material.BEDROCK);
+      } else if (y === sy || y === sy + 1) {
+        grid.set(x, y, Material.GRASS);
+      } else {
+        grid.set(x, y, Material.SOIL);
+      }
+    }
+  }
+
+  // 2. Campfire Meadow details (x = 104, y = 156)
+  fillRect(grid, 96, 155, 17, 3, Material.RUIN_STONE);
+  fillRect(grid, 99, 154, 11, 2, Material.WOOD);
+  fillRect(grid, 72, 154, 10, 2, Material.WOOD);
+
+  // 3. Launch Pad & Steps (x = 176..234, deck y = 149)
+  fillRect(grid, 176, 149, 58, 6, Material.RUIN_STONE);
+  fillRect(grid, 182, 148, 46, 1, Material.WOOD);
+  fillRect(grid, 171, 151, 5, 4, Material.RUIN_STONE);
+  fillRect(grid, 167, 153, 4, 3, Material.RUIN_STONE);
+  fillRect(grid, 234, 151, 5, 4, Material.RUIN_STONE);
+  fillRect(grid, 239, 153, 4, 3, Material.RUIN_STONE);
+
+  // 4. Crystal Brook & Deepened Geothermal Cavern + Hidden Flame Vein Alcove (x = 241..376)
+  for (let x = 278; x <= 332; x++) {
+    const distFromCenter = Math.abs(x - 305) / 27;
+    const basinDepth = Math.round((1 - distFromCenter * distFromCenter) * 11);
+    const floorY = 154 + basinDepth;
+    for (let y = 148; y < floorY; y++) {
+      grid.set(x, y, y >= 156 ? Material.WATER : Material.EMPTY);
+    }
+    grid.set(x, floorY, Material.RUIN_STONE);
+    grid.set(x, floorY + 1, Material.RUIN_STONE);
+  }
+
+  // Footbridge arching over the brook
+  fillRect(grid, 272, 151, 50, 2, Material.WOOD);
+  fillRect(grid, 274, 153, 4, 4, Material.RUIN_STONE);
+  fillRect(grid, 332, 153, 5, 4, Material.RUIN_STONE);
+  fillRect(grid, 332, 152, 6, 1, Material.WOOD);
+
+  // Deepened Geothermal Cavern main hall (x = 282..372, y = 168..231)
+  fillRect(grid, 282, 168, 91, 64, Material.EMPTY);
+  // Protective indestructible shell around cavern
+  fillRect(grid, 279, 190, 3, 45, Material.RUIN_STONE); // Lower west wall beneath Flame Vein Alcove
+  fillRect(grid, 373, 168, 3, 67, Material.RUIN_STONE); // East cavern wall
+  fillRect(grid, 279, 232, 97, 8, Material.BEDROCK); // Deep bedrock cavern floor
+
+  // Hidden West-Upper "Flame Vein Alcove" (焰脉密龛: x = 244..281, y = 168..189, headroom 22px >= 20px!)
+  fillRect(grid, 241, 164, 41, 4, Material.RUIN_STONE); // Ceiling (stays below surface y ~ 155, flush with brook underside!)
+  fillRect(grid, 241, 164, 3, 31, Material.RUIN_STONE); // West back wall
+  fillRect(grid, 241, 190, 41, 5, Material.RUIN_STONE); // Solid floor at y = 190
+  fillRect(grid, 244, 168, 38, 22, Material.EMPTY); // Open interior facing steam column with zero lip snag!
+
+  // Hanging ancient stone arch/baffle between east platform & steam chamber (x = 318..322, y = 168..195)
+  // Leaves 21px headroom (y = 196..216) for walking onto basalt bridge while preventing diagonal jetpack cheese into alcove!
+  fillRect(grid, 318, 168, 5, 28, Material.RUIN_STONE);
+
+  // Thin ice window in the ceiling separating brook water above from lava pool below!
+  for (let x = 297; x <= 313; x++) {
+    for (let y = 163; y <= 168; y++) {
+      grid.set(x, y, Material.THIN_ICE);
+    }
+  }
+
+  // Glowing Lava Pool inside west cavern basin (x = 282..322, y = 223..231)
+  fillRect(grid, 282, 223, 41, 9, Material.LAVA);
+
+  // Raised ancient stone platform on east side of cavern for Geothermal Stele & Cavern Oxygen Crystal (y = 217)
+  fillRect(grid, 323, 217, 50, 15, Material.RUIN_STONE);
+  // Smooth 3px step down toward basalt bridge surface (y = 223 -> 220 -> 217)
+  fillRect(grid, 321, 220, 2, 12, Material.RUIN_STONE);
+
+  // Wide gently sloped cavern access shaft (y = 148..217, horizontal width >= 28px per row!)
+  for (let sy = 148; sy < 217; sy++) {
+    const dy = Math.max(0, sy - 150);
+    const leftX = 340 - Math.floor(dy * 0.12);
+    const rightX = 372;
+    for (let x = leftX; x <= rightX; x++) {
+      grid.set(x, sy, Material.EMPTY);
+    }
+  }
+  // Wide open throat into the stele chamber (y = 192..216 -> 25px headroom)
+  fillRect(grid, 332, 192, 41, 25, Material.EMPTY);
+
+  // Three well-spaced climbable ancient stone terrace steps on east wall of shaft (18px vertical spacing -> 16px clear headroom!)
+  // Each leaves >= 22px open shaft to the left, effortlessly climbable to the surface!
+  fillRect(grid, 363, 200, 10, 2, Material.RUIN_STONE); // 17px above cavern floor (y=217)
+  fillRect(grid, 363, 182, 10, 2, Material.RUIN_STONE); // 18px above step 1 (16px headroom on step 1; shaft O2 vent sits nearby)
+  fillRect(grid, 363, 164, 10, 2, Material.RUIN_STONE); // 18px above step 2 (16px headroom on step 2; 12px below surface rim)
+
+  // Diggable golden sand drift partially plugging the lower cave throat (~180 grains, easy to clear)
+  for (let y = 202; y < 217; y++) {
+    const progress = (y - 202) / 15;
+    const halfW = Math.round(4 + progress * 6);
+    const cx = 352;
+    for (let x = cx - halfW; x <= cx + halfW; x++) {
+      if (grid.get(x, y) === Material.EMPTY) {
+        grid.set(x, y, Material.SAND);
+      }
+    }
+  }
+  fillCircle(grid, 344, 152, 4, Material.SAND, true);
+
+  // 5. Village Observatory (x = 398..545, floor y = 152)
+  fillRect(grid, 398, 152, 148, 12, Material.RUIN_STONE);
+  fillRect(grid, 405, 111, 134, 41, Material.EMPTY);
+
+  // Sprint 2 tutorial sand sensor dish recessed in Observatory Main Hall west floor (x = 414..435, y = 152..157)
+  fillRect(grid, 414, 152, 22, 6, Material.EMPTY);
+  // Smooth 3px walk-in/walk-out step ledges on both sides (auto step-up <= 4px works without jumping!)
+  fillRect(grid, 414, 155, 3, 3, Material.RUIN_STONE);
+  fillRect(grid, 433, 155, 3, 3, Material.RUIN_STONE);
+
+  // West wall with tall entrance doorway (y = 126..151 open)
+  fillRect(grid, 401, 110, 5, 16, Material.RUIN_STONE);
+  fillRect(grid, 398, 124, 11, 3, Material.WOOD);
+
+  // East wall upper lintel (doorway x=538..542, y=128..151 is managed by GridDoor `obs_east_gate`!)
+  fillRect(grid, 538, 110, 5, 18, Material.RUIN_STONE);
+  fillRect(grid, 535, 126, 11, 3, Material.WOOD);
+
+  // Completely sealed indestructible RUIN_STONE roof (prevents any roof bypass / cheese)
+  fillRect(grid, 398, 107, 148, 4, Material.RUIN_STONE);
+  // Decorative arched glass dome mounted above the sealed roof
+  for (let dx = -24; dx <= 24; dx++) {
+    const archH = Math.round(Math.sqrt(Math.max(0, 24 * 24 - dx * dx)) * 0.65);
+    const cx = 445 + dx;
+    const cy = 107 - archH;
+    for (let y = cy; y <= Math.min(106, cy + 2); y++) {
+      grid.set(cx, y, Material.GLASS);
+    }
+  }
+  fillRect(grid, 420, 104, 3, 4, Material.RUIN_STONE);
+  fillRect(grid, 468, 104, 3, 4, Material.RUIN_STONE);
+  fillRect(grid, 468, 97, 3, 10, Material.RUIN_STONE);
+  fillRect(grid, 470, 96, 9, 2, Material.WOOD);
+
+  // Exterior stone terrace steps on east wall
+  fillRect(grid, 546, 140, 6, 3, Material.RUIN_STONE);
+  fillRect(grid, 546, 125, 6, 3, Material.RUIN_STONE);
+
+  // Interior partition wall separating Main Hall from Memory Statue Sanctum
+  fillRect(grid, 480, 111, 5, 16, Material.RUIN_STONE);
+  fillRect(grid, 480, 127, 5, 25, Material.THIN_ICE);
+
+  // Elevated wooden observation shelf inside main hall (23px headroom beneath -> exceeds 20px redline!)
+  fillRect(grid, 409, 127, 14, 2, Material.WOOD);
+  // Pedestal for Memory Statue in Inner Sanctum with smooth 2px side steps
+  fillRect(grid, 504, 148, 18, 4, Material.RUIN_STONE);
+  fillRect(grid, 501, 150, 3, 2, Material.RUIN_STONE);
+  fillRect(grid, 522, 150, 3, 2, Material.RUIN_STONE);
+
+  // 6. Sand Pile blocking the Observatory West Entrance (~480-520 grains, clears in one pass with 800-cap gun!)
+  fillRect(grid, 384, 102, 15, 4, Material.RUIN_STONE);
+  for (let y = 123; y < 152; y++) {
+    const progress = (y - 123) / 29;
+    const halfWidth = Math.round(4 + progress * 11);
+    const cx = 402;
+    for (let x = cx - halfWidth; x <= cx + halfWidth; x++) {
+      if (grid.get(x, y) === Material.EMPTY) {
+        grid.set(x, y, Material.SAND);
+      }
+    }
+  }
+
+  // 7. Ancient Ruin Overlook & Wrap-Around Trail (x = 594..700 -> wraps seamlessly to 0..55)
+  fillRect(grid, 594, 148, 60, 6, Material.RUIN_STONE);
+  fillRect(grid, 598, 146, 6, 2, Material.RUIN_STONE);
+  fillRect(grid, 644, 146, 6, 2, Material.RUIN_STONE);
+  fillRect(grid, 600, 122, 5, 5, Material.RUIN_STONE);
+  fillRect(grid, 643, 122, 5, 5, Material.RUIN_STONE);
+  fillRect(grid, 598, 119, 52, 4, Material.RUIN_STONE);
+  fillCircle(grid, 672, 148, 10, Material.SAND, true);
+
+  // Create metadata and sync closed GridDoor (obs_east_gate) before settling
+  const meta = createHomeworldMeta();
+  syncAllDoorsToGrid(grid, meta.doors);
+
+  // Settle initial falling sand/water cleanly (45 frames) before snapshot caching
+  grid.wakeAllChunks();
+  for (let i = 0; i < 45; i++) {
+    grid.step();
+  }
+
+  // Re-ensure west entrance is firmly sealed by sand after settling
+  for (let y = 126; y < 152; y++) {
+    for (let x = 399; x <= 407; x++) {
+      if (grid.get(x, y) === Material.EMPTY) {
+        grid.set(x, y, Material.SAND);
+      }
+    }
+  }
+
+  return meta;
+}
+
+function updateHomeworldDynamic(
+  grid: CellularGrid,
+  meta: PlanetInstanceMeta,
+  animTick: number,
+  loopActive: boolean
+): void {
+  const extras = meta.extras as unknown as HomeworldExtras;
+
+  // Cozy campfire flames rising continuously
+  if (meta.campfireX !== undefined && meta.campfireY !== undefined) {
+    for (let dx = -3; dx <= 3; dx++) {
+      if (Math.random() < 0.42) {
+        grid.set(
+          meta.campfireX + dx,
+          meta.campfireY,
+          Material.FIRE,
+          undefined,
+          16 + ((Math.random() * 16) | 0)
+        );
+      }
+    }
+  }
+
+  // Mountain spring keeping the crystal brook & geothermal steam reaction continuously replenished
+  if ((animTick & 3) === 0) {
+    if (grid.get(extras.springX, extras.springY + 2) === Material.EMPTY) {
+      grid.set(extras.springX, extras.springY, Material.WATER);
+    }
+  }
+
+  // Subtle time-linked trickle near observatory during active loop
+  if (loopActive && animTick % 26 === 0) {
+    const fx = extras.sandFissureX + ((animTick % 3) - 1);
+    if (grid.get(fx, extras.sandFissureY) === Material.EMPTY) {
+      grid.set(fx, extras.sandFissureY, Material.SAND);
+    }
+  }
+}
+
+function renderHomeworldProps(
+  ctx: CanvasRenderingContext2D,
+  meta: PlanetInstanceMeta,
+  worldToScreen: WorldToScreenFn,
+  state: PlanetRenderState
+): void {
+  const extras = meta.extras as unknown as HomeworldExtras;
+  const animTick = state.animTick;
+
+  // Cozy pixel pine trees
+  for (const tree of extras.trees) {
+    const p = worldToScreen(tree.x, tree.y);
+    if (!p.visible) continue;
+    const bx = Math.round(p.sx);
+    const by = Math.round(p.sy);
+    ctx.fillStyle = '#5a3a26';
+    ctx.fillRect(bx - 1, by - 5, 3, 5);
+    ctx.fillStyle = '#25553b';
+    for (let tier = 0; tier < 3; tier++) {
+      const tw = 9 - tier * 2;
+      const ty = by - 8 - tier * 5;
+      ctx.fillRect(bx - (tw >> 1), ty, tw, 4);
+    }
+    ctx.fillStyle = '#387b53';
+    ctx.fillRect(bx - 1, by - tree.height + 2, 3, 3);
+  }
+
+  // Trail lantern posts
+  for (const lamp of extras.lanterns) {
+    const p = worldToScreen(lamp.x, lamp.y);
+    if (!p.visible) continue;
+    const lx = Math.round(p.sx);
+    const ly = Math.round(p.sy);
+    ctx.fillStyle = '#6c4b34';
+    ctx.fillRect(lx, ly - 10, 2, 10);
+    ctx.fillRect(lx, ly - 10, 4, 1);
+    const flick = ((animTick + lamp.x) & 15) > 2;
+    ctx.fillStyle = flick ? '#ffd978' : '#e0a246';
+    ctx.fillRect(lx + 3, ly - 9, 2, 2);
+  }
+
+  // Warm campfire glow halo
+  if (meta.campfireX !== undefined && meta.campfireY !== undefined) {
+    const cf = worldToScreen(meta.campfireX, meta.campfireY - 3);
+    if (cf.visible) {
+      const pulse = 24 + Math.sin(animTick * 0.16) * 3;
+      const grad = ctx.createRadialGradient(cf.sx, cf.sy, 2, cf.sx, cf.sy, pulse);
+      grad.addColorStop(0, 'rgba(255, 190, 86, 0.34)');
+      grad.addColorStop(1, 'rgba(255, 120, 30, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(cf.sx - pulse, cf.sy - pulse, pulse * 2, pulse * 2);
+    }
+  }
+
+  // NPC: Navigator Ela
+  const npc = worldToScreen(126, 156);
+  if (npc.visible) {
+    const nx = Math.round(npc.sx);
+    const ny = Math.round(npc.sy);
+    ctx.fillStyle = '#37485c';
+    ctx.fillRect(nx - 3, ny - 4, 2, 4);
+    ctx.fillRect(nx + 1, ny - 4, 2, 4);
+    ctx.fillStyle = '#c26b3a';
+    ctx.fillRect(nx - 4, ny - 10, 8, 6);
+    ctx.fillStyle = '#e8c48d';
+    ctx.fillRect(nx - 2, ny - 9, 4, 3);
+    ctx.fillStyle = '#d6e3f0';
+    ctx.fillRect(nx - 3, ny - 15, 6, 5);
+    ctx.fillStyle = '#4ad7e8';
+    ctx.fillRect(nx - 3, ny - 14, 3, 2);
+    const bob = Math.round(Math.sin(animTick * 0.08));
+    ctx.fillStyle = '#ffe082';
+    ctx.fillRect(nx, ny - 20 + bob, 1, 3);
+    ctx.fillRect(nx, ny - 16 + bob, 1, 1);
+  }
+
+  // Geothermal Stele inside deepened cavern (334, 217)
+  const stele = worldToScreen(334, 217);
+  if (stele.visible) {
+    const tx = Math.round(stele.sx);
+    const ty = Math.round(stele.sy);
+    ctx.fillStyle = '#4e5b7d';
+    ctx.fillRect(tx - 4, ty - 13, 8, 13);
+    ctx.fillStyle = '#7bf0ff';
+    ctx.fillRect(tx - 2, ty - 10, 4, 1);
+    ctx.fillRect(tx - 1, ty - 8, 3, 1);
+    ctx.fillRect(tx - 2, ty - 6, 4, 1);
+  }
+
+  // Flame Vein Frequency Stele inside hidden Flame Vein Alcove (266, 190) — ▲-04!
+  const freq = worldToScreen(266, 190);
+  if (freq.visible) {
+    const fx = Math.round(freq.sx);
+    const fy = Math.round(freq.sy);
+    const auraR = 16 + Math.sin(animTick * 0.12) * 2.5;
+    const aura = ctx.createRadialGradient(fx, fy - 9, 1, fx, fy - 9, auraR);
+    aura.addColorStop(0, 'rgba(255, 164, 72, 0.42)');
+    aura.addColorStop(1, 'rgba(255, 110, 40, 0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(fx - auraR, fy - 9 - auraR, auraR * 2, auraR * 2);
+
+    ctx.fillStyle = '#5c4b6e';
+    ctx.fillRect(fx - 5, fy - 16, 10, 16);
+    ctx.fillStyle = '#8b729c';
+    ctx.fillRect(fx - 4, fy - 18, 8, 2);
+    // Glowing ▲ flame-vein frequency glyph
+    const glow = (animTick & 15) < 8 ? '#ffd87a' : '#ff8c42';
+    ctx.fillStyle = glow;
+    ctx.fillRect(fx, fy - 13, 1, 1);
+    ctx.fillRect(fx - 1, fy - 12, 3, 1);
+    ctx.fillRect(fx - 2, fy - 11, 5, 1);
+    ctx.fillStyle = '#7efcff';
+    ctx.fillRect(fx - 2, fy - 7, 5, 1);
+    ctx.fillRect(fx - 1, fy - 5, 3, 1);
+  }
+
+  // Observatory Dome Star-Chart Lamp (lights up brightly when tutorial sand sensor dish is filled!)
+  const lampSensor = meta.sensors.find((s) => s.id === 'obs_sand_lamp');
+  const dome = worldToScreen(445, 98);
+  if (dome.visible && lampSensor && (lampSensor.active || lampSensor.ratio > 0.15)) {
+    const dx = Math.round(dome.sx);
+    const dy = Math.round(dome.sy);
+    const intensity = lampSensor.active ? 1 : lampSensor.ratio * 0.55;
+    const rad = lampSensor.active ? 22 + Math.sin(animTick * 0.12) * 3 : 12;
+    const grad = ctx.createRadialGradient(dx, dy, 1, dx, dy, rad);
+    grad.addColorStop(0, `rgba(128, 248, 255, ${(0.55 * intensity).toFixed(2)})`);
+    grad.addColorStop(0.5, `rgba(255, 214, 110, ${(0.28 * intensity).toFixed(2)})`);
+    grad.addColorStop(1, 'rgba(94, 230, 230, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(dx - rad, dy - rad, rad * 2, rad * 2);
+
+    if (lampSensor.active) {
+      // Twinkling hologram stars inside observatory glass dome
+      ctx.fillStyle = '#fff3b8';
+      ctx.fillRect(dx - 1, dy - 1, 2, 2);
+      ctx.fillStyle = '#8efcff';
+      ctx.fillRect(dx - 8, dy + 1, 1, 1);
+      ctx.fillRect(dx + 7, dy - 2, 1, 1);
+      ctx.fillRect(dx + 4, dy + 3, 1, 1);
+      ctx.fillRect(dx - 5, dy - 4, 1, 1);
+    }
+  }
+
+  // Launch Code Terminal inside Observatory (452, 152)
+  const term = worldToScreen(452, 152);
+  if (term.visible) {
+    const tx = Math.round(term.sx);
+    const ty = Math.round(term.sy);
+    ctx.fillStyle = '#566482';
+    ctx.fillRect(tx - 5, ty - 14, 10, 14);
+    ctx.fillStyle = '#14263d';
+    ctx.fillRect(tx - 4, ty - 12, 8, 6);
+    const glow = (animTick & 16) < 10 ? '#ffd86b' : '#5ee6e6';
+    ctx.fillStyle = glow;
+    ctx.fillRect(tx - 3, ty - 11, 6, 1);
+    ctx.fillRect(tx - 3, ty - 9, 4, 1);
+    ctx.fillStyle = '#a0b2cc';
+    ctx.fillRect(tx - 3, ty - 4, 6, 2);
+  }
+
+  // Ancient Memory Statue inside Inner Sanctum (513, 148)
+  const statue = worldToScreen(513, 148);
+  if (statue.visible) {
+    const sx = Math.round(statue.sx);
+    const sy = Math.round(statue.sy);
+    ctx.fillStyle = '#5d6b8e';
+    ctx.fillRect(sx - 6, sy - 20, 12, 20);
+    ctx.fillStyle = '#7c8cb2';
+    ctx.fillRect(sx - 5, sy - 22, 10, 3);
+    ctx.fillStyle = '#9aaad0';
+    ctx.fillRect(sx - 8, sy - 24, 3, 5);
+    ctx.fillRect(sx + 5, sy - 24, 3, 5);
+    const activeGlow = state.statueLinked || state.memoryPulse > 0;
+    const eyeColor = activeGlow
+      ? '#6cf7ff'
+      : (animTick & 31) < 16
+        ? '#a97fff'
+        : '#59428a';
+    ctx.fillStyle = eyeColor;
+    ctx.fillRect(sx - 4, sy - 16, 2, 2);
+    ctx.fillRect(sx + 2, sy - 16, 2, 2);
+    ctx.fillRect(sx - 1, sy - 13, 2, 2);
+
+    if (activeGlow) {
+      const aura = ctx.createRadialGradient(sx, sy - 14, 2, sx, sy - 14, 20);
+      aura.addColorStop(0, 'rgba(108, 247, 255, 0.34)');
+      aura.addColorStop(1, 'rgba(108, 247, 255, 0)');
+      ctx.fillStyle = aura;
+      ctx.fillRect(sx - 20, sy - 34, 40, 40);
+    }
+  }
+
+  // Memory statue resonance ripple overlay
+  if (state.memoryPulse > 0) {
+    const statuePos = worldToScreen(513, 134);
+    const t = 1 - state.memoryPulse / 2.4;
+    const r = t * 240;
+    ctx.save();
+    ctx.strokeStyle = `rgba(110, 244, 255, ${(1 - t) * 0.85})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(statuePos.sx, statuePos.sy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(175, 130, 255, ${(1 - t) * 0.65})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(statuePos.sx, statuePos.sy, Math.max(0, r - 18), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Star-Chart Chronicle Monolith & decorative background colonnade at Ruin Overlook (624, 148)
+  const mono = worldToScreen(624, 148);
+  if (mono.visible) {
+    const mx = Math.round(mono.sx);
+    const my = Math.round(mono.sy);
+    ctx.fillStyle = 'rgba(72, 84, 114, 0.78)';
+    ctx.fillRect(mx - 23, my - 25, 4, 24);
+    ctx.fillRect(mx + 19, my - 25, 4, 24);
+    ctx.fillStyle = 'rgba(116, 130, 166, 0.65)';
+    ctx.fillRect(mx - 22, my - 24, 1, 22);
+    ctx.fillRect(mx + 20, my - 24, 1, 22);
+
+    ctx.fillStyle = '#566280';
+    ctx.fillRect(mx - 5, my - 17, 10, 17);
+    ctx.fillStyle = '#f5c26b';
+    ctx.fillRect(mx - 1, my - 13, 2, 2);
+    ctx.fillStyle = '#6de8f5';
+    ctx.fillRect(mx - 3, my - 10, 1, 1);
+    ctx.fillRect(mx + 2, my - 11, 1, 1);
+    ctx.fillRect(mx + 1, my - 7, 1, 1);
+  }
 }
 
 function lerpZone(
@@ -437,3 +766,19 @@ function lerpZone(
   const smooth = t * t * (3 - 2 * t);
   return original * (1 - smooth) + target * smooth;
 }
+
+export const HOMEWORLD_DEF: PlanetDefinition = {
+  id: 'homeworld',
+  name: '壁炉星',
+  shortName: '壁炉星',
+  width: HOMEWORLD_W,
+  height: HOMEWORLD_H,
+  gravityScale: 1.0,
+  hasAtmosphere: true,
+  surfaceAtmoMaxY: 164,
+  theme: DEFAULT_PLANET_THEME,
+  build: buildHomeworld,
+  createMeta: createHomeworldMeta,
+  updateDynamic: updateHomeworldDynamic,
+  renderProps: renderHomeworldProps,
+};

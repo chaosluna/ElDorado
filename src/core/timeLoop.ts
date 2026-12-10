@@ -43,7 +43,7 @@ export class TimeLoopManager {
    */
   public fastForward(seconds: number): number {
     if (this.phase !== 'ACTIVE' || seconds <= 0) return 0;
-    const actual = Math.min(seconds, Math.max(0, this.remaining - 10));
+    const actual = Math.min(seconds, Math.max(0, this.remaining - 20));
     if (actual <= 0) return 0;
     this.elapsed += actual;
     this.remaining = Math.max(0, this.remaining - actual);
