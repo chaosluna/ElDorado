@@ -315,8 +315,10 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
     grid.set(x, floorY + 1, Material.RUIN_STONE);
   }
 
-  // Footbridge arching over the brook
-  fillRect(grid, 272, 151, 50, 2, Material.WOOD);
+  // Footbridge arching over the brook (with smooth west approach steps from y=160 -> 157 -> 154 -> 151)
+  fillRect(grid, 265, 157, 4, 4, Material.RUIN_STONE);
+  fillRect(grid, 269, 154, 5, 6, Material.RUIN_STONE);
+  fillRect(grid, 272, 151, 62, 2, Material.WOOD);
   fillRect(grid, 274, 153, 4, 4, Material.RUIN_STONE);
   fillRect(grid, 332, 153, 5, 4, Material.RUIN_STONE);
   fillRect(grid, 332, 152, 6, 1, Material.WOOD);
@@ -418,9 +420,9 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 468, 97, 3, 10, Material.RUIN_STONE);
   fillRect(grid, 470, 96, 9, 2, Material.WOOD);
 
-  // Exterior stone terrace steps on east wall
-  fillRect(grid, 546, 140, 6, 3, Material.RUIN_STONE);
-  fillRect(grid, 546, 125, 6, 3, Material.RUIN_STONE);
+  // Exterior stone terrace steps on east wall (16px+ clear walk-through headroom above rising east grass)
+  fillRect(grid, 546, 132, 6, 2, Material.RUIN_STONE);
+  fillRect(grid, 546, 119, 6, 2, Material.RUIN_STONE);
 
   // Interior partition wall separating Main Hall from Memory Statue Sanctum
   fillRect(grid, 480, 111, 5, 16, Material.RUIN_STONE);

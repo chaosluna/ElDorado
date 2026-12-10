@@ -342,14 +342,14 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   // Lower Hall West Entry (y = 192..223 -> 32px headroom!)
   fillRect(grid, 196, 192, 32, 32, Material.EMPTY);
 
-  // Climbable stone terrace steps along the west wall of the shaft (10px wide, spaced 14-16px apart, zero-jetpack return!)
-  fillRect(grid, 168, 108, 10, 3, Material.RUIN_STONE);
-  fillRect(grid, 174, 124, 10, 3, Material.RUIN_STONE); // 18px jump across open shaft to Upper West Landing (x=202, y=126)
-  fillRect(grid, 180, 140, 10, 3, Material.RUIN_STONE);
-  fillRect(grid, 185, 156, 10, 3, Material.RUIN_STONE);
-  fillRect(grid, 190, 172, 10, 3, Material.RUIN_STONE);
-  fillRect(grid, 194, 188, 10, 3, Material.RUIN_STONE);
-  fillRect(grid, 198, 206, 10, 3, Material.RUIN_STONE);
+  // Climbable stone terrace steps along the west wall of the shaft (10px wide x 2px thick -> 14px headroom & 21px clear shaft!)
+  fillRect(grid, 168, 108, 10, 2, Material.RUIN_STONE);
+  fillRect(grid, 174, 124, 10, 2, Material.RUIN_STONE); // 18px jump across open shaft to Upper West Landing (x=202, y=126)
+  fillRect(grid, 180, 140, 10, 2, Material.RUIN_STONE);
+  fillRect(grid, 185, 156, 10, 2, Material.RUIN_STONE);
+  fillRect(grid, 190, 172, 10, 2, Material.RUIN_STONE);
+  fillRect(grid, 194, 188, 10, 2, Material.RUIN_STONE);
+  fillRect(grid, 198, 206, 10, 2, Material.RUIN_STONE);
 
   // 8. Surface East — Reverse Funnel Tower ("逆向漏斗塔", x = 545..645, y = 62..116)
   // Indestructible ancient spire shell

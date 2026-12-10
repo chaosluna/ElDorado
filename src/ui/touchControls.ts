@@ -31,6 +31,9 @@ export class TouchControlsUI {
   private rightTouchId: number | null = null;
   private jumpTouchId: number | null = null;
   private brakeTouchId: number | null = null;
+  private mouseStick: 'left' | 'right' | null = null;
+  private mouseHoldBtn: 'jump' | 'brake' | null = null;
+  private lastTouchMs = -10000;
   private input: InputManager;
 
   // Dirty-checking cache to eliminate redundant 60Hz DOM updates
@@ -130,6 +133,8 @@ export class TouchControlsUI {
     this.rightTouchId = null;
     this.jumpTouchId = null;
     this.brakeTouchId = null;
+    this.mouseStick = null;
+    this.mouseHoldBtn = null;
     this.leftKnob.style.transform = 'translate(0px, 0px)';
     this.rightKnob.style.transform = 'translate(0px, 0px)';
     this.jumpBtn.classList.remove('active');
@@ -213,12 +218,16 @@ export class TouchControlsUI {
   }
 
   private bindTouchEvents(): void {
+    const isFreshMouse = (e: MouseEvent): boolean =>
+      e.button === 0 && performance.now() - this.lastTouchMs > 650;
+
     // Left joystick multi-touch handling
     this.leftZone.addEventListener(
       'touchstart',
       (e) => {
         e.preventDefault();
         e.stopPropagation();
+        this.lastTouchMs = performance.now();
         if (this.leftTouchId !== null) return;
         const t = e.changedTouches[0];
         if (!t) return;
@@ -230,12 +239,23 @@ export class TouchControlsUI {
       { passive: false }
     );
 
+    this.leftZone.addEventListener('mousedown', (e) => {
+      if (!isFreshMouse(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.mouseStick = 'left';
+      this.updateStick(this.leftZone, this.leftKnob, e.clientX, e.clientY, (nx, ny) => {
+        this.input.setTouchLeftStick(nx, ny);
+      });
+    });
+
     // Right aim joystick multi-touch handling
     this.rightZone.addEventListener(
       'touchstart',
       (e) => {
         e.preventDefault();
         e.stopPropagation();
+        this.lastTouchMs = performance.now();
         if (this.rightTouchId !== null) return;
         const t = e.changedTouches[0];
         if (!t) return;
@@ -246,6 +266,16 @@ export class TouchControlsUI {
       },
       { passive: false }
     );
+
+    this.rightZone.addEventListener('mousedown', (e) => {
+      if (!isFreshMouse(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.mouseStick = 'right';
+      this.updateStick(this.rightZone, this.rightKnob, e.clientX, e.clientY, (nx, ny) => {
+        this.input.setTouchRightStick(nx, ny, true);
+      });
+    });
 
     window.addEventListener(
       'touchmove',
@@ -268,7 +298,20 @@ export class TouchControlsUI {
       { passive: false }
     );
 
+    window.addEventListener('mousemove', (e) => {
+      if (this.mouseStick === 'left') {
+        this.updateStick(this.leftZone, this.leftKnob, e.clientX, e.clientY, (nx, ny) => {
+          this.input.setTouchLeftStick(nx, ny);
+        });
+      } else if (this.mouseStick === 'right') {
+        this.updateStick(this.rightZone, this.rightKnob, e.clientX, e.clientY, (nx, ny) => {
+          this.input.setTouchRightStick(nx, ny, true);
+        });
+      }
+    });
+
     const endTouch = (e: TouchEvent) => {
+      this.lastTouchMs = performance.now();
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === this.leftTouchId) {
@@ -295,7 +338,46 @@ export class TouchControlsUI {
     };
     window.addEventListener('touchend', endTouch, { passive: true });
     window.addEventListener('touchcancel', endTouch, { passive: true });
+    window.addEventListener('mouseup', () => {
+      if (this.mouseStick === 'left') {
+        this.mouseStick = null;
+        this.leftKnob.style.transform = 'translate(0px, 0px)';
+        this.input.setTouchLeftStick(0, 0);
+      } else if (this.mouseStick === 'right') {
+        this.mouseStick = null;
+        this.rightKnob.style.transform = 'translate(0px, 0px)';
+        this.input.setTouchRightStick(0, 0, false);
+      }
+      if (this.mouseHoldBtn === 'jump') {
+        this.mouseHoldBtn = null;
+        this.jumpBtn.classList.remove('active');
+        this.input.setTouchJump(false);
+      } else if (this.mouseHoldBtn === 'brake') {
+        this.mouseHoldBtn = null;
+        this.brakeBtn.classList.remove('active');
+        this.input.setTouchBrake(false);
+      }
+    });
     window.addEventListener('blur', () => this.resetTouches());
+
+    const bindTapBtn = (btn: HTMLButtonElement, fn: () => void) => {
+      btn.addEventListener(
+        'touchstart',
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.lastTouchMs = performance.now();
+          fn();
+        },
+        { passive: false }
+      );
+      btn.addEventListener('mousedown', (e) => {
+        if (!isFreshMouse(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        fn();
+      });
+    };
 
     // Dedicated Jump / Jetpack button (zero accidental trigger while moving left/right!)
     this.jumpBtn.addEventListener(
@@ -303,6 +385,7 @@ export class TouchControlsUI {
       (e) => {
         e.preventDefault();
         e.stopPropagation();
+        this.lastTouchMs = performance.now();
         const t = e.changedTouches[0];
         if (t) this.jumpTouchId = t.identifier;
         this.jumpBtn.classList.add('active');
@@ -310,61 +393,21 @@ export class TouchControlsUI {
       },
       { passive: false }
     );
+    this.jumpBtn.addEventListener('mousedown', (e) => {
+      if (!isFreshMouse(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.mouseHoldBtn = 'jump';
+      this.jumpBtn.classList.add('active');
+      this.input.setTouchJump(true);
+    });
 
-    // [吸/喷] Toggle Button
-    this.modeBtn.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.input.toggleGunMode();
-      },
-      { passive: false }
-    );
-
-    // Scout Beacon Toggle Button
-    this.beaconBtn.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.input.triggerBeacon();
-      },
-      { passive: false }
-    );
-
-    // Smart Interact Button
-    this.interactBtn.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.input.triggerInteract();
-      },
-      { passive: false }
-    );
-
-    // Secondary Doze Button
-    this.dozeBtn.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.input.triggerDoze();
-      },
-      { passive: false }
-    );
-
-    // Space Lock Target Cycle Button
-    this.lockBtn.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        this.input.triggerCycleTarget();
-      },
-      { passive: false }
-    );
+    // [吸/喷] Toggle Button, Scout Beacon, Smart Interact, Secondary Doze, Space Lock Target
+    bindTapBtn(this.modeBtn, () => this.input.toggleGunMode());
+    bindTapBtn(this.beaconBtn, () => this.input.triggerBeacon());
+    bindTapBtn(this.interactBtn, () => this.input.triggerInteract());
+    bindTapBtn(this.dozeBtn, () => this.input.triggerDoze());
+    bindTapBtn(this.lockBtn, () => this.input.triggerCycleTarget());
 
     // Space Match Velocity / Brake Button
     this.brakeBtn.addEventListener(
@@ -372,6 +415,7 @@ export class TouchControlsUI {
       (e) => {
         e.preventDefault();
         e.stopPropagation();
+        this.lastTouchMs = performance.now();
         const t = e.changedTouches[0];
         if (t) this.brakeTouchId = t.identifier;
         this.brakeBtn.classList.add('active');
@@ -379,6 +423,14 @@ export class TouchControlsUI {
       },
       { passive: false }
     );
+    this.brakeBtn.addEventListener('mousedown', (e) => {
+      if (!isFreshMouse(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.mouseHoldBtn = 'brake';
+      this.brakeBtn.classList.add('active');
+      this.input.setTouchBrake(true);
+    });
   }
 
   private updateStick(

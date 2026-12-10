@@ -1396,8 +1396,13 @@ class ElDoradoGame {
       const sp = this.planet.worldToScreen(aimHit.wx, aimHit.wy);
       const cl = this.input.internalToClient(sp.sx, sp.sy);
       this.microTelemetryState = { ...rs, clientX: cl.clientX, clientY: cl.clientY, fading: false, isTouch };
-    } else {
+      if (isTouch) this.touchTelemetryFadeTimer = 1.5;
+    } else if (!isTouch) {
       this.microTelemetryState = null;
+    } else if (this.microTelemetryState) {
+      // On touch, right-stick auto-fires vacuum/melt which consumes targeted sand/ice;
+      // preserve the last hit pill smoothly while held, then auto-fade 1.5s after release.
+      this.microTelemetryState = { ...this.microTelemetryState, fading: false };
     }
   }
 

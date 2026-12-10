@@ -82,6 +82,14 @@ export class InputManager {
     this.bindEvents();
   }
 
+  public static isCoarseNoHover(): boolean {
+    if (typeof window.matchMedia !== 'function') return false;
+    return (
+      window.matchMedia('(pointer: coarse)').matches &&
+      window.matchMedia('(hover: none)').matches
+    );
+  }
+
   public static detectInitialTouch(): boolean {
     const hasMatchMedia = typeof window.matchMedia === 'function';
     const coarse = hasMatchMedia && window.matchMedia('(pointer: coarse)').matches;
@@ -341,6 +349,11 @@ export class InputManager {
   }
 
   private setTouchMode(isTouch: boolean): void {
+    // Keep touch controls active on primary coarse/no-hover devices (phones & mobile emulation)
+    // even when synthetic mouse clicks or virtual/test keyboard events fire.
+    if (!isTouch && InputManager.isCoarseNoHover()) {
+      return;
+    }
     if (this.isTouchDevice === isTouch) return;
     this.isTouchDevice = isTouch;
     if (isTouch) {
@@ -381,6 +394,8 @@ export class InputManager {
       const onMediaChange = () => {
         if (coarseQuery.matches) {
           this.setTouchMode(true);
+        } else if (!InputManager.detectInitialTouch()) {
+          this.setTouchMode(false);
         }
       };
       if (typeof coarseQuery.addEventListener === 'function') {

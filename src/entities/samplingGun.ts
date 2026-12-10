@@ -120,9 +120,9 @@ export class SamplingGun {
 
     if (firing) {
       if (mode === 'vacuum') {
-        this.performVacuumAndMelt(grid, nozzleX, nozzleY, dirX, dirY, maxRange, events);
+        this.performVacuumAndMelt(grid, originX, originY, dirX, dirY, maxRange + 6, events);
       } else {
-        this.performSpray(dt, grid, nozzleX, nozzleY, dirX, dirY, maxRange, events);
+        this.performSpray(dt, grid, originX, originY, dirX, dirY, maxRange + 6, events);
       }
     }
 
@@ -249,8 +249,8 @@ export class SamplingGun {
 
   private performVacuumAndMelt(
     grid: CellularGrid,
-    nozzleX: number,
-    nozzleY: number,
+    originX: number,
+    originY: number,
     dirX: number,
     dirY: number,
     maxRange: number,
@@ -259,10 +259,11 @@ export class SamplingGun {
     let pulledCount = 0;
     const maxPullPerFrame = 10;
 
-    for (let dist = 4; dist <= maxRange; dist += 1.5) {
-      const bx = nozzleX + dirX * dist;
-      const by = nozzleY + dirY * dist;
-      const coneRadius = Math.min(5, Math.floor(1.5 + dist * 0.1));
+    // Start from shoulder + 2px so point-blank thin ice walls / sand crusts are never skipped by nozzle overhang
+    for (let dist = 2; dist <= maxRange; dist += 1.5) {
+      const bx = originX + dirX * dist;
+      const by = originY + dirY * dist;
+      const coneRadius = Math.min(5, Math.floor(2 + dist * 0.08));
 
       let centerBlockedBySolid = false;
 
@@ -371,14 +372,24 @@ export class SamplingGun {
   private performSpray(
     dt: number,
     grid: CellularGrid,
-    nozzleX: number,
-    nozzleY: number,
+    originX: number,
+    originY: number,
     dirX: number,
     dirY: number,
     maxRange: number,
     events: GunFrameEvents
   ): void {
-    // Spray stored sand grains out at ~115 grains/sec
+    // Spray stored sand grains out at ~115 grains/sec (spawn safely before any point-blank solid wall)
+    let spawnDist = 6;
+    for (let d = 2; d <= 6; d += 1) {
+      if (isSolidForActor(grid.get(Math.floor(originX + dirX * d), Math.floor(originY + dirY * d)))) {
+        spawnDist = Math.max(1, d - 1);
+        break;
+      }
+    }
+    const spawnX = grid.wrapX(originX + dirX * spawnDist);
+    const spawnY = originY + dirY * spawnDist;
+
     this.sprayAccum += dt * 115;
     const count = Math.min(4, Math.floor(this.sprayAccum));
     this.sprayAccum -= count;
@@ -392,8 +403,8 @@ export class SamplingGun {
       const speed = 112 + Math.random() * 40;
       this.grains.push({
         kind: 'spray',
-        x: grid.wrapX(nozzleX + Math.cos(angle) * 2),
-        y: nozzleY + Math.sin(angle) * 2,
+        x: grid.wrapX(spawnX + Math.cos(angle) * 1.5),
+        y: spawnY + Math.sin(angle) * 1.5,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
         colorVar: (Math.random() * 255) | 0,
@@ -401,10 +412,10 @@ export class SamplingGun {
       });
     }
 
-    // Even when spraying / empty, gentle warm exhaust can soften close THIN_ICE
-    for (let dist = 4; dist <= Math.min(28, maxRange); dist += 2) {
-      const cx = grid.wrapX(Math.floor(nozzleX + dirX * dist));
-      const cy = Math.floor(nozzleY + dirY * dist);
+    // Even when spraying / empty, gentle warm exhaust can soften close THIN_ICE (including point-blank)
+    for (let dist = 2; dist <= Math.min(34, maxRange); dist += 1.5) {
+      const cx = grid.wrapX(Math.floor(originX + dirX * dist));
+      const cy = Math.floor(originY + dirY * dist);
       const mat = grid.get(cx, cy);
       if (isMeltable(mat)) {
         if (grid.heatIce(cx, cy, 8)) events.meltedIce += 1;
@@ -425,12 +436,11 @@ export class SamplingGun {
   ): AimProbeHit {
     const dirX = Math.cos(aimAngle);
     const dirY = Math.sin(aimAngle);
-    const nozzleX = originX + dirX * 6;
-    const nozzleY = originY + dirY * 6;
+    const totalRange = maxRange + 6;
 
-    for (let dist = 2; dist <= maxRange; dist += 1) {
-      const wx = grid.wrapX(nozzleX + dirX * dist);
-      const wy = nozzleY + dirY * dist;
+    for (let dist = 2; dist <= totalRange; dist += 1) {
+      const wx = grid.wrapX(originX + dirX * dist);
+      const wy = originY + dirY * dist;
       const iy = Math.floor(wy);
       if (iy < 0 || iy >= grid.height) break;
       const mat = grid.get(Math.floor(wx), iy);
@@ -440,8 +450,8 @@ export class SamplingGun {
     }
 
     return {
-      wx: grid.wrapX(nozzleX + dirX * maxRange),
-      wy: Math.max(0, Math.min(grid.height - 1, nozzleY + dirY * maxRange)),
+      wx: grid.wrapX(originX + dirX * totalRange),
+      wy: Math.max(0, Math.min(grid.height - 1, originY + dirY * totalRange)),
       material: Material.EMPTY,
       hit: false,
     };
@@ -454,7 +464,7 @@ export class SamplingGun {
     originY: number,
     aimAngle: number
   ): void {
-    const start = worldToScreen(originX + Math.cos(aimAngle) * 6, originY + Math.sin(aimAngle) * 6);
+    const start = worldToScreen(originX + Math.cos(aimAngle) * 3, originY + Math.sin(aimAngle) * 3);
     const end = worldToScreen(this.beamEndX, this.beamEndY);
 
     if (this.isFiring && start.visible) {
