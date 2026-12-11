@@ -360,6 +360,48 @@ body {
   background: #ff98a4;
   box-shadow: 0 0 7px rgba(255, 82, 104, 0.95);
 }
+.hud-timeline.scrubbable {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ew-resize;
+  padding: 3px 2px;
+  border-radius: 5px;
+}
+.hud-timeline.scrubbable:hover .tl-track,
+.hud-timeline.scrubbing .tl-track {
+  height: 6px;
+  background: rgba(110, 242, 255, 0.2);
+}
+.tl-scrub-needle {
+  display: none;
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #84f7ff;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 8px rgba(110, 242, 255, 0.95);
+  z-index: 4;
+  pointer-events: none;
+}
+.hud-timeline.scrubbing .tl-scrub-needle { display: block; }
+.tl-scrub-pill {
+  display: none;
+  pointer-events: auto;
+  touch-action: none;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 242, 255, 0.72);
+  background: rgba(8, 28, 48, 0.94);
+  color: #bdfcff;
+  font: 600 9.5px var(--font-mono);
+  cursor: pointer;
+}
+.tl-scrub-pill.visible { display: inline-block; }
 
 @keyframes pulseWarn {
   0%, 100% { opacity: 1; transform: scale(1); }
@@ -411,6 +453,8 @@ body {
 .micro-telemetry-pill.visible { opacity: 1; visibility: visible; }
 .micro-telemetry-pill.fading { opacity: 0.25; }
 .micro-telemetry-pill.tone-sensor, .micro-telemetry-pill.tone-gate { border-color: rgba(110, 245, 255, 0.78); color: #bdfcff; }
+.micro-telemetry-pill.tone-sensor-water { border-color: rgba(66, 198, 255, 0.85); color: #aeeeff; background: rgba(7, 26, 46, 0.9); }
+.micro-telemetry-pill.tone-sensor-steam, .micro-telemetry-pill.tone-steam { border-color: rgba(220, 242, 255, 0.85); color: #f0f9ff; background: rgba(22, 34, 48, 0.9); }
 .micro-telemetry-pill.tone-sand { border-color: rgba(245, 196, 98, 0.65); color: #ffe8b0; }
 .micro-telemetry-pill.tone-lava { border-color: rgba(255, 110, 76, 0.78); color: #ffc6b8; background: rgba(42, 14, 14, 0.88); }
 
@@ -827,6 +871,64 @@ body {
 .freq-meta {
   font-size: 10px;
   opacity: 0.85;
+}
+
+/* ShipLog Holographic Orrery Time-Scrub Strip */
+.log-orrery-wrap {
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(110, 220, 255, 0.28);
+  background: rgba(8, 17, 34, 0.78);
+}
+.log-orrery-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+.log-orrery-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a8e8ff;
+}
+.log-orrery-reset {
+  display: none;
+  border: 1px solid rgba(110, 242, 255, 0.65);
+  background: rgba(14, 38, 62, 0.9);
+  color: #c8fbff;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.log-orrery-reset.visible { display: inline-block; }
+.log-orrery-timeline {
+  width: 100%;
+  margin: 2px 0;
+}
+.log-orrery-preview {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+.log-orrery-preview.visible { display: flex; }
+.log-orrery-canvas {
+  width: 100%;
+  max-width: 460px;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid rgba(110, 232, 255, 0.35);
+  background: #070e20;
+}
+.log-orrery-summary {
+  font-size: 10.5px;
+  color: #cde8ff;
+  text-align: center;
+  line-height: 1.4;
 }
 
 .log-graph-scroll {

@@ -23,7 +23,10 @@ export type ClueId =
   | 'comet_surface'
   | 'comet_core_freq'
   | 'echo_core'
-  | 'orbit_hollow';
+  | 'orbit_hollow'
+  | 'hollow_dormancy_log'
+  | 'hollow_tidal_archive'
+  | 'hollow_gravity_seal';
 
 export interface ClueDefinition {
   id: ClueId;

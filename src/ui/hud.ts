@@ -38,6 +38,7 @@ export interface HudUpdateData {
   loopCount: number;
   timelineHourglass: boolean;
   timelineComet: boolean;
+  orreryScrubSec: number | null;
   hasUnreadLog: boolean;
   interactPrompt: string | null;
   secondaryPrompt: string | null;
@@ -59,8 +60,11 @@ export class HudUI {
   private readonly gunPillText: HTMLSpanElement;
   private readonly timerMain: HTMLDivElement;
   private readonly timelineEl: HTMLDivElement;
+  private readonly timelineTrack: HTMLDivElement;
   private readonly timelineFill: HTMLDivElement;
   private readonly timelineNeedle: HTMLDivElement;
+  private readonly timelineScrubNeedle: HTMLDivElement;
+  private readonly scrubPill: HTMLButtonElement;
   private readonly timerSub: HTMLDivElement;
   private readonly spaceTelemetryEl: HTMLDivElement;
   private readonly muteBtn: HTMLButtonElement;
@@ -102,6 +106,10 @@ export class HudUI {
   private lastTimerSub = '';
   private lastTimelineMask = -1;
   private lastTimelineStep = -1;
+  private lastScrubKey = '';
+  private scrubEnabled = false;
+  private scrubDraggingMouse = false;
+  private scrubTouchId: number | null = null;
   private lastUnreadLog: boolean | null = null;
   private lastInteractPrompt: string | null | undefined = undefined;
   private lastSecondaryPrompt: string | null | undefined = undefined;
@@ -122,6 +130,7 @@ export class HudUI {
       onInteractClick: () => void;
       onSecondaryClick: () => void;
       onRecallBeacon: () => void;
+      onScrubTimeline: (sec: number | null) => void;
     }
   ) {
     const top = document.createElement('div');
@@ -183,7 +192,8 @@ export class HudUI {
     this.timelineEl.setAttribute('aria-label', '180秒天体时间轴');
     const tlStart = mk('span', 'tl-end');
     tlStart.textContent = '0:00';
-    const tlTrack = mk('div', 'tl-track');
+    const tlTrack = mk('div', 'tl-track') as HTMLDivElement;
+    this.timelineTrack = tlTrack;
     this.timelineFill = mk('div', 'tl-fill') as HTMLDivElement;
 
     const tlComet = mk('div', 'tl-seg tl-comet', '1:05–2:05 冰彗星近星融冰窗口');
@@ -200,14 +210,38 @@ export class HudUI {
     tlHgLate.style.left = pct(TIMELINE_WINDOWS.hourglassLateSec);
 
     this.timelineNeedle = mk('div', 'tl-needle') as HTMLDivElement;
-    tlTrack.append(this.timelineFill, tlComet, tlDanger, tlHgMid, tlHgLate, this.timelineNeedle);
+    this.timelineScrubNeedle = mk('div', 'tl-scrub-needle') as HTMLDivElement;
+    tlTrack.append(
+      this.timelineFill,
+      tlComet,
+      tlDanger,
+      tlHgMid,
+      tlHgLate,
+      this.timelineNeedle,
+      this.timelineScrubNeedle
+    );
     const tlEnd = mk('span', 'tl-end');
     tlEnd.textContent = '3:00';
     this.timelineEl.append(tlStart, tlTrack, tlEnd);
 
+    this.scrubPill = document.createElement('button');
+    this.scrubPill.type = 'button';
+    this.scrubPill.className = 'tl-scrub-pill';
+    this.scrubPill.title = '点击退出星象推演，恢复实时循环时刻';
+    const resetScrub = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      callbacks.onScrubTimeline(null);
+    };
+    this.scrubPill.addEventListener('click', resetScrub);
+    this.scrubPill.addEventListener('touchstart', resetScrub, { passive: false });
+    this.scrubPill.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+    this.bindTimelineScrub(callbacks.onScrubTimeline);
+
     this.timerSub = document.createElement('div');
     this.timerSub.className = 'timer-sub';
-    timer.append(this.timerMain, this.timelineEl, this.timerSub);
+    timer.append(this.timerMain, this.timelineEl, this.scrubPill, this.timerSub);
 
     this.spaceTelemetryEl = document.createElement('div');
     this.spaceTelemetryEl.className = 'space-telemetry';
@@ -478,17 +512,42 @@ export class HudUI {
     }
 
     const timelineActive = data.loopPhase === 'ACTIVE';
+    const scrubbable = timelineActive && inSpace;
+    this.scrubEnabled = scrubbable;
+    const isScrubbing = scrubbable && data.orreryScrubSec !== null;
     const timelineMask =
       (timelineActive ? 1 : 0) |
       (data.timelineHourglass ? 2 : 0) |
       (data.timelineComet ? 4 : 0) |
-      (data.loopCritical ? 8 : 0);
+      (data.loopCritical ? 8 : 0) |
+      (scrubbable ? 16 : 0) |
+      (isScrubbing ? 32 : 0);
     if (timelineMask !== this.lastTimelineMask) {
       this.lastTimelineMask = timelineMask;
       this.timelineEl.classList.toggle('visible', timelineActive);
       this.timelineEl.classList.toggle('has-hourglass', data.timelineHourglass);
       this.timelineEl.classList.toggle('has-comet', data.timelineComet);
       this.timelineEl.classList.toggle('critical', data.loopCritical);
+      this.timelineEl.classList.toggle('scrubbable', scrubbable);
+      this.timelineEl.classList.toggle('scrubbing', isScrubbing);
+      this.timelineEl.title = scrubbable ? '点击或拖动推演 0:00–3:00 星象轨道' : '';
+    }
+    const scrubRounded = isScrubbing && data.orreryScrubSec !== null ? Math.round(data.orreryScrubSec) : -1;
+    const scrubKey = `${scrubRounded}`;
+    if (scrubKey !== this.lastScrubKey) {
+      this.lastScrubKey = scrubKey;
+      if (scrubRounded >= 0) {
+        const sp = `${((scrubRounded / TIMELINE_WINDOWS.durationSec) * 100).toFixed(2)}%`;
+        this.timelineScrubNeedle.style.left = sp;
+        this.timelineEl.dataset.scrubSec = String(scrubRounded);
+        const mm = Math.floor(scrubRounded / 60);
+        const ss = String(scrubRounded % 60).padStart(2, '0');
+        this.scrubPill.textContent = `✦ 星象推演 T+${mm}:${ss} · ↺ 复位实时`;
+        this.scrubPill.classList.add('visible');
+      } else {
+        delete this.timelineEl.dataset.scrubSec;
+        this.scrubPill.classList.remove('visible');
+      }
     }
     if (timelineActive) {
       const clampedP = Math.max(0, Math.min(1, data.loopProgress));
@@ -631,6 +690,88 @@ export class HudUI {
       window.clearTimeout(this.dialogueTimer);
       this.dialogueTimer = null;
     }
+  }
+
+  private bindTimelineScrub(onScrub: (sec: number | null) => void): void {
+    const scrubAtClientX = (clientX: number) => {
+      const rect = this.timelineTrack.getBoundingClientRect();
+      if (rect.width <= 1) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      onScrub(Math.round(ratio * TIMELINE_WINDOWS.durationSec));
+    };
+
+    this.timelineEl.addEventListener('pointerdown', (e) => {
+      if (!this.scrubEnabled) return;
+      e.stopPropagation();
+    });
+    this.timelineEl.addEventListener('pointermove', (e) => {
+      if (!this.scrubEnabled) return;
+      if (this.scrubDraggingMouse || this.scrubTouchId !== null) e.stopPropagation();
+    });
+
+    this.timelineEl.addEventListener('mousedown', (e) => {
+      if (!this.scrubEnabled || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.scrubDraggingMouse = true;
+      scrubAtClientX(e.clientX);
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!this.scrubDraggingMouse) return;
+      if (!this.scrubEnabled) {
+        this.scrubDraggingMouse = false;
+        return;
+      }
+      e.preventDefault();
+      scrubAtClientX(e.clientX);
+    });
+    window.addEventListener('mouseup', () => {
+      this.scrubDraggingMouse = false;
+    });
+
+    this.timelineEl.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!this.scrubEnabled) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const t = e.changedTouches[0];
+        if (!t) return;
+        this.scrubTouchId = t.identifier;
+        scrubAtClientX(t.clientX);
+      },
+      { passive: false }
+    );
+    this.timelineEl.addEventListener(
+      'touchmove',
+      (e) => {
+        if (this.scrubTouchId === null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier === this.scrubTouchId) {
+            scrubAtClientX(t.clientX);
+            break;
+          }
+        }
+      },
+      { passive: false }
+    );
+    const endScrubTouch = (e: TouchEvent) => {
+      if (this.scrubTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === this.scrubTouchId) {
+          this.scrubTouchId = null;
+          e.stopPropagation();
+          break;
+        }
+      }
+    };
+    this.timelineEl.addEventListener('touchend', endScrubTouch, { passive: true });
+    this.timelineEl.addEventListener('touchcancel', endScrubTouch, { passive: true });
+    window.addEventListener('touchend', endScrubTouch, { passive: true });
+    window.addEventListener('touchcancel', endScrubTouch, { passive: true });
   }
 
   private createGaugeRow(label: string, fillClass: string) {

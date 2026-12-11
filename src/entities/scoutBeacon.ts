@@ -1,5 +1,6 @@
 import { CellularGrid, PlanetRenderTheme } from '../planet/cellularGrid';
 import { isSolidForActor, Material, packABGR } from '../planet/materials';
+import { getSensorKind } from '../planet/mechanisms';
 import { PlanetId, PlanetInstanceMeta, WorldToScreenFn } from '../planet/planetTypes';
 import { PlanetWorld } from '../planet/planetWorld';
 
@@ -152,8 +153,10 @@ export class ScoutBeacon {
     const s = PlanetWorld.findNearestBox(grid, meta.sensors, this.x, this.y, 28);
     if (s) {
       const pct = Math.round(s.ratio * 100);
-      const txt = `${s.label ?? '感应皿'} ${pct}% (${s.count}/${s.threshold})`;
-      return s.active ? out('感应皿就绪', `✦ ${txt}`) : out(`感应皿 ${pct}%`, txt);
+      const kind = getSensorKind(s);
+      const shortKind = kind === 'water' ? '水感皿' : kind === 'steam' ? '汽压皿' : '感应皿';
+      const txt = `${s.label ?? shortKind} ${pct}% (${s.count}/${s.threshold})`;
+      return s.active ? out(`${shortKind}就绪`, `✦ ${txt}`) : out(`${shortKind} ${pct}%`, txt);
     }
 
     if (meta.planetId === 'hourglass') {

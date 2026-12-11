@@ -85,6 +85,14 @@ function createHourglassMeta(): PlanetInstanceMeta {
       label: '古代补氧晶簇 · 上层回廊',
       canDoze: true,
     },
+    {
+      id: 'vent_hg_secret',
+      x: 568,
+      y: 216,
+      radius: 22,
+      label: '古代补氧晶簇 · 沙下秘室',
+      canDoze: false,
+    },
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -113,6 +121,29 @@ function createHourglassMeta(): PlanetInstanceMeta {
       active: false,
       lastStepBucket: 0,
     },
+    {
+      id: 'hg_hydro_sensor',
+      x: 514,
+      y: 217,
+      w: 27,
+      h: 7,
+      targetMaterials: [Material.WATER],
+      threshold: 80,
+      releaseThreshold: 55,
+      latch: true,
+      label: '沙下水感皿',
+      conduitPoints: [
+        { x: 541, y: 219 },
+        { x: 553, y: 219 },
+        { x: 553, y: 215 },
+      ],
+      gaugeX: 545,
+      gaugeY: 215,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
   ];
 
   const doors: GridDoor[] = [
@@ -134,6 +165,17 @@ function createHourglassMeta(): PlanetInstanceMeta {
       w: 4,
       h: 24,
       sensorIds: ['hg_sand_scale'],
+      logic: 'AND',
+      initialOpen: false,
+      open: false,
+    },
+    {
+      id: 'hg_hydro_gate',
+      x: 552,
+      y: 192,
+      w: 4,
+      h: 24,
+      sensorIds: ['hg_hydro_sensor'],
       logic: 'AND',
       initialOpen: false,
       open: false,
@@ -180,6 +222,14 @@ function createHourglassMeta(): PlanetInstanceMeta {
       y: 108,
       radius: 24,
       title: '先民时间回溯残卷',
+    },
+    {
+      id: 'hg_hollow_seal',
+      kind: 'hg_hollow_seal',
+      x: 588,
+      y: 216,
+      radius: 24,
+      title: '沙下秘室 · 碎空引力碑文',
     },
   ];
 
@@ -255,9 +305,29 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 224, 221, 4, 3, Material.RUIN_STONE);
   fillRect(grid, 264, 221, 4, 3, Material.RUIN_STONE);
   // Lower Hall East Guide Stele Platform (y = 216, stepped smoothly)
-  fillRect(grid, 430, 216, 62, 8, Material.RUIN_STONE);
+  fillRect(grid, 430, 216, 66, 8, Material.RUIN_STONE);
   fillRect(grid, 425, 220, 5, 4, Material.RUIN_STONE);
   fillRect(grid, 420, 222, 5, 2, Material.RUIN_STONE);
+
+  // 4.5 v0.35 Optional Secondary Chamber — Early-Window Sub-Temple Hydro Vault (x = 496..608, y = 160..227)
+  // Situated completely east of Lower Hall & well below Reverse Funnel Tower shortcut gallery (y=108..130)
+  fillRect(grid, 500, 160, 108, 68, Material.RUIN_STONE);
+  fillRect(grid, 500, 185, 52, 31, Material.EMPTY); // Main gallery (31px headroom >= 20px!)
+  // Meltable THIN_ICE entrance curtain in Lower Hall east wall (x = 497..498, y = 192..215 -> 24px tall >= 20px!)
+  fillRect(grid, 496, 192, 4, 24, Material.EMPTY);
+  fillRect(grid, 497, 192, 2, 24, Material.THIN_ICE);
+  // Sealed overhead glacial pocket (x = 514..540, y = 164..179) over THIN_ICE plug (y = 180..184)
+  fillRect(grid, 514, 164, 27, 16, Material.EMPTY);
+  fillRect(grid, 514, 168, 27, 12, Material.WATER); // ~324 water pixels
+  fillRect(grid, 521, 180, 13, 5, Material.THIN_ICE);
+  // Recessed Water Sensor Basin (`hg_hydro_sensor`: x = 514..540, y = 217..223) with smooth 3px walk ledges
+  fillRect(grid, 514, 216, 27, 8, Material.EMPTY);
+  fillRect(grid, 514, 220, 3, 4, Material.RUIN_STONE);
+  fillRect(grid, 538, 220, 3, 4, Material.RUIN_STONE);
+  // Ancient Gate doorway (`hg_hydro_gate`: x = 552..555, y = 192..215 -> 24px headroom!)
+  fillRect(grid, 552, 192, 4, 24, Material.EMPTY);
+  // Inner Alcove (x = 556..604, y = 185..215 -> 49px wide x 31px tall, floor y = 216)
+  fillRect(grid, 556, 185, 49, 31, Material.EMPTY);
 
   // 5. Level 2 — Mid Hall / 中殿 · 分流大厅 (x = 213..496, y = 132..183, headroom 52px!)
   fillRect(grid, 213, 132, 283, 52, Material.EMPTY);
@@ -339,8 +409,8 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 202, 126, 42, 6, Material.RUIN_STONE);
   // Mid Hall West Entry (y = 148..183 -> 36px headroom!)
   fillRect(grid, 196, 148, 32, 36, Material.EMPTY);
-  // Lower Hall West Entry (y = 192..223 -> 32px headroom!)
-  fillRect(grid, 196, 192, 32, 32, Material.EMPTY);
+  // Lower Hall West Entry (y = 192..223 -> 32px headroom; stops at x=223 to preserve vent_hg_lower west step x=224..227!)
+  fillRect(grid, 196, 192, 28, 32, Material.EMPTY);
 
   // Climbable stone terrace steps along the west wall of the shaft (10px wide x 2px thick -> 14px headroom & 21px clear shaft!)
   fillRect(grid, 168, 108, 10, 2, Material.RUIN_STONE);
@@ -708,6 +778,30 @@ function renderHourglassProps(
       : 'rgba(245, 180, 84, 0.35)';
     ctx.fillRect(bx - 18, by - 4, 2, 2);
     ctx.fillRect(bx + 17, by - 4, 2, 2);
+  }
+
+  // 7. v0.35 Sub-Temple Hydro Vault Hollow Gravity Seal Stele (588, 216)
+  const hSeal = worldToScreen(588, 216);
+  if (hSeal.visible) {
+    const sx = Math.round(hSeal.sx);
+    const sy = Math.round(hSeal.sy);
+    const auraR = 14 + Math.sin(animTick * 0.11) * 2;
+    const aura = ctx.createRadialGradient(sx, sy - 8, 1, sx, sy - 8, auraR);
+    aura.addColorStop(0, 'rgba(180, 140, 255, 0.42)');
+    aura.addColorStop(1, 'rgba(130, 86, 210, 0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(sx - auraR, sy - 8 - auraR, auraR * 2, auraR * 2);
+    ctx.fillStyle = '#5c4e72';
+    ctx.fillRect(sx - 5, sy - 15, 10, 15);
+    ctx.fillStyle = '#927fb0';
+    ctx.fillRect(sx - 4, sy - 17, 8, 2);
+    ctx.fillStyle = (animTick & 15) < 8 ? '#e4ccff' : '#b48cff';
+    ctx.fillRect(sx - 1, sy - 13, 3, 1);
+    ctx.fillRect(sx - 2, sy - 12, 1, 3);
+    ctx.fillRect(sx + 2, sy - 12, 1, 3);
+    ctx.fillRect(sx - 1, sy - 9, 3, 1);
+    ctx.fillStyle = '#6ee8ff';
+    ctx.fillRect(sx - 2, sy - 6, 5, 1);
   }
 }
 

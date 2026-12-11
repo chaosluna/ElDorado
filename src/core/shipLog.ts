@@ -30,6 +30,13 @@ export interface TimelineKnowledgeState {
   comet: boolean;
 }
 
+export interface OrreryKnowledgeState {
+  homeworld: boolean;
+  hourglass: boolean;
+  comet: boolean;
+  hollow: boolean;
+}
+
 export interface RegionExplorationSummary {
   region: ClueRegion;
   discovered: number;
@@ -201,7 +208,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
       '冰彗星无自然大气，沿大偏心率椭圆轨道运行。北裂隙被采样枪无法融化的万年玄冰封死；每轮 1:05–2:05 掠过恒星近星点时，炽热辐射将自动融穿玄冰并向中层灌注融水（可在飞船舱内按 C 打盹快进等待窗口）。',
     links: ['comet_core_freq'],
     graphX: 488,
-    graphY: 224,
+    graphY: 218,
   },
   {
     id: 'comet_core_freq',
@@ -215,7 +222,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     keyClue: true,
     frequencyCode: '✦-82',
     graphX: 632,
-    graphY: 214,
+    graphY: 212,
   },
   {
     id: 'echo_core',
@@ -228,10 +235,22 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     links: [],
     keyClue: true,
     graphX: 632,
-    graphY: 292,
+    graphY: 286,
   },
 
-  // ===== Hollow Planet (1 node) =====
+  // ===== Hollow Planet Foreshadowing Side-Quest (4 nodes) =====
+  {
+    id: 'hollow_dormancy_log',
+    region: 'hollow',
+    title: '壁炉星沉沙密室 · 碎空奇点残碑',
+    shortTitle: '奇点休眠录',
+    lockedTitle: '壁炉星地下 · 水感密室',
+    description:
+      '【碎空星伏笔 I】在壁炉星地热腔东侧冰封密室，借喷沙沉水置换抬升水位激活水感皿后觅得先民残碑：“我们在外环碎空星的地核监测到一颗正在休眠的微型引力奇点。它与赫利俄斯的 180 秒脉动同频呼吸，唯有当恒星逼近红巨星极值时，奇点潮汐才会震松碎空星表层的古石桥。”',
+    links: ['orbit_hollow'],
+    graphX: 96,
+    graphY: 372,
+  },
   {
     id: 'orbit_hollow',
     region: 'hollow',
@@ -239,10 +258,34 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '碎空星扫描',
     lockedTitle: '外环轨道 · 裂壳行星',
     description:
-      '地壳内部监测到强引力奇点与灼热岩浆流，悬空古石桥正在随循环时间蚀断。目前奇点引力场尚在沉眠，轨道遥测已记录其外环特征。',
-    links: [],
-    graphX: 345,
-    graphY: 292,
+      '地壳内部监测到强引力奇点与灼热岩浆流，悬空古石桥正在随循环时间蚀断。目前奇点引力场尚在沉眠，轨道遥测已记录其外环特征；三颗旧星的隐秘次生密室中仍散落着先民关于奇点休眠真相的档案。',
+    links: ['hollow_dormancy_log', 'hollow_gravity_seal', 'hollow_tidal_archive'],
+    graphX: 266,
+    graphY: 372,
+  },
+  {
+    id: 'hollow_gravity_seal',
+    region: 'hollow',
+    title: '沙漏星沙下秘室 · 碎空引力碑文',
+    shortTitle: '碎空引力碑',
+    lockedTitle: '沙漏星下殿 · 沙下秘室',
+    description:
+      '【碎空星伏笔 II】在沙漏星早窗下殿东壁融开封冰、引冰水注满水感皿后开启的先民秘室中刻有重力测绘铭文：“碎空星深层遗迹的奇点场可局部反转重力，令砂石与行者倒悬于穹顶。先民曾预留第四枚圆环符文（●），待奇点苏醒之日再启外环航路。”',
+    links: ['orbit_hollow'],
+    graphX: 436,
+    graphY: 372,
+  },
+  {
+    id: 'hollow_tidal_archive',
+    region: 'hollow',
+    title: '冰彗星寒核密室 · 碎空潮汐档案碑',
+    shortTitle: '潮汐档案碑',
+    lockedTitle: '冰彗星地核 · 水汽分流室',
+    description:
+      '【碎空星伏笔 III】在冰彗星地核西壁融冰潜入双薄冰栓分流室，同步引冰水触发水感皿与熔池汽压皿后开启的档案室记载：“奇点休眠并非终结，而是先民用冰彗星寒核回响场为外环争取的最后缓冲。一旦星系潮汐临界，熔蚀古桥将崩塌并敞开直抵奇点圣殿的裂隙。”',
+    links: ['orbit_hollow'],
+    graphX: 612,
+    graphY: 372,
   },
 ];
 
@@ -401,6 +444,32 @@ export class ShipLog {
   }
 
   /**
+   * Knowledge-gated celestial projection flags for the v0.35 Holographic Orrery Time-Scrub.
+   */
+  public getOrreryKnowledge(): OrreryKnowledgeState {
+    return {
+      homeworld: true,
+      hourglass:
+        this.discovered.has('hourglass_surface') ||
+        this.discovered.has('hourglass_hall') ||
+        this.discovered.has('hourglass_freq') ||
+        this.discovered.has('hourglass_tower') ||
+        this.discovered.has('hollow_gravity_seal'),
+      comet:
+        this.discovered.has('comet_surface') ||
+        this.discovered.has('hourglass_freq') ||
+        this.discovered.has('comet_core_freq') ||
+        this.discovered.has('echo_core') ||
+        this.discovered.has('hollow_tidal_archive'),
+      hollow:
+        this.discovered.has('orbit_hollow') ||
+        this.discovered.has('hollow_dormancy_log') ||
+        this.discovered.has('hollow_gravity_seal') ||
+        this.discovered.has('hollow_tidal_archive'),
+    };
+  }
+
+  /**
    * Aggregates discovery completion for a planetary region to drive Space Map badges.
    */
   public getRegionExplorationStatus(region: ClueRegion): RegionExplorationSummary {
@@ -481,7 +550,7 @@ export class ShipLog {
         this.loopCounter = Math.floor(parsed.loopCount);
       }
 
-      if (migrated || parsed.version !== 2) {
+      if (migrated || parsed.version !== 3) {
         this.save();
       }
     } catch {
@@ -492,7 +561,7 @@ export class ShipLog {
   private save(): void {
     try {
       const data: PersistedShipLog = {
-        version: 2,
+        version: 3,
         discovered: Array.from(this.discovered),
         hasLinkedStatue: this.hasLinkedStatueFlag,
         shipUnlocked: this.shipUnlockedFlag,

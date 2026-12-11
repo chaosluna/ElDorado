@@ -89,7 +89,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     {
       id: 'vent_shaft',
       x: 368,
-      y: 182,
+      y: 175,
       radius: 24,
       label: '古代通风口 · 斜井阶台',
       canDoze: true,
@@ -100,6 +100,14 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       y: 217,
       radius: 24,
       label: '古代补氧晶簇 · 地热腔',
+      canDoze: true,
+    },
+    {
+      id: 'vent_hydro_vault',
+      x: 382,
+      y: 217,
+      radius: 22,
+      label: '古代补氧晶簇 · 沉沙密室',
       canDoze: true,
     },
   ];
@@ -128,6 +136,29 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       active: false,
       lastStepBucket: 0,
     },
+    {
+      id: 'hw_hydro_sensor',
+      x: 447,
+      y: 218,
+      w: 28,
+      h: 7,
+      targetMaterials: [Material.WATER],
+      threshold: 48,
+      releaseThreshold: 34,
+      latch: true,
+      label: '沉沙水感皿',
+      conduitPoints: [
+        { x: 475, y: 220 },
+        { x: 481, y: 220 },
+        { x: 481, y: 216 },
+      ],
+      gaugeX: 476,
+      gaugeY: 216,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
   ];
 
   const doors: GridDoor[] = [
@@ -141,6 +172,17 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       logic: 'AND',
       initialOpen: false,
       manualOnly: true,
+      open: false,
+    },
+    {
+      id: 'hw_hydro_gate',
+      x: 480,
+      y: 193,
+      w: 4,
+      h: 24,
+      sensorIds: ['hw_hydro_sensor'],
+      logic: 'AND',
+      initialOpen: false,
       open: false,
     },
   ];
@@ -217,6 +259,14 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       y: 148,
       radius: 24,
       title: '太阳系星图残碑',
+    },
+    {
+      id: 'hw_hollow_tablet',
+      kind: 'hw_hollow_tablet',
+      x: 504,
+      y: 217,
+      radius: 24,
+      title: '沉沙密室 · 碎空奇点残碑',
     },
   ];
 
@@ -367,11 +417,48 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   // Wide open throat into the stele chamber (y = 192..216 -> 25px headroom)
   fillRect(grid, 332, 192, 41, 25, Material.EMPTY);
 
-  // Three well-spaced climbable ancient stone terrace steps on east wall of shaft (18px vertical spacing -> 16px clear headroom!)
+  // Three well-spaced climbable ancient stone terrace steps on east wall of shaft (24px clear headroom below step 1!)
   // Each leaves >= 22px open shaft to the left, effortlessly climbable to the surface!
-  fillRect(grid, 363, 200, 10, 2, Material.RUIN_STONE); // 17px above cavern floor (y=217)
-  fillRect(grid, 363, 182, 10, 2, Material.RUIN_STONE); // 18px above step 1 (16px headroom on step 1; shaft O2 vent sits nearby)
-  fillRect(grid, 363, 164, 10, 2, Material.RUIN_STONE); // 18px above step 2 (16px headroom on step 2; 12px below surface rim)
+  fillRect(grid, 363, 191, 10, 2, Material.RUIN_STONE); // 24px clear headroom above cavern floor (y=193..216)
+  fillRect(grid, 363, 175, 10, 2, Material.RUIN_STONE); // 16px above step 1 (shaft O2 vent sits here)
+  fillRect(grid, 363, 159, 10, 2, Material.RUIN_STONE); // 16px above step 2 (9px below surface rim)
+
+  // 4.5 v0.35 Optional Secondary Chamber — Subterranean Sand-Displacement Hydro Vault (x = 373..524, y = 180..235)
+  // Completely below Observatory floor (y=152..163) with zero interference on prelude/mainline!
+  fillRect(grid, 376, 180, 148, 56, Material.RUIN_STONE); // Protective indestructible shell
+  fillRect(grid, 376, 185, 144, 32, Material.EMPTY); // Main hall & inner vault (32px headroom >= 20px!)
+  // Meltable THIN_ICE entrance curtain in Geothermal Cavern east wall (x = 373..374, y = 194..216 -> 23px tall >= 20px!)
+  fillRect(grid, 373, 194, 2, 23, Material.THIN_ICE);
+  fillRect(grid, 375, 194, 1, 23, Material.EMPTY);
+  // Compact Sand-Displacement Pool (x = 418..443, y = 217..229 -> 26px wide, water sits 1px below weir crest!)
+  // Spraying ~80-95 SAND grains sinks & displaces >=48 WATER cleanly over the weir into hw_hydro_sensor!
+  fillRect(grid, 418, 217, 26, 13, Material.EMPTY);
+  fillRect(grid, 418, 222, 3, 8, Material.RUIN_STONE); // Smooth west swim-out step
+  fillRect(grid, 441, 222, 3, 8, Material.RUIN_STONE); // Smooth east swim-out step
+  for (let y = 219; y <= 229; y++) {
+    for (let x = 418; x <= 443; x++) {
+      if (grid.get(x, y) === Material.EMPTY) grid.set(x, y, Material.WATER);
+    }
+  }
+  // Weir divider stone (x = 444..446, top y = 218 -> 1px lower than west deck y=217 so displaced water spills east!)
+  fillRect(grid, 444, 217, 3, 1, Material.EMPTY);
+  fillRect(grid, 444, 218, 3, 14, Material.RUIN_STONE);
+  // Water Sensor Basin (`hw_hydro_sensor`: x = 447..474, y = 218..224 -> 28x7 recessed dish with smooth 3px walk ledges)
+  fillRect(grid, 447, 217, 28, 8, Material.EMPTY);
+  fillRect(grid, 447, 221, 3, 4, Material.RUIN_STONE);
+  fillRect(grid, 472, 221, 3, 4, Material.RUIN_STONE);
+  // Gate lintel above `hw_hydro_gate` (x = 480..483, y = 185..192; doorway y = 193..216 -> 24px headroom!)
+  fillRect(grid, 480, 185, 4, 8, Material.RUIN_STONE);
+  // Generous local golden sand mound inside chamber (~220 grains at x=392..412, kept clear of vent_hydro_vault at x=382!)
+  for (let y = 200; y < 217; y++) {
+    const p = (y - 200) / 17;
+    const hw = Math.round(3 + p * 7);
+    for (let x = 402 - hw; x <= 402 + hw; x++) {
+      if (x >= 390 && x <= 412 && grid.get(x, y) === Material.EMPTY) {
+        grid.set(x, y, Material.SAND);
+      }
+    }
+  }
 
   // Diggable golden sand drift partially plugging the lower cave throat (~180 grains, easy to clear)
   for (let y = 202; y < 217; y++) {
@@ -750,6 +837,31 @@ function renderHomeworldProps(
     ctx.fillRect(mx - 3, my - 10, 1, 1);
     ctx.fillRect(mx + 2, my - 11, 1, 1);
     ctx.fillRect(mx + 1, my - 7, 1, 1);
+  }
+
+  // v0.35 Subterranean Hollow Singularity Tablet inside Hydro Vault (504, 217)
+  const hTab = worldToScreen(504, 217);
+  if (hTab.visible) {
+    const hx = Math.round(hTab.sx);
+    const hy = Math.round(hTab.sy);
+    const auraR = 14 + Math.sin(animTick * 0.11) * 2;
+    const aura = ctx.createRadialGradient(hx, hy - 8, 1, hx, hy - 8, auraR);
+    aura.addColorStop(0, 'rgba(180, 140, 255, 0.42)');
+    aura.addColorStop(1, 'rgba(110, 80, 210, 0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(hx - auraR, hy - 8 - auraR, auraR * 2, auraR * 2);
+    ctx.fillStyle = '#4f466e';
+    ctx.fillRect(hx - 5, hy - 15, 10, 15);
+    ctx.fillStyle = '#8b74b8';
+    ctx.fillRect(hx - 4, hy - 17, 8, 2);
+    // Violet ● singularity foreshadowing ring glyph
+    ctx.fillStyle = (animTick & 15) < 8 ? '#dfc4ff' : '#a97fff';
+    ctx.fillRect(hx - 1, hy - 13, 3, 1);
+    ctx.fillRect(hx - 2, hy - 12, 1, 3);
+    ctx.fillRect(hx + 2, hy - 12, 1, 3);
+    ctx.fillRect(hx - 1, hy - 9, 3, 1);
+    ctx.fillStyle = '#70e2ff';
+    ctx.fillRect(hx - 2, hy - 6, 5, 1);
   }
 }
 

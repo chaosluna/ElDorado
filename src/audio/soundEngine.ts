@@ -1,18 +1,43 @@
+import { ResonanceCode } from '../core/types';
+
 const MUTE_STORAGE_KEY = 'eldorado_audio_muted';
+
+interface SteamLoopNodes {
+  src: AudioBufferSourceNode;
+  bp: BiquadFilterNode;
+  gain: GainNode;
+}
+
+interface ThermalLoopNodes {
+  osc: OscillatorNode;
+  lfo: OscillatorNode;
+  lfoGain: GainNode;
+  filter: BiquadFilterNode;
+  gain: GainNode;
+}
+
+interface TensionLoopNodes {
+  oscA: OscillatorNode;
+  oscB: OscillatorNode;
+  filter: BiquadFilterNode;
+  gain: GainNode;
+}
 
 /**
  * Zero-asset procedural Web Audio API synthesizer for ElDorado.
  * Strictly obeys browser Autoplay policy (unlocks lazily on first user gesture),
- * rate-limits granular SFX to prevent harsh stacking, and persists mute state.
+ * rate-limits granular SFX to prevent harsh stacking, persists mute state,
+ * and cleanly ramps/stops/disconnects all continuous nodes across lifecycle transitions.
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
-  // Continuous smooth steam updraft loop nodes
-  private steamGain: GainNode | null = null;
-  private steamRunning = false;
+  // Continuous ambient/loop nodes (strictly tracked for leak-free stop + disconnect)
+  private steamLoop: SteamLoopNodes | null = null;
+  private thermalLoop: ThermalLoopNodes | null = null;
+  private tensionLoop: TensionLoopNodes | null = null;
 
   // Active ending symphony nodes (cleanly stopped on exit or mute)
   private endingNodes: AudioNode[] = [];
@@ -20,20 +45,30 @@ export class SoundEngine {
 
   private muted = false;
   private unlocked = false;
+  private pageHidden = false;
 
   // Rate-limiting timestamps (ms)
   private lastVacuumMs = 0;
   private lastSprayMs = 0;
   private lastMeltMs = 0;
   private lastBoilMs = 0;
+  private lastChordMs = 0;
+  private lastHoverChordMs = 0;
+  private lastHoverChordCode: ResonanceCode | null = null;
 
   constructor() {
     this.muted = this.loadMuteState();
+    this.pageHidden = typeof document !== 'undefined' && document.hidden;
     this.bindAutoplayUnlock();
+    this.bindVisibilityLifecycle();
   }
 
   public get isMuted(): boolean {
     return this.muted;
+  }
+
+  public get activeContinuousCount(): number {
+    return (this.steamLoop ? 1 : 0) + (this.thermalLoop ? 1 : 0) + (this.tensionLoop ? 1 : 0);
   }
 
   public toggleMute(): boolean {
@@ -43,13 +78,113 @@ export class SoundEngine {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.02);
     }
     if (this.muted) {
-      this.stopEndingSymphony();
+      this.stopAllContinuous();
     }
     if (!this.muted) {
       this.ensureContext();
       this.playUiClick(true);
     }
     return this.muted;
+  }
+
+  public stopAllContinuous(): void {
+    this.disposeSteamLoop();
+    this.disposeThermalLoop();
+    this.disposeTensionLoop();
+    this.stopEndingSymphony();
+  }
+
+  private bindVisibilityLifecycle(): void {
+    if (typeof document === 'undefined') return;
+    document.addEventListener('visibilitychange', () => {
+      this.pageHidden = document.hidden;
+      if (this.pageHidden) {
+        this.stopAllContinuous();
+        if (this.ctx && this.ctx.state === 'running') {
+          this.ctx.suspend().catch(() => {});
+        }
+      } else if (!this.muted && this.ctx && this.ctx.state === 'suspended' && this.unlocked) {
+        this.ctx.resume().catch(() => {});
+      }
+    });
+  }
+
+  private fadeAndDispose(
+    gain: GainNode,
+    stoppables: Array<OscillatorNode | AudioBufferSourceNode>,
+    disconnectables: AudioNode[]
+  ): void {
+    const ctx = this.ctx;
+    if (ctx && ctx.state === 'running') {
+      const now = ctx.currentTime;
+      try {
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+      } catch {
+        // Ignore ramp edge cases
+      }
+      for (const s of stoppables) {
+        try {
+          s.stop(now + 0.085);
+        } catch {
+          // Already stopped
+        }
+      }
+      window.setTimeout(() => {
+        for (const n of disconnectables) {
+          try {
+            n.disconnect();
+          } catch {
+            // Already disconnected
+          }
+        }
+      }, 120);
+      return;
+    }
+    for (const s of stoppables) {
+      try {
+        s.stop();
+      } catch {
+        // Ignore
+      }
+    }
+    for (const n of disconnectables) {
+      try {
+        n.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private disposeSteamLoop(): void {
+    const loop = this.steamLoop;
+    if (!loop) return;
+    this.steamLoop = null;
+    this.fadeAndDispose(loop.gain, [loop.src], [loop.src, loop.bp, loop.gain]);
+  }
+
+  private disposeThermalLoop(): void {
+    const loop = this.thermalLoop;
+    if (!loop) return;
+    this.thermalLoop = null;
+    this.fadeAndDispose(
+      loop.gain,
+      [loop.osc, loop.lfo],
+      [loop.osc, loop.lfo, loop.lfoGain, loop.filter, loop.gain]
+    );
+  }
+
+  private disposeTensionLoop(): void {
+    const loop = this.tensionLoop;
+    if (!loop) return;
+    this.tensionLoop = null;
+    this.fadeAndDispose(
+      loop.gain,
+      [loop.oscA, loop.oscB],
+      [loop.oscA, loop.oscB, loop.filter, loop.gain]
+    );
   }
 
   private bindAutoplayUnlock(): void {
@@ -67,7 +202,7 @@ export class SoundEngine {
   }
 
   private ensureContext(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || this.pageHidden) return null;
     if (!this.ctx) {
       try {
         const AudioCtx =
@@ -240,17 +375,15 @@ export class SoundEngine {
 
   /** Smooth continuous wind whoosh while astronaut rides a SteamUpdraft column */
   public setSteamUpdraftActive(active: boolean): void {
-    if (this.muted || !active) {
-      if (this.steamGain && this.ctx) {
-        this.steamGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08);
-      }
+    if (this.muted || this.pageHidden || !active) {
+      this.disposeSteamLoop();
       return;
     }
 
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain || !this.noiseBuffer) return;
 
-    if (!this.steamRunning) {
+    if (!this.steamLoop) {
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
       src.loop = true;
@@ -261,45 +394,206 @@ export class SoundEngine {
       bp.Q.value = 1.8;
 
       const gain = ctx.createGain();
-      gain.gain.value = 0.0001;
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
 
       src.connect(bp);
       bp.connect(gain);
       gain.connect(this.masterGain);
       src.start();
 
-      this.steamGain = gain;
-      this.steamRunning = true;
+      this.steamLoop = { src, bp, gain };
     }
 
-    if (this.steamGain) {
-      this.steamGain.gain.setTargetAtTime(0.18, ctx.currentTime, 0.07);
-    }
+    this.steamLoop.gain.gain.setTargetAtTime(0.18, ctx.currentTime, 0.07);
   }
 
-  /** Stepped pentatonic chime as a PixelSensorRegion charges up (ratio 0..1) */
-  public playSensorProgress(ratio: number): void {
+  /** Low-frequency pulsing thermal ambient bed when Ice Comet approaches/enters perihelion heat zone */
+  public setCometThermalAmbient(intensity: number): void {
+    const clamped = Math.max(0, Math.min(1, intensity));
+    if (this.muted || this.pageHidden || clamped <= 0.02) {
+      this.disposeThermalLoop();
+      return;
+    }
+
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
-    const scale = [392, 440, 523.25, 587.33, 659.25, 783.99];
+    if (!this.thermalLoop) {
+      const t = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(58, t);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(190, t);
+      filter.Q.value = 1.6;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(1.2, t);
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.setValueAtTime(18, t);
+
+      lfo.connect(lfoGain);
+      lfoGain.connect(filter.frequency);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc.start(t);
+      lfo.start(t);
+      this.thermalLoop = { osc, lfo, lfoGain, filter, gain };
+    }
+
+    const t = ctx.currentTime;
+    this.thermalLoop.osc.frequency.setTargetAtTime(56 + clamped * 16, t, 0.15);
+    this.thermalLoop.filter.frequency.setTargetAtTime(170 + clamped * 190, t, 0.15);
+    this.thermalLoop.lfo.frequency.setTargetAtTime(1.0 + clamped * 1.4, t, 0.2);
+    this.thermalLoop.gain.gain.setTargetAtTime(0.015 + clamped * 0.075, t, 0.16);
+  }
+
+  /** Dual-scale harmonic tension pad during final 150s-180s Red Giant phase (bridges seamlessly to 2:49 alarm) */
+  public setLoopTensionPad(intensity: number): void {
+    const clamped = Math.max(0, Math.min(1, intensity));
+    if (this.muted || this.pageHidden || clamped <= 0.01) {
+      this.disposeTensionLoop();
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    if (!this.tensionLoop) {
+      const t = ctx.currentTime;
+      const oscA = ctx.createOscillator();
+      oscA.type = 'sine';
+      oscA.frequency.setValueAtTime(146.83, t); // D3
+
+      const oscB = ctx.createOscillator();
+      oscB.type = 'triangle';
+      oscB.frequency.setValueAtTime(155.56, t); // Eb3 (tense minor second / dual-scale suspense)
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(240, t);
+      filter.Q.value = 1.2;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+
+      oscA.connect(filter);
+      oscB.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+
+      oscA.start(t);
+      oscB.start(t);
+      this.tensionLoop = { oscA, oscB, filter, gain };
+    }
+
+    const t = ctx.currentTime;
+    // Slowly bend second scale upward toward F3/A3 shimmer as collapse nears
+    this.tensionLoop.oscB.frequency.setTargetAtTime(155.56 + clamped * 19.05, t, 0.25);
+    this.tensionLoop.filter.frequency.setTargetAtTime(240 + clamped * 680, t, 0.25);
+    this.tensionLoop.gain.gain.setTargetAtTime(0.012 + clamped * 0.075, t, 0.22);
+  }
+
+  /** Distinct 3-interval resonance chord preview for unlocked ▲-04, ◆-19, ✦-82 runes (with hover throttling) */
+  public playFrequencyChord(code: ResonanceCode, isHover = false): void {
+    const nowMs = performance.now();
+    if (isHover) {
+      if (nowMs - this.lastHoverChordMs < 280) return;
+      if (code === this.lastHoverChordCode && nowMs - this.lastHoverChordMs < 550) return;
+      this.lastHoverChordMs = nowMs;
+      this.lastHoverChordCode = code;
+    } else {
+      if (nowMs - this.lastChordMs < 110) return;
+      this.lastChordMs = nowMs;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const chordMap: Record<ResonanceCode, { notes: [number, number, number]; wave: OscillatorType }> = {
+      '▲-04': { notes: [220.0, 277.18, 329.63], wave: 'triangle' }, // Flame Vein: warm A-major triad
+      '◆-19': { notes: [293.66, 392.0, 440.0], wave: 'triangle' }, // Quicksand: golden D-sus4 triad
+      '✦-82': { notes: [523.25, 659.25, 783.99], wave: 'sine' }, // Frost Orbit: crystalline C5 triad
+    };
+    const spec = chordMap[code];
+    const t0 = ctx.currentTime;
+    const peak = isHover ? 0.075 : 0.13;
+    const dur = isHover ? 0.36 : 0.56;
+
+    spec.notes.forEach((freq, idx) => {
+      const start = t0 + idx * (isHover ? 0.032 : 0.045);
+      const osc = ctx.createOscillator();
+      osc.type = idx === 2 ? 'sine' : spec.wave;
+      osc.frequency.setValueAtTime(freq, start);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.linearRampToValueAtTime(peak * (1 - idx * 0.12), start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      osc.start(start);
+      osc.stop(start + dur + 0.03);
+    });
+  }
+
+  /** Stepped pentatonic chime as a PixelSensorRegion charges up (ratio 0..1) */
+  public playSensorProgress(ratio: number, kind: 'sand' | 'water' | 'steam' = 'sand'): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const scale =
+      kind === 'water'
+        ? [440, 493.88, 587.33, 659.25, 783.99, 880]
+        : kind === 'steam'
+          ? [523.25, 587.33, 698.46, 783.99, 932.33, 1046.5]
+          : [392, 440, 523.25, 587.33, 659.25, 783.99];
     const idx = Math.min(scale.length - 1, Math.max(0, Math.floor(ratio * 5)));
     const freq = scale[idx];
 
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, t);
+    osc.type = kind === 'sand' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(kind === 'water' ? freq * 0.92 : freq, t);
+    if (kind === 'water') {
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.08, t + 0.09);
+    }
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.001, t);
-    gain.gain.linearRampToValueAtTime(0.16, t + 0.015);
+    gain.gain.linearRampToValueAtTime(kind === 'steam' ? 0.13 : 0.16, t + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
 
     osc.connect(gain);
     gain.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + 0.26);
+
+    if (kind === 'steam' && this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1400 + ratio * 900, t);
+      bp.Q.value = 2.6;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.001, t);
+      ng.gain.linearRampToValueAtTime(0.06, t + 0.02);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.masterGain);
+      src.start(t, Math.random() * 0.5, 0.18);
+    }
   }
 
   /** Deep ancient harmonic resonance when a GridDoor opens or closes */

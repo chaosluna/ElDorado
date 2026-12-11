@@ -1,22 +1,29 @@
 import { CellularGrid } from './cellularGrid';
 import { Material } from './materials';
-import { GridDoor, PixelSensorRegion, WorldToScreenFn } from './planetTypes';
+import { GridDoor, PixelSensorRegion, SensorMediumKind, WorldToScreenFn } from './planetTypes';
 
 export interface MechanismEvents {
-  sensorProgressed: Array<{ sensor: PixelSensorRegion; ratio: number }>;
-  sensorActivated: PixelSensorRegion[];
+  sensorProgressed: Array<{ sensor: PixelSensorRegion; ratio: number; kind: SensorMediumKind }>;
+  sensorActivated: Array<{ sensor: PixelSensorRegion; kind: SensorMediumKind }>;
   doorsToggled: Array<{ door: GridDoor; open: boolean }>;
 }
 
+export function getSensorKind(sensor: PixelSensorRegion): SensorMediumKind {
+  if (sensor.targetMaterials.includes(Material.STEAM)) return 'steam';
+  if (sensor.targetMaterials.includes(Material.WATER)) return 'water';
+  return 'sand';
+}
+
 /**
- * Evaluates all PixelSensorRegions and updates linked GridDoors.
- * Designed to run every 6 ticks (10Hz) during live play or immediately after time-slice injection.
+ * Evaluates all PixelSensorRegions (including hysteresis & transient-medium hold buffers) and updates linked GridDoors.
+ * Designed to run every 6 ticks (10Hz, dtSec = 0.1) during live play or immediately after time-slice injection.
  */
 export function evaluateMechanisms(
   grid: CellularGrid,
   sensors: PixelSensorRegion[],
   doors: GridDoor[],
-  emitEvents = true
+  emitEvents = true,
+  dtSec = 0.1
 ): MechanismEvents {
   const events: MechanismEvents = {
     sensorProgressed: [],
@@ -55,25 +62,43 @@ export function evaluateMechanisms(
 
     s.count = count;
     const prevActive = s.active;
+    const kind = getSensorKind(s);
+    const holdMax = s.holdSeconds ?? 0;
 
     if (s.latch && prevActive) {
       s.ratio = 1;
+      s.holdTimer = 0;
     } else {
-      s.ratio = Math.min(1, count / Math.max(1, s.threshold));
+      const rawRatio = Math.min(1, count / Math.max(1, s.threshold));
       if (!prevActive && count >= s.threshold) {
         s.active = true;
-      } else if (prevActive && !s.latch && count < s.releaseThreshold) {
-        s.active = false;
+        s.holdTimer = holdMax;
+      } else if (prevActive && !s.latch) {
+        if (count >= s.releaseThreshold) {
+          s.holdTimer = holdMax;
+        } else if ((s.holdTimer ?? 0) > 0) {
+          s.holdTimer = Math.max(0, (s.holdTimer ?? 0) - dtSec);
+          if (s.holdTimer <= 0) {
+            s.active = false;
+          }
+        } else {
+          s.active = false;
+        }
+      }
+      if (s.active && holdMax > 0 && (s.holdTimer ?? 0) > 0 && count < s.threshold) {
+        s.ratio = Math.max(rawRatio, Math.min(1, (s.holdTimer ?? 0) / holdMax));
+      } else {
+        s.ratio = s.active ? Math.max(rawRatio, 1) : rawRatio;
       }
     }
 
     const bucket = Math.floor(s.ratio * 5);
     if (emitEvents) {
       if (bucket > s.lastStepBucket && bucket < 5) {
-        events.sensorProgressed.push({ sensor: s, ratio: s.ratio });
+        events.sensorProgressed.push({ sensor: s, ratio: s.ratio, kind });
       }
       if (!prevActive && s.active) {
-        events.sensorActivated.push(s);
+        events.sensorActivated.push({ sensor: s, kind });
       }
     }
     s.lastStepBucket = bucket;
@@ -143,15 +168,31 @@ export function renderMechanisms(
 ): void {
   // 1. Conduit traces & 5-bar energy meters for each PixelSensorRegion
   for (const s of sensors) {
+    const kind = getSensorKind(s);
+    const isWater = kind === 'water';
+    const isSteam = kind === 'steam';
+
     // Draw ancient energy conduit polyline from sensor to target door/lamp
     if (s.conduitPoints && s.conduitPoints.length >= 2) {
       ctx.save();
       const pulse = 0.5 + 0.5 * Math.sin(animTick * 0.14);
-      const baseColor = s.active
-        ? `rgba(110, 248, 255, ${(0.78 + pulse * 0.22).toFixed(2)})`
-        : s.ratio > 0.05
-          ? `rgba(245, 200, 96, ${(0.45 + s.ratio * 0.45).toFixed(2)})`
-          : `rgba(128, 96, 184, ${(0.32 + pulse * 0.2).toFixed(2)})`;
+      const baseColor = isWater
+        ? s.active
+          ? `rgba(74, 214, 255, ${(0.8 + pulse * 0.2).toFixed(2)})`
+          : s.ratio > 0.05
+            ? `rgba(56, 178, 245, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
+            : `rgba(58, 126, 186, ${(0.34 + pulse * 0.2).toFixed(2)})`
+        : isSteam
+          ? s.active
+            ? `rgba(232, 246, 255, ${(0.82 + pulse * 0.18).toFixed(2)})`
+            : s.ratio > 0.05
+              ? `rgba(196, 224, 246, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
+              : `rgba(146, 170, 198, ${(0.34 + pulse * 0.2).toFixed(2)})`
+          : s.active
+            ? `rgba(110, 248, 255, ${(0.78 + pulse * 0.22).toFixed(2)})`
+            : s.ratio > 0.05
+              ? `rgba(245, 200, 96, ${(0.45 + s.ratio * 0.45).toFixed(2)})`
+              : `rgba(128, 96, 184, ${(0.32 + pulse * 0.2).toFixed(2)})`;
 
       ctx.strokeStyle = baseColor;
       ctx.lineWidth = 1;
@@ -181,14 +222,24 @@ export function renderMechanisms(
         const by = p0.y + (p1.y - p0.y) * segT;
         const bp = worldToScreen(bx, by);
         if (bp.visible) {
-          ctx.fillStyle = s.active ? '#c8ffff' : '#ffe394';
+          ctx.fillStyle = isWater
+            ? s.active
+              ? '#9cf0ff'
+              : '#4ec6ff'
+            : isSteam
+              ? s.active
+                ? '#ffffff'
+                : '#d8ecff'
+              : s.active
+                ? '#c8ffff'
+                : '#ffe394';
           ctx.fillRect(Math.round(bp.sx) - 1, Math.round(bp.sy) - 1, 2, 2);
         }
       }
       ctx.restore();
     }
 
-    // Draw sensor basin corner rune markers so players immediately recognize interactive dishes
+    // Draw sensor basin corner rune markers so players immediately recognize sand vs water vs steam dishes
     const tl = worldToScreen(s.x, s.y);
     const br = worldToScreen(s.x + s.w, s.y + s.h);
     if (tl.visible || br.visible) {
@@ -196,11 +247,23 @@ export function renderMechanisms(
       const ry = Math.round(tl.sy);
       const rw = Math.round(br.sx - tl.sx);
       const rh = Math.round(br.sy - tl.sy);
-      const trimColor = s.active
-        ? '#7efcff'
-        : s.ratio > 0.08
-          ? '#ffd86b'
-          : 'rgba(130, 178, 226, 0.55)';
+      const trimColor = isWater
+        ? s.active
+          ? '#6ee8ff'
+          : s.ratio > 0.08
+            ? '#3cb8ff'
+            : 'rgba(66, 174, 236, 0.72)'
+        : isSteam
+          ? s.active
+            ? '#f0faff'
+            : s.ratio > 0.08
+              ? '#cfe6fa'
+              : 'rgba(196, 222, 242, 0.65)'
+          : s.active
+            ? '#7efcff'
+            : s.ratio > 0.08
+              ? '#ffd86b'
+              : 'rgba(130, 178, 226, 0.55)';
       ctx.fillStyle = trimColor;
       // Basin top rim corners
       ctx.fillRect(rx - 1, ry - 1, 3, 1);
@@ -208,6 +271,19 @@ export function renderMechanisms(
       // Basin bottom corners
       ctx.fillRect(rx - 1, ry + rh, 3, 1);
       ctx.fillRect(rx + rw - 2, ry + rh, 3, 1);
+
+      if (isWater) {
+        // Dedicated cyan-blue hydro energy groove along basin bottom rim
+        ctx.fillStyle = s.active ? 'rgba(92, 232, 255, 0.85)' : 'rgba(54, 172, 240, 0.5)';
+        ctx.fillRect(rx + 2, ry + rh, Math.max(2, rw - 4), 1);
+      } else if (isSteam) {
+        // Dedicated mist-white dashed vapor intake frame for overhead steam pressure chambers
+        ctx.strokeStyle = s.active ? 'rgba(235, 248, 255, 0.78)' : 'rgba(186, 214, 236, 0.44)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(2, rw - 1), Math.max(2, rh - 1));
+        ctx.setLineDash([]);
+      }
     }
 
     // Draw crisp 5-segment energy gauge beside sensor
@@ -218,20 +294,38 @@ export function renderMechanisms(
       const gx = Math.round(gp.sx);
       const gy = Math.round(gp.sy);
       // Stone housing
-      ctx.fillStyle = '#24304a';
+      ctx.fillStyle = isWater ? '#183048' : isSteam ? '#2c384a' : '#24304a';
       ctx.fillRect(gx - 1, gy - 16, 4, 16);
 
       const litBars = s.active ? 5 : Math.min(4, Math.floor(s.ratio * 5));
       for (let b = 0; b < 5; b++) {
         const by = gy - 3 - b * 3;
         if (b < litBars) {
-          ctx.fillStyle = s.active
-            ? (animTick & 15) < 8
-              ? '#8cfcff'
-              : '#4be3e8'
-            : b >= 3
-              ? '#ffd86b'
-              : '#5ee6e6';
+          if (isWater) {
+            ctx.fillStyle = s.active
+              ? (animTick & 15) < 8
+                ? '#8ef2ff'
+                : '#3ac6ff'
+              : b >= 3
+                ? '#62dcff'
+                : '#2c9ee8';
+          } else if (isSteam) {
+            ctx.fillStyle = s.active
+              ? (animTick & 15) < 8
+                ? '#ffffff'
+                : '#cbe4f8'
+              : b >= 3
+                ? '#e0f2ff'
+                : '#a4c4de';
+          } else {
+            ctx.fillStyle = s.active
+              ? (animTick & 15) < 8
+                ? '#8cfcff'
+                : '#4be3e8'
+              : b >= 3
+                ? '#ffd86b'
+                : '#5ee6e6';
+          }
         } else {
           ctx.fillStyle = '#3b4a69';
         }

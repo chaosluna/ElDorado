@@ -12,6 +12,7 @@ import { PlanetWorld, VIEW_H, VIEW_W } from './planet/planetWorld';
 import { EndingScene } from './space/endingScene';
 import {
   COMET_MELT_HEAT_THRESHOLD,
+  OrreryPreviewState,
   PlanetBeaconBadge,
   PlanetBody,
   PlanetExploreBadgeMap,
@@ -76,6 +77,7 @@ class ElDoradoGame {
   private microTelemetryState: MicroTelemetryUIState | null = null;
   private touchTelemetryFadeTimer = 0;
   private wasTouchRightActive = false;
+  private orreryScrubSec: number | null = null;
 
   private accumulator = 0;
   private lastTime = 0;
@@ -132,7 +134,10 @@ class ElDoradoGame {
         if (this.keypad.isOpen) this.keypad.close();
         else if (this.endgameConsole.isOpen) this.endgameConsole.close();
         else if (this.logModal.isOpen) this.logModal.close();
-        else if (this.state.mode === 'SPACE' && this.lockedPlanetId) {
+        else if (this.orreryScrubSec !== null) {
+          this.orreryScrubSec = null;
+          this.hud.showToast('已退出星象推演，恢复实时循环时刻');
+        } else if (this.state.mode === 'SPACE' && this.lockedPlanetId) {
           this.lockedPlanetId = null;
           this.hud.showToast('已取消天体目标锁定');
         } else {
@@ -166,13 +171,21 @@ class ElDoradoGame {
         if (this.keypad.isOpen) this.keypad.close();
         if (this.endgameConsole.isOpen) this.endgameConsole.close();
         if (this.logModal.isOpen) this.logModal.close();
+        this.orreryScrubSec = null;
         this.resetInputAndTouches();
-        this.sound.setSteamUpdraftActive(false);
+        this.sound.stopAllContinuous();
         this.state.triggerManualReset();
       },
       onInteractClick: () => this.input.triggerInteract(),
       onSecondaryClick: () => this.input.triggerDoze(),
       onRecallBeacon: () => this.recallBeacon(true),
+      onScrubTimeline: (sec) => {
+        if (this.state.mode !== 'SPACE' || this.state.loop.phase !== 'ACTIVE') {
+          this.orreryScrubSec = null;
+          return;
+        }
+        this.orreryScrubSec = sec;
+      },
     });
 
     this.keypad = new KeypadModal(this.uiRoot, {
@@ -204,7 +217,8 @@ class ElDoradoGame {
       onSuccess: () => {
         this.resetInputAndTouches();
         this.hud.hideDialogue();
-        this.sound.setSteamUpdraftActive(false);
+        this.orreryScrubSec = null;
+        this.sound.stopAllContinuous();
         this.log.discover('echo_core');
         this.state.triggerEnding();
         if (this.state.ending) {
@@ -218,6 +232,9 @@ class ElDoradoGame {
       },
       onTone: () => {
         this.sound.playUiClick(true);
+      },
+      onPreviewFrequency: (code, isHover) => {
+        this.sound.playFrequencyChord(code, isHover);
       },
       onClose: () => {
         this.resetInputAndTouches();
@@ -243,14 +260,24 @@ class ElDoradoGame {
       },
     });
 
-    this.logModal = new LogModal(this.uiRoot, this.log, () => {
-      this.resetInputAndTouches();
-      this.sound.stopEndingSymphony();
-      this.sound.setSteamUpdraftActive(false);
-      this.endingOverlay.hide();
-      this.state.hardResetAll();
-      this.hud.showToast('存档已清空，重新开始母星引导阶段');
-    });
+    this.logModal = new LogModal(
+      this.uiRoot,
+      this.log,
+      () => {
+        this.orreryScrubSec = null;
+        this.resetInputAndTouches();
+        this.sound.stopAllContinuous();
+        this.endingOverlay.hide();
+        this.state.hardResetAll();
+        this.hud.showToast('存档已清空，重新开始母星引导阶段');
+      },
+      {
+        solar: this.solar,
+        getLiveElapsed: () => this.state.loop.elapsed,
+        getBeaconPlanetId: () => (this.beacon.active ? this.beacon.planetId : null),
+        onPreviewFrequency: (code, isHover) => this.sound.playFrequencyChord(code, isHover),
+      }
+    );
 
     this.touchUI = new TouchControlsUI(this.uiRoot, this.input);
     document.body.classList.toggle('touch-active', this.input.isTouchDevice);
@@ -358,7 +385,9 @@ class ElDoradoGame {
   }
 
   private handleWorldReset(): void {
-    this.sound.setSteamUpdraftActive(false);
+    this.sound.stopAllContinuous();
+    this.orreryScrubSec = null;
+    this.logModal.clearScrub();
     this.planet.resetForNewLoop();
     this.astronaut.reset(this.planet.meta.spawnX, this.planet.meta.spawnY);
     this.gun.reset();
@@ -392,8 +421,10 @@ class ElDoradoGame {
 
   private handleWorldSwap(target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId): void {
     this.hud.hideDialogue();
+    this.orreryScrubSec = null;
     this.resetInputAndTouches();
     this.sound.setSteamUpdraftActive(false);
+    this.sound.setCometThermalAmbient(0);
     this.gun.clearAirborneOnPlanetSwap();
     this.clearMicroTelemetry();
     this.activeOxygenVent = null;
@@ -495,10 +526,44 @@ class ElDoradoGame {
     // Trigger Supernova audio boom upon entering SUPERNOVA
     if (this.state.mode === 'SUPERNOVA' && !this.supernovaBoomPlayed) {
       this.supernovaBoomPlayed = true;
-      this.sound.setSteamUpdraftActive(false);
+      this.orreryScrubSec = null;
+      this.logModal.clearScrub();
+      this.sound.stopAllContinuous();
       this.sound.playSupernovaBoom();
     } else if (prevMode === 'SUPERNOVA' && this.state.mode !== 'SUPERNOVA') {
       this.supernovaBoomPlayed = false;
+    }
+
+    // Dynamic 180s soundscape: 150s-180s Red Giant tension pad + Ice Comet perihelion thermal pulse
+    if (
+      modalOpen ||
+      this.state.loop.phase !== 'ACTIVE' ||
+      this.state.mode === 'SUPERNOVA' ||
+      this.state.mode === 'TRANSITION'
+    ) {
+      this.sound.setLoopTensionPad(0);
+      this.sound.setCometThermalAmbient(0);
+    } else {
+      const elapsed = this.state.loop.elapsed;
+      const tension = elapsed >= 150 ? Math.min(1, (elapsed - 150) / 20) : 0;
+      this.sound.setLoopTensionPad(tension);
+
+      let thermalIntensity = 0;
+      const cometHeat = this.solar.getPlanetAmbientHeat('comet');
+      if (this.state.mode === 'PLANET' && this.planet.planetId === 'comet') {
+        if (cometHeat >= 0.42) {
+          thermalIntensity = Math.min(1, (cometHeat - 0.42) / 0.46);
+        }
+      } else if (this.state.mode === 'SPACE' && cometHeat >= 0.5) {
+        const comet = this.solar.getPlanetById('comet');
+        if (comet) {
+          const dist = Math.hypot(comet.x - this.ship.x, comet.y - this.ship.y);
+          if (dist < 120) {
+            thermalIntensity = Math.min(1, (1 - dist / 120) * cometHeat * 0.85);
+          }
+        }
+      }
+      this.sound.setCometThermalAmbient(thermalIntensity);
     }
 
     // Final 30s Supernova countdown prelude pulse
@@ -736,10 +801,11 @@ class ElDoradoGame {
 
     if (mechEvents) {
       for (const p of mechEvents.sensorProgressed) {
-        this.sound.playSensorProgress(p.ratio);
+        this.sound.playSensorProgress(p.ratio, p.kind);
       }
-      for (const s of mechEvents.sensorActivated) {
-        this.sound.playSensorProgress(1);
+      for (const act of mechEvents.sensorActivated) {
+        this.sound.playSensorProgress(1, act.kind);
+        const s = act.sensor;
         if (s.id === 'obs_sand_lamp') {
           this.sound.playClueChime(false);
           this.hud.showToast(
@@ -747,6 +813,14 @@ class ElDoradoGame {
           );
         } else if (s.id === 'hg_sand_scale') {
           this.hud.showToast('✦ 左秤压重感应皿已充能满格！上殿古代光门已开启！');
+        } else if (s.id === 'hw_hydro_sensor') {
+          this.hud.showToast('✦ 沉沙水感皿蓄水达标！深层隐藏密室光门已开启！');
+        } else if (s.id === 'comet_hydro_sensor') {
+          this.hud.showToast('✦ 寒核水感皿蓄水达标！再激活汽压皿即可开启双联光门');
+        } else if (s.id === 'comet_steam_sensor') {
+          this.hud.showToast('✦ 寒核汽压皿稳压达标！');
+        } else if (s.id === 'hg_hydro_sensor') {
+          this.hud.showToast('✦ 沙下水感皿蓄水达标！沙下秘室光门已开启！');
         }
       }
       for (const d of mechEvents.doorsToggled) {
@@ -949,6 +1023,8 @@ class ElDoradoGame {
       this.hud.showToast('时间静止中，激活观测站记忆雕像开启时间循环后可打盹快进');
       return;
     }
+    this.orreryScrubSec = null;
+    this.logModal.clearScrub();
 
     const advanced = this.state.loop.fastForward(30);
     if (advanced <= 0) {
@@ -1174,6 +1250,30 @@ class ElDoradoGame {
         this.sound.playUiClick(true);
         this.endgameConsole.open();
         break;
+
+      case 'hw_hollow_tablet':
+        this.log.discover('hollow_dormancy_log');
+        this.hud.showDialogue({
+          speaker: '沉沙密室 · 碎空奇点残碑',
+          text: '【碎空星伏笔 I 已入库】碑文刻录着先民对外环碎空星的观测：“我们在碎空星地核监测到沉眠中的微型引力奇点。它与赫利俄斯 180 秒脉动同频，待红巨星潮汐临界，表层熔蚀古桥将松动崩塌。”',
+        });
+        break;
+
+      case 'comet_hollow_archive':
+        this.log.discover('hollow_tidal_archive');
+        this.hud.showDialogue({
+          speaker: '寒核密室 · 碎空潮汐档案碑',
+          text: '【碎空星伏笔 III 已入库】双联水汽光门后的密藏档案记载：“先民在冰彗星寒核布设回响场以缓冲外环潮汐。当奇点从休眠苏醒，碎空星的崩塌古桥将敞开通往奇点圣殿的裂隙。”',
+        });
+        break;
+
+      case 'hg_hollow_seal':
+        this.log.discover('hollow_gravity_seal');
+        this.hud.showDialogue({
+          speaker: '沙下秘室 · 碎空引力碑文',
+          text: '【碎空星伏笔 II 已入库】先民在此封存了外环重力测绘：“碎空星深层遗迹存在局部反重力奇点场，令行者与砂石倒悬于穹顶；控制台早已为它预留第四枚圆环符文（●）。”',
+        });
+        break;
     }
   }
 
@@ -1276,6 +1376,9 @@ class ElDoradoGame {
       case 'comet_freq_stele': desktop = '扫描 霜轨频率碑（✦-82）'; touch = '收录频率'; break;
       case 'echo_core_console': desktop = '激活 恒星回响调谐核心'; touch = '调谐核心'; break;
       case 'comet_exit_switch': desktop = '开启 圣殿返程光门'; touch = '开光门'; break;
+      case 'hw_hollow_tablet': desktop = '扫描 碎空奇点残碑'; touch = '扫描'; break;
+      case 'comet_hollow_archive': desktop = '扫描 碎空潮汐档案碑'; touch = '扫描'; break;
+      case 'hg_hollow_seal': desktop = '扫描 碎空引力碑文'; touch = '扫描'; break;
     }
     return { desktop, secondary, touch, touchDoze };
   }
@@ -1479,6 +1582,7 @@ class ElDoradoGame {
       loopCount: this.log.loopCount,
       timelineHourglass: timelineKnowledge.hourglass,
       timelineComet: timelineKnowledge.comet,
+      orreryScrubSec: inSpace && this.state.loop.phase === 'ACTIVE' ? this.orreryScrubSec : null,
       hasUnreadLog: this.log.hasUnread,
       interactPrompt: labels.desktop,
       secondaryPrompt: labels.secondary,
@@ -1650,6 +1754,15 @@ class ElDoradoGame {
           }
         : null;
 
+    const orreryPreview: OrreryPreviewState | null =
+      this.orreryScrubSec !== null && this.state.loop.phase === 'ACTIVE'
+        ? {
+            scrubSec: this.orreryScrubSec,
+            knowledge: this.log.getOrreryKnowledge(),
+            beaconPlanetId: this.beacon.active ? this.beacon.planetId : null,
+          }
+        : null;
+
     ctx.save();
     ctx.scale(scale, scale);
     this.solar.render(
@@ -1666,7 +1779,8 @@ class ElDoradoGame {
       this.ship.vx,
       this.ship.vy,
       this.exploreBadges,
-      beaconBadge
+      beaconBadge,
+      orreryPreview
     );
     this.ship.render(ctx, logicalW, logicalH, this.spaceCamX, this.spaceCamY, lockedPlanet, this.solar);
     ctx.restore();

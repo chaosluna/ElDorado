@@ -58,6 +58,7 @@ export class SamplingGun {
   private beamHitAncient = false;
   private fullWarnCooldown = 0;
   private thickIceWarnCooldown = 0;
+  private microSteamCooldown = 0;
 
   public reset(): void {
     this.sandStored = 60;
@@ -69,6 +70,7 @@ export class SamplingGun {
     this.beamHitAncient = false;
     this.fullWarnCooldown = 0;
     this.thickIceWarnCooldown = 0;
+    this.microSteamCooldown = 0;
   }
 
   public clearAirborneOnPlanetSwap(): void {
@@ -101,6 +103,7 @@ export class SamplingGun {
     this.beamHitAncient = false;
     if (this.fullWarnCooldown > 0) this.fullWarnCooldown -= dt;
     if (this.thickIceWarnCooldown > 0) this.thickIceWarnCooldown -= dt;
+    if (this.microSteamCooldown > 0) this.microSteamCooldown -= dt;
 
     const events: GunFrameEvents = {
       feedback: null,
@@ -227,6 +230,7 @@ export class SamplingGun {
 
   /**
    * Deposits sprayed sand at the nearest open cell (radius 0..3) so grains are conserved and never vanish.
+   * When depositing into WATER, displaces the water cell upward to the nearest open surface (Archimedes displacement!).
    */
   private depositSandNear(grid: CellularGrid, cx: number, cy: number, colorVar: number): void {
     for (let r = 0; r <= 3; r++) {
@@ -236,8 +240,12 @@ export class SamplingGun {
         for (let dx = -r; dx <= r; dx++) {
           if (r > 0 && Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
           const tx = grid.wrapX(cx + dx);
-          if (this.canDepositSand(grid.get(tx, ty))) {
+          const prev = grid.get(tx, ty);
+          if (this.canDepositSand(prev)) {
             grid.set(tx, ty, Material.SAND, colorVar);
+            if (prev === Material.WATER) {
+              this.displaceWaterUpward(grid, tx, ty);
+            }
             return;
           }
         }
@@ -245,6 +253,24 @@ export class SamplingGun {
     }
     // Fallback conservation: return grain to canister if completely embedded in solid stone
     this.sandStored = Math.min(this.maxSand, this.sandStored + 1);
+  }
+
+  private displaceWaterUpward(grid: CellularGrid, sx: number, sy: number): void {
+    for (let dy = 1; dy <= 18; dy++) {
+      const ty = sy - dy;
+      if (ty < 1) break;
+      for (let spread = 0; spread <= 3; spread++) {
+        const offsets = spread === 0 ? [0] : [-spread, spread];
+        for (const dx of offsets) {
+          const tx = grid.wrapX(sx + dx);
+          const m = grid.get(tx, ty);
+          if (m === Material.EMPTY || m === Material.STEAM || m === Material.FIRE) {
+            grid.set(tx, ty, Material.WATER);
+            return;
+          }
+        }
+      }
+    }
   }
 
   private performVacuumAndMelt(
@@ -318,6 +344,27 @@ export class SamplingGun {
                 color: melted ? '#9efaff' : '#e6ffff',
               });
             }
+            continue;
+          }
+
+          // 2.5 Shallow surface WATER thermal micro-bubble / wisp feedback (strictly rate-limited: cannot cheese steam puzzles!)
+          if (
+            mat === Material.WATER &&
+            this.microSteamCooldown <= 0 &&
+            cy > 1 &&
+            grid.get(cx, cy - 1) === Material.EMPTY &&
+            Math.random() < 0.22
+          ) {
+            this.microSteamCooldown = 0.42; // max ~2.3 short-lived wisps/sec -> zero lift or steam-sensor cheese
+            grid.set(cx, cy - 1, Material.STEAM, undefined, 26 + ((Math.random() * 10) | 0));
+            this.sparks.push({
+              x: cx,
+              y: cy - 1,
+              vx: (Math.random() - 0.5) * 14,
+              vy: -14 - Math.random() * 10,
+              life: 0.22,
+              color: '#c4f8ff',
+            });
             continue;
           }
 

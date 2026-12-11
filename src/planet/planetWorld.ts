@@ -3,6 +3,7 @@ import { Material } from './materials';
 import {
   applyDoorToGrid,
   evaluateMechanisms,
+  getSensorKind,
   MechanismEvents,
   renderMechanisms,
 } from './mechanisms';
@@ -21,8 +22,11 @@ export const VIEW_H = 180;
 
 export type TelemetryTone =
   | 'sensor'
+  | 'sensor-water'
+  | 'sensor-steam'
   | 'sand'
   | 'water'
+  | 'steam'
   | 'ice'
   | 'thick-ice'
   | 'basalt'
@@ -36,7 +40,8 @@ export interface MicroTelemetrySample {
 
 const KEY_MATERIAL_TELEMETRY: Partial<Record<Material, MicroTelemetrySample>> = {
   [Material.SAND]: { text: '金沙 · 可吸取 / 喷射筑堤', tone: 'sand' },
-  [Material.WATER]: { text: '液态水 · 遇熔岩凝桥生蒸汽', tone: 'water' },
+  [Material.WATER]: { text: '液态水 · 遇熔岩凝桥生蒸汽 / 蓄水触发水感皿', tone: 'water' },
+  [Material.STEAM]: { text: '蒸汽 · 上升浮力 / 驱动汽压皿', tone: 'steam' },
   [Material.THIN_ICE]: { text: '薄冰 · 采样枪可融化', tone: 'ice' },
   [Material.THICK_ICE]: { text: '万年玄冰 · 需近星点恒星辐射', tone: 'thick-ice' },
   [Material.BASALT]: { text: '玄武岩 · 水岩凝固桥体', tone: 'basalt' },
@@ -221,6 +226,25 @@ export class PlanetWorld {
   public sampleMicroTelemetry(wx: number, wy: number): MicroTelemetrySample | null {
     const sensor = this.findNearestSensor(wx, wy, 16);
     if (sensor) {
+      const kind = getSensorKind(sensor);
+      if (kind === 'water') {
+        return {
+          text: `${sensor.label ?? '水感皿'} · ${sensor.count} / ${sensor.threshold}${sensor.active ? ' ✓ 蓄水达标' : ''}`,
+          tone: 'sensor-water',
+        };
+      }
+      if (kind === 'steam') {
+        const holdNote =
+          sensor.active && (sensor.holdTimer ?? 0) > 0 && sensor.count < sensor.releaseThreshold
+            ? ` ✓ 稳压 ${sensor.holdTimer!.toFixed(1)}s`
+            : sensor.active
+              ? ' ✓ 汽压达标'
+              : '';
+        return {
+          text: `${sensor.label ?? '汽压皿'} · ${sensor.count} / ${sensor.threshold}${holdNote}`,
+          tone: 'sensor-steam',
+        };
+      }
       return {
         text: `${sensor.label ?? '感应皿'} · ${sensor.count} / ${sensor.threshold}${sensor.active ? ' ✓ 已激活' : ''}`,
         tone: 'sensor',

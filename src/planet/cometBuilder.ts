@@ -4,6 +4,7 @@ import { syncAllDoorsToGrid } from './mechanisms';
 import {
   GridDoor,
   OxygenVent,
+  PixelSensorRegion,
   PlanetDefinition,
   PlanetInstanceMeta,
   PlanetInteractable,
@@ -82,6 +83,65 @@ function createCometMeta(): PlanetInstanceMeta {
       label: '古代补氧晶簇 · 寒核圣殿',
       canDoze: true,
     },
+    {
+      id: 'vent_comet_secret',
+      x: 90,
+      y: 204,
+      radius: 24,
+      label: '古代补氧晶簇 · 水汽密室',
+      canDoze: true,
+    },
+  ];
+
+  const sensors: PixelSensorRegion[] = [
+    {
+      id: 'comet_hydro_sensor',
+      x: 151,
+      y: 205,
+      w: 27,
+      h: 7,
+      targetMaterials: [Material.WATER],
+      threshold: 85,
+      releaseThreshold: 60,
+      latch: true,
+      label: '寒核水感皿',
+      conduitPoints: [
+        { x: 151, y: 206 },
+        { x: 102, y: 206 },
+        { x: 102, y: 204 },
+      ],
+      gaugeX: 181,
+      gaugeY: 204,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
+    {
+      id: 'comet_steam_sensor',
+      x: 114,
+      y: 177,
+      w: 29,
+      h: 18,
+      targetMaterials: [Material.STEAM],
+      threshold: 18,
+      releaseThreshold: 10,
+      holdSeconds: 4.5,
+      latch: false,
+      label: '寒核汽压皿',
+      conduitPoints: [
+        { x: 114, y: 186 },
+        { x: 102, y: 186 },
+        { x: 102, y: 176 },
+      ],
+      gaugeX: 108,
+      gaugeY: 198,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+      holdTimer: 0,
+    },
   ];
 
   const doors: GridDoor[] = [
@@ -95,6 +155,17 @@ function createCometMeta(): PlanetInstanceMeta {
       logic: 'AND',
       initialOpen: false,
       manualOnly: true,
+      open: false,
+    },
+    {
+      id: 'comet_hydro_steam_gate',
+      x: 100,
+      y: 176,
+      w: 4,
+      h: 28,
+      sensorIds: ['comet_hydro_sensor', 'comet_steam_sensor'],
+      logic: 'AND',
+      initialOpen: false,
       open: false,
     },
   ];
@@ -132,6 +203,14 @@ function createCometMeta(): PlanetInstanceMeta {
       radius: 26,
       title: '恒星回响调谐核心',
     },
+    {
+      id: 'comet_hollow_archive',
+      kind: 'comet_hollow_archive',
+      x: 72,
+      y: 204,
+      radius: 24,
+      title: '寒核密室 · 碎空潮汐档案碑',
+    },
   ];
 
   return {
@@ -144,7 +223,7 @@ function createCometMeta(): PlanetInstanceMeta {
     shipY: 96,
     oxygenVents,
     interactables,
-    sensors: [],
+    sensors,
     doors,
     extras: {
       lastElapsedSec: 0,
@@ -213,8 +292,9 @@ export function buildComet(grid: CellularGrid): PlanetInstanceMeta {
   // Central dry stone pier bridge floating 10px above basin floor (y = 158..161) so water equalizes freely underneath!
   // Headroom above pier: 158 - 136 = 22px (>= 20px redline!)
   fillRect(grid, 290, 158, 18, 4, Material.RUIN_STONE);
-  // Step-stone lips on reservoir walls for easy traversal
+  // Step-stone lips on reservoir walls for easy traversal (<=4px rise per step -> effortless walk-out!)
   fillRect(grid, 249, 163, 4, 3, Material.RUIN_STONE);
+  fillRect(grid, 253, 167, 4, 5, Material.RUIN_STONE);
   fillRect(grid, 341, 163, 5, 3, Material.RUIN_STONE);
 
   // Two Player-Meltable THIN_ICE Floodgate Grates in reservoir floor (y = 172..177)
@@ -298,6 +378,42 @@ export function buildComet(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 494, 101, 8, 10, Material.RUIN_STONE);
   fillRect(grid, 502, 98, 8, 12, Material.RUIN_STONE);
   fillRect(grid, 510, 96, 12, 12, Material.RUIN_STONE);
+
+  // 11. v0.35 Optional Secondary Chamber — Core-West Dual Thin-Ice Plug Hydro/Steam Split Vault (x = 52..197, y = 144..229)
+  // Accessed cleanly from flat Core West Safe Ledge (x=198..258, y=204) behind a 4px THIN_ICE seal; zero mainline impact!
+  fillRect(grid, 52, 144, 146, 86, Material.RUIN_STONE);
+  // Main Operation Gallery (x = 104..193, y = 176..203 -> 28px headroom >= 20px!)
+  fillRect(grid, 104, 176, 90, 28, Material.EMPTY);
+  // Entry seal on west wall of Core West Safe Ledge (x = 195..196, y = 180..203 -> 24px tall >= 20px!)
+  fillRect(grid, 194, 180, 4, 24, Material.EMPTY);
+  fillRect(grid, 195, 180, 2, 24, Material.THIN_ICE);
+
+  // Upper Twin Glacial Cistern (East water branch x=149..184, West steam branch x=114..145, y=148..170)
+  fillRect(grid, 114, 148, 32, 23, Material.EMPTY);
+  fillRect(grid, 149, 148, 36, 23, Material.EMPTY);
+  fillRect(grid, 114, 155, 32, 16, Material.WATER); // ~512 water pixels feeding West steam branch
+  fillRect(grid, 149, 155, 36, 16, Material.WATER); // ~576 water pixels feeding East hydro branch
+  // Two player-meltable THIN_ICE drain plugs in cistern floor (y = 171..175)
+  fillRect(grid, 158, 171, 12, 5, Material.THIN_ICE); // East plug -> drops directly into comet_hydro_sensor
+  fillRect(grid, 122, 171, 13, 5, Material.THIN_ICE); // West plug -> drops onto grated Lava Pit -> rising STEAM!
+
+  // Recessed Water Sensor Basin (`comet_hydro_sensor`: x = 151..177, y = 205..211) with smooth 3px walk ledges
+  fillRect(grid, 151, 204, 27, 8, Material.EMPTY);
+  fillRect(grid, 151, 208, 3, 4, Material.RUIN_STONE);
+  fillRect(grid, 175, 208, 3, 4, Material.RUIN_STONE);
+
+  // Grated Lava Reaction Pit beneath West gallery walkway (x = 116..140, y = 207..225)
+  // Walkway floor y=204..206 has 3px open slits (safe for 7px-wide astronaut, lets water drop & dense steam rise!)
+  fillRect(grid, 116, 207, 25, 19, Material.EMPTY);
+  fillRect(grid, 116, 216, 25, 10, Material.LAVA);
+  fillRect(grid, 120, 204, 3, 3, Material.EMPTY);
+  fillRect(grid, 126, 204, 3, 3, Material.EMPTY);
+  fillRect(grid, 132, 204, 3, 3, Material.EMPTY);
+
+  // AND-linked Gate doorway (`comet_hydro_steam_gate`: x = 100..103, y = 176..203 -> 28px headroom flush with ceiling!)
+  fillRect(grid, 100, 176, 4, 28, Material.EMPTY);
+  // Inner Secret Vault (x = 56..99, y = 176..203 -> 44px wide x 28px tall, floor y = 204)
+  fillRect(grid, 56, 176, 44, 28, Material.EMPTY);
 
   // Create metadata & seal the Sanctuary East Exit Gate (opens once player reaches Sanctuary inside!)
   const meta = createCometMeta();
@@ -539,6 +655,30 @@ function renderCometProps(
   if (exitDoor && gateP.visible) {
     ctx.fillStyle = exitDoor.open ? '#69e29c' : '#6ef2ff';
     ctx.fillRect(Math.round(gateP.sx) - 2, Math.round(gateP.sy) - 2, 4, 2);
+  }
+
+  // 7. v0.35 Core-West Secret Vault Hollow Tidal Archive Stele (72, 204)
+  const arch = worldToScreen(72, 204);
+  if (arch.visible) {
+    const ax = Math.round(arch.sx);
+    const ay = Math.round(arch.sy);
+    const auraR = 14 + Math.sin(animTick * 0.1) * 2;
+    const aura = ctx.createRadialGradient(ax, ay - 8, 1, ax, ay - 8, auraR);
+    aura.addColorStop(0, 'rgba(180, 140, 255, 0.44)');
+    aura.addColorStop(1, 'rgba(90, 140, 240, 0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(ax - auraR, ay - 8 - auraR, auraR * 2, auraR * 2);
+    ctx.fillStyle = '#4c527a';
+    ctx.fillRect(ax - 5, ay - 15, 10, 15);
+    ctx.fillStyle = '#858ac2';
+    ctx.fillRect(ax - 4, ay - 17, 8, 2);
+    ctx.fillStyle = (animTick & 15) < 8 ? '#e2caff' : '#a97fff';
+    ctx.fillRect(ax - 1, ay - 13, 3, 1);
+    ctx.fillRect(ax - 2, ay - 12, 1, 3);
+    ctx.fillRect(ax + 2, ay - 12, 1, 3);
+    ctx.fillRect(ax - 1, ay - 9, 3, 1);
+    ctx.fillStyle = '#7ef6ff';
+    ctx.fillRect(ax - 2, ay - 6, 5, 1);
   }
 }
 

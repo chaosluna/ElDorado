@@ -1,9 +1,18 @@
 import { REGION_LABELS, ShipLog, ShipLogNodeState } from '../core/shipLog';
-import { ClueId } from '../core/types';
+import { ClueId, ResonanceCode, TIMELINE_WINDOWS } from '../core/types';
+import { PlanetBody, SolarSystem } from '../space/solarSystem';
 
 const GRAPH_W = 720;
-const GRAPH_H = 340;
+const GRAPH_H = 420;
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+export interface LogOrreryContext {
+  solar: SolarSystem;
+  getLiveElapsed: () => number;
+  getBeaconPlanetId: () => PlanetBody['id'] | null;
+  onPreviewFrequency: (code: ResonanceCode, isHover: boolean) => void;
+  onScrubChange?: (sec: number | null) => void;
+}
 
 export class LogModal {
   private readonly backdrop: HTMLDivElement;
@@ -13,11 +22,20 @@ export class LogModal {
   private openFlag = false;
   private armedHardReset = false;
   private selectedId: ClueId = 'campfire_wake';
+  private scrubSec: number | null = null;
+  private activeScrubDrag: ((clientX: number) => void) | null = null;
   private onHardReset: () => void;
+  private readonly orreryCtx: LogOrreryContext;
 
-  constructor(container: HTMLElement, log: ShipLog, onHardReset: () => void) {
+  constructor(
+    container: HTMLElement,
+    log: ShipLog,
+    onHardReset: () => void,
+    orreryCtx: LogOrreryContext
+  ) {
     this.log = log;
     this.onHardReset = onHardReset;
+    this.orreryCtx = orreryCtx;
 
     this.backdrop = document.createElement('div');
     this.backdrop.className = 'modal-backdrop';
@@ -47,6 +65,19 @@ export class LogModal {
     });
 
     container.append(this.backdrop);
+
+    window.addEventListener('mousemove', (e) => {
+      if (!this.activeScrubDrag) return;
+      if (!this.openFlag) {
+        this.activeScrubDrag = null;
+        return;
+      }
+      e.preventDefault();
+      this.activeScrubDrag(e.clientX);
+    });
+    window.addEventListener('mouseup', () => {
+      this.activeScrubDrag = null;
+    });
   }
 
   public get isOpen(): boolean {
@@ -73,7 +104,18 @@ export class LogModal {
     if (!this.openFlag) return;
     this.openFlag = false;
     this.armedHardReset = false;
+    if (this.scrubSec !== null) {
+      this.scrubSec = null;
+      this.orreryCtx.onScrubChange?.(null);
+    }
     this.backdrop.classList.remove('visible');
+  }
+
+  public clearScrub(): void {
+    if (this.scrubSec !== null) {
+      this.scrubSec = null;
+      if (this.openFlag) this.render();
+    }
   }
 
   private render(): void {
@@ -118,12 +160,23 @@ export class LogModal {
         <span class="freq-meta">${f.name} · ${f.planetName}</span>
       `;
       slot.addEventListener('click', () => {
+        if (f.unlocked) {
+          this.orreryCtx.onPreviewFrequency(f.code, false);
+        }
         this.selectedId = f.clueId;
         this.render();
+      });
+      slot.addEventListener('mouseenter', () => {
+        if (f.unlocked) {
+          this.orreryCtx.onPreviewFrequency(f.code, true);
+        }
       });
       freqBar.append(slot);
     }
     this.body.append(freqBar);
+
+    // 1.5 Holographic Orrery Time-Scrub Strip (click/drag timeline to preview orbits without extra buttons)
+    this.body.append(this.buildOrreryScrubSection());
 
     // 2. Interactive Networked Graph Canvas (SVG edges + Region Clusters + Clickable Nodes)
     const graphWrap = document.createElement('div');
@@ -137,9 +190,9 @@ export class LogModal {
     // Region background cluster frames
     const clusters: Array<{ label: string; x: number; y: number; w: number; h: number; color: string }> = [
       { label: REGION_LABELS.homeworld.name, x: 14, y: 12, w: 392, h: 274, color: 'rgba(105, 226, 156, 0.22)' },
-      { label: REGION_LABELS.hourglass.name, x: 418, y: 12, w: 288, h: 162, color: 'rgba(245, 180, 84, 0.24)' },
-      { label: REGION_LABELS.comet.name, x: 418, y: 184, w: 288, h: 146, color: 'rgba(110, 242, 255, 0.24)' },
-      { label: REGION_LABELS.hollow.name, x: 266, y: 256, w: 142, h: 74, color: 'rgba(180, 140, 255, 0.24)' },
+      { label: REGION_LABELS.hourglass.name, x: 418, y: 12, w: 288, h: 158, color: 'rgba(245, 180, 84, 0.24)' },
+      { label: REGION_LABELS.comet.name, x: 418, y: 180, w: 288, h: 138, color: 'rgba(110, 242, 255, 0.24)' },
+      { label: REGION_LABELS.hollow.name, x: 14, y: 326, w: 692, h: 82, color: 'rgba(180, 140, 255, 0.28)' },
     ];
     for (const c of clusters) {
       const box = document.createElement('div');
@@ -238,6 +291,7 @@ export class LogModal {
       if (node.frequencyCode && node.unlocked) classes.push('freq-node');
       if (node.id === this.selectedId) classes.push('selected');
       btn.className = classes.join(' ');
+      btn.dataset.clueId = node.id;
       btn.style.left = `${node.graphX}px`;
       btn.style.top = `${node.graphY}px`;
 
@@ -362,5 +416,187 @@ export class LogModal {
 
     footer.append(note, resetAllBtn);
     this.body.append(footer);
+  }
+
+  private buildOrreryScrubSection(): HTMLDivElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'log-orrery-wrap';
+
+    const tlKnowledge = this.log.getTimelineKnowledge();
+    const orreryKnowledge = this.log.getOrreryKnowledge();
+    const liveElapsed = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, this.orreryCtx.getLiveElapsed()));
+    const pct = (sec: number) => `${((sec / TIMELINE_WINDOWS.durationSec) * 100).toFixed(2)}%`;
+
+    const head = document.createElement('div');
+    head.className = 'log-orrery-head';
+    const label = document.createElement('span');
+    label.className = 'log-orrery-label';
+    const scrubDisplay = document.createElement('button');
+    scrubDisplay.type = 'button';
+    scrubDisplay.className = 'log-orrery-reset';
+
+    const tl = document.createElement('div');
+    tl.className = `hud-timeline log-orrery-timeline visible scrubbable${tlKnowledge.hourglass ? ' has-hourglass' : ''}${tlKnowledge.comet ? ' has-comet' : ''}${this.scrubSec !== null ? ' scrubbing' : ''}`;
+    tl.setAttribute('aria-label', '星象时间推演滑块');
+
+    const startSpan = document.createElement('span');
+    startSpan.className = 'tl-end';
+    startSpan.textContent = '0:00';
+    const track = document.createElement('div');
+    track.className = 'tl-track';
+    const fill = document.createElement('div');
+    fill.className = 'tl-fill';
+    fill.style.width = pct(liveElapsed);
+
+    const cometSeg = document.createElement('div');
+    cometSeg.className = 'tl-seg tl-comet';
+    cometSeg.style.left = pct(TIMELINE_WINDOWS.cometMeltStartSec);
+    cometSeg.style.width = pct(TIMELINE_WINDOWS.cometMeltEndSec - TIMELINE_WINDOWS.cometMeltStartSec);
+
+    const dangerSeg = document.createElement('div');
+    dangerSeg.className = 'tl-seg tl-danger';
+    dangerSeg.style.left = pct(TIMELINE_WINDOWS.redGiantStartSec);
+    dangerSeg.style.width = pct(TIMELINE_WINDOWS.durationSec - TIMELINE_WINDOWS.redGiantStartSec);
+
+    const hgMid = document.createElement('div');
+    hgMid.className = 'tl-mark tl-hg-mid';
+    hgMid.style.left = pct(TIMELINE_WINDOWS.hourglassMidSec);
+    const hgLate = document.createElement('div');
+    hgLate.className = 'tl-mark tl-hg-late';
+    hgLate.style.left = pct(TIMELINE_WINDOWS.hourglassLateSec);
+
+    const liveNeedle = document.createElement('div');
+    liveNeedle.className = 'tl-needle';
+    liveNeedle.style.left = pct(liveElapsed);
+    const scrubNeedle = document.createElement('div');
+    scrubNeedle.className = 'tl-scrub-needle';
+
+    track.append(fill, cometSeg, dangerSeg, hgMid, hgLate, liveNeedle, scrubNeedle);
+    const endSpan = document.createElement('span');
+    endSpan.className = 'tl-end';
+    endSpan.textContent = '3:00';
+    tl.append(startSpan, track, endSpan);
+
+    const previewBox = document.createElement('div');
+    previewBox.className = 'log-orrery-preview';
+    const canvas = document.createElement('canvas');
+    canvas.className = 'log-orrery-canvas';
+    canvas.width = 460;
+    canvas.height = 176;
+    const summaryEl = document.createElement('div');
+    summaryEl.className = 'log-orrery-summary';
+    previewBox.append(canvas, summaryEl);
+
+    const syncPreview = () => {
+      if (this.scrubSec === null) {
+        tl.classList.remove('scrubbing');
+        delete tl.dataset.scrubSec;
+        label.textContent = '星象推演时间轴（点击或滑动预测 0:00–3:00 轨道与已知时间窗）';
+        scrubDisplay.classList.remove('visible');
+        previewBox.classList.remove('visible');
+        return;
+      }
+      const s = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, Math.round(this.scrubSec)));
+      const mm = Math.floor(s / 60);
+      const ss = String(s % 60).padStart(2, '0');
+      tl.classList.add('scrubbing');
+      tl.dataset.scrubSec = String(s);
+      scrubNeedle.style.left = pct(s);
+      label.textContent = `✦ 星象推演预览 T+${mm}:${ss}`;
+      scrubDisplay.textContent = '↺ 复位实时';
+      scrubDisplay.classList.add('visible');
+      previewBox.classList.add('visible');
+
+      const beaconPid = this.orreryCtx.getBeaconPlanetId();
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        this.orreryCtx.solar.renderMiniOrrery(ctx, canvas.width, canvas.height, liveElapsed, {
+          scrubSec: s,
+          knowledge: orreryKnowledge,
+          beaconPlanetId: beaconPid,
+        });
+      }
+
+      const notes: string[] = [];
+      for (const p of this.orreryCtx.solar.planets) {
+        if (!orreryKnowledge[p.id]) continue;
+        const fc = this.orreryCtx.solar.getMacroForecast(p.id, s);
+        const bNote = beaconPid === p.id ? ` (${fc.beaconExpected})` : '';
+        notes.push(`${p.shortName}：${fc.label}${bNote}`);
+      }
+      summaryEl.textContent = notes.join('  |  ');
+    };
+
+    scrubDisplay.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.scrubSec = null;
+      this.orreryCtx.onScrubChange?.(null);
+      syncPreview();
+    });
+
+    const scrubFromClientX = (clientX: number) => {
+      const r = track.getBoundingClientRect();
+      if (r.width <= 1) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+      this.scrubSec = Math.round(ratio * TIMELINE_WINDOWS.durationSec);
+      this.orreryCtx.onScrubChange?.(this.scrubSec);
+      syncPreview();
+    };
+
+    let activeTouchId: number | null = null;
+    tl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    tl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.activeScrubDrag = scrubFromClientX;
+      scrubFromClientX(e.clientX);
+    });
+
+    tl.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const t = e.changedTouches[0];
+        if (!t) return;
+        activeTouchId = t.identifier;
+        scrubFromClientX(t.clientX);
+      },
+      { passive: false }
+    );
+    tl.addEventListener(
+      'touchmove',
+      (e) => {
+        if (activeTouchId === null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier === activeTouchId) {
+            scrubFromClientX(t.clientX);
+            break;
+          }
+        }
+      },
+      { passive: false }
+    );
+    const onTouchEnd = (e: TouchEvent) => {
+      if (activeTouchId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === activeTouchId) {
+          activeTouchId = null;
+          e.stopPropagation();
+          break;
+        }
+      }
+    };
+    tl.addEventListener('touchend', onTouchEnd, { passive: true });
+    tl.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    head.append(label, scrubDisplay);
+    wrap.append(head, tl, previewBox);
+    syncPreview();
+    return wrap;
   }
 }

@@ -1,4 +1,5 @@
-import { ClueId } from '../core/types';
+import { ClueId, TIMELINE_WINDOWS } from '../core/types';
+import { OrreryKnowledgeState } from '../core/shipLog';
 
 export const COMET_MELT_HEAT_THRESHOLD = 0.65;
 export const ORBIT_LEAD_ARC_SECONDS = 10;
@@ -16,6 +17,18 @@ export interface PlanetBeaconBadge {
   planetId: PlanetBody['id'];
   text: string;
   alert?: boolean;
+}
+
+export interface OrreryPreviewState {
+  scrubSec: number;
+  knowledge: OrreryKnowledgeState;
+  beaconPlanetId?: PlanetBody['id'] | null;
+}
+
+export interface MacroWindowProjection {
+  label: string;
+  beaconExpected: string;
+  hot: boolean;
 }
 
 export interface OrbitStatePoint {
@@ -226,6 +239,54 @@ export class SolarSystem {
   }
 
   /**
+   * Pure analytical heat evaluation for Ice Comet at arbitrary loop time `timeSec` (zero side effects).
+   */
+  public getCometHeatAtTime(timeSec: number): number {
+    const comet = this.getPlanetById('comet');
+    if (!comet) return 0;
+    const st = this.computeOrbitState(comet, timeSec);
+    return this.getAmbientHeatAt(st.x, st.y);
+  }
+
+  /**
+   * Pure macroscopic window & ScoutBeacon expectation forecast for a known body at `scrubSec`.
+   */
+  public getMacroForecast(planetId: PlanetBody['id'], scrubSec: number): MacroWindowProjection {
+    const t = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, scrubSec));
+    if (planetId === 'hourglass') {
+      if (t < TIMELINE_WINDOWS.hourglassMidSec) {
+        return { label: '早窗 · 下殿畅通', beaconExpected: '📡 预期：下殿畅通', hot: false };
+      }
+      if (t < TIMELINE_WINDOWS.hourglassLateSec) {
+        return { label: '中窗 · 沙坡升起', beaconExpected: '📡 预期：中殿沙升/下殿渐埋', hot: false };
+      }
+      return { label: '晚窗 · 漏斗塔显露', beaconExpected: '📡 预期：漏斗塔已显露', hot: true };
+    }
+    if (planetId === 'comet') {
+      const heat = this.getCometHeatAtTime(t);
+      if (heat >= COMET_MELT_HEAT_THRESHOLD) {
+        return {
+          label: `☀ 融冰热区 ${Math.round(heat * 100)}%`,
+          beaconExpected: '📡 预期：近星玄冰融通',
+          hot: true,
+        };
+      }
+      if (t > TIMELINE_WINDOWS.cometMeltEndSec) {
+        return { label: '退离近星 · 裂隙已通', beaconExpected: '📡 预期：北裂隙保持畅通', hot: false };
+      }
+      return { label: '❄ 远星冰封', beaconExpected: '📡 预期：万年玄冰封锁', hot: false };
+    }
+    if (planetId === 'hollow') {
+      return t >= TIMELINE_WINDOWS.redGiantStartSec
+        ? { label: '红巨星潮汐扰动', beaconExpected: '📡 预期：奇点潮汐增强', hot: true }
+        : { label: '奇点休眠', beaconExpected: '📡 预期：外环奇点休眠', hot: false };
+    }
+    return t >= TIMELINE_WINDOWS.redGiantStartSec
+      ? { label: '红巨星警戒期', beaconExpected: '📡 预期：恒星坍缩预警', hot: true }
+      : { label: '大气安全轨道', beaconExpected: '📡 预期：母星环境稳定', hot: false };
+  }
+
+  /**
    * Computes the exact orbital arc on the Ice Comet's ellipse where `ambientHeat >= 0.65`
    * during the 180s loop pass, derived directly from the live thermal formula & orbital parameters.
    */
@@ -329,7 +390,8 @@ export class SolarSystem {
     shipVx: number,
     shipVy: number,
     exploreBadges?: PlanetExploreBadgeMap,
-    beaconBadge?: PlanetBeaconBadge | null
+    beaconBadge?: PlanetBeaconBadge | null,
+    orreryPreview?: OrreryPreviewState | null
   ): void {
     this.lastClickTargets.length = 0;
 
@@ -729,6 +791,279 @@ export class SolarSystem {
         }
       }
     }
+
+    // v0.35 Knowledge-Gated Holographic Orrery Time-Scrub Projection (pure analytical computeOrbitState)
+    if (orreryPreview) {
+      this.renderSpaceOrreryGhosts(ctx, viewW, viewH, toScreenX, toScreenY, orreryPreview);
+    }
+  }
+
+  private renderSpaceOrreryGhosts(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    toScreenX: (wx: number) => number,
+    toScreenY: (wy: number) => number,
+    preview: OrreryPreviewState
+  ): void {
+    const scrubSec = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, preview.scrubSec));
+    const scrubProg = scrubSec / TIMELINE_WINDOWS.durationSec;
+
+    // Preview Sun radius halo when scrubbing into red-giant / collapse window
+    const sunSX = toScreenX(0);
+    const sunSY = toScreenY(0);
+    const projSunR = this.getSunRadius(scrubProg);
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle =
+      scrubSec >= TIMELINE_WINDOWS.redGiantStartSec
+        ? 'rgba(255, 118, 92, 0.72)'
+        : 'rgba(130, 236, 255, 0.42)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(sunSX, sunSY, projSunR + 2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (const p of this.planets) {
+      const unlocked = Boolean(preview.knowledge[p.id]);
+      const st = this.computeOrbitState(p, scrubSec);
+      const gx = toScreenX(st.x);
+      const gy = toScreenY(st.y);
+
+      if (!unlocked) {
+        // Unexplored planet: dim fogged silhouette only (zero spoilers!)
+        ctx.setLineDash([2, 3]);
+        ctx.strokeStyle = 'rgba(120, 146, 186, 0.28)';
+        ctx.fillStyle = 'rgba(90, 110, 148, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(gx, gy, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (gx >= 16 && gx <= viewW - 16 && gy >= 18 && gy <= viewH - 16) {
+          ctx.setLineDash([]);
+          ctx.font = 'bold 7.5px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = 'rgba(155, 178, 212, 0.55)';
+          ctx.fillText('? 未探明', gx, gy - p.radius - 5);
+        }
+        continue;
+      }
+
+      const forecast = this.getMacroForecast(p.id, scrubSec);
+      const liveSX = toScreenX(p.x);
+      const liveSY = toScreenY(p.y);
+
+      // Holographic projection tether from live body to scrubSec ghost
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = forecast.hot
+        ? 'rgba(255, 188, 92, 0.55)'
+        : 'rgba(110, 242, 255, 0.48)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(liveSX, liveSY);
+      ctx.lineTo(gx, gy);
+      ctx.stroke();
+
+      // Translucent ghost disc & holographic outer halo
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.48;
+      ctx.fillStyle = p.colorCore;
+      ctx.beginPath();
+      ctx.arc(gx, gy, p.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.strokeStyle = forecast.hot ? '#ffbe5c' : '#78f5ff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(gx, gy, p.radius + 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (p.id === 'comet' && forecast.hot) {
+        ctx.strokeStyle = 'rgba(255, 152, 62, 0.65)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(gx, gy, p.radius + 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (gx >= 24 && gx <= viewW - 24 && gy >= 22 && gy <= viewH - 20) {
+        this.drawTagPill(
+          ctx,
+          gx,
+          gy - p.radius - 11,
+          `${p.shortName} · ${forecast.label}`,
+          'bold 7.2px sans-serif',
+          11,
+          forecast.hot ? 'rgba(44, 24, 10, 0.88)' : 'rgba(8, 24, 42, 0.86)',
+          forecast.hot ? 'rgba(255, 178, 76, 0.82)' : 'rgba(110, 242, 255, 0.72)',
+          forecast.hot ? '#ffe3a8' : '#bdfcff',
+          0.9
+        );
+
+        if (preview.beaconPlanetId === p.id) {
+          this.drawTagPill(
+            ctx,
+            gx,
+            gy + p.radius + 11,
+            forecast.beaconExpected,
+            'bold 7px sans-serif',
+            11,
+            'rgba(10, 32, 46, 0.92)',
+            'rgba(105, 244, 188, 0.82)',
+            '#a8ffdd',
+            0.9
+          );
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Renders a compact knowledge-gated holographic solar system orrery (used inside ShipLog time-scrub view).
+   * Purely reads `computeOrbitState(p, timeSec)` without mutating live simulation state.
+   */
+  public renderMiniOrrery(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    liveElapsed: number,
+    preview: OrreryPreviewState
+  ): void {
+    const scrubSec = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, preview.scrubSec));
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+    const scale = Math.min((w - 36) / 540, (h - 28) / 480);
+    const sx = (wx: number) => cx + wx * scale;
+    const sy = (wy: number) => cy + wy * scale;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#070e20';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle concentric grid rings
+    ctx.save();
+    for (const p of this.planets) {
+      const unlocked = Boolean(preview.knowledge[p.id]);
+      ctx.strokeStyle = unlocked ? 'rgba(120, 192, 240, 0.34)' : 'rgba(110, 130, 165, 0.14)';
+      ctx.lineWidth = unlocked ? 1.1 : 0.8;
+      ctx.setLineDash(unlocked ? [] : [3, 4]);
+      ctx.beginPath();
+      const steps = 64;
+      const ct = Math.cos(p.orbitTilt);
+      const st = Math.sin(p.orbitTilt);
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const ex = Math.cos(a) * p.orbitRx;
+        const ey = Math.sin(a) * p.orbitRy;
+        const px = sx(ex * ct - ey * st);
+        const py = sy(ex * st + ey * ct);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Knowledge-gated Ice Comet perihelion thermal arc (ONLY rendered if comet is unlocked!)
+    if (preview.knowledge.comet) {
+      const thermalArc = (this.cachedCometThermalArc ??= this.getCometThermalArc(28));
+      if (thermalArc && thermalArc.points.length >= 2) {
+        ctx.beginPath();
+        for (let i = 0; i < thermalArc.points.length; i++) {
+          const px = sx(thermalArc.points[i].x);
+          const py = sy(thermalArc.points[i].y);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = 'rgba(255, 164, 72, 0.85)';
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      }
+    }
+
+    // Central Star Helios at scrubSec
+    const scrubProg = scrubSec / TIMELINE_WINDOWS.durationSec;
+    const sunR = Math.max(5, this.getSunRadius(scrubProg) * scale * 0.85);
+    const isRed = scrubSec >= TIMELINE_WINDOWS.redGiantStartSec;
+    ctx.fillStyle = isRed ? '#ff6a3c' : '#ffe37a';
+    ctx.beginPath();
+    ctx.arc(cx, cy, sunR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Live markers (faint) + holographic ghost projections at scrubSec
+    for (const p of this.planets) {
+      const unlocked = Boolean(preview.knowledge[p.id]);
+      const st = this.computeOrbitState(p, scrubSec);
+      const gx = sx(st.x);
+      const gy = sy(st.y);
+      const r = Math.max(3.5, p.radius * scale * 1.15);
+
+      if (!unlocked) {
+        ctx.setLineDash([2, 2]);
+        ctx.strokeStyle = 'rgba(130, 152, 190, 0.34)';
+        ctx.fillStyle = 'rgba(85, 105, 140, 0.2)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(gx, gy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(155, 178, 212, 0.55)';
+        ctx.fillText('???', gx, gy - r - 3);
+        continue;
+      }
+
+      const liveSt = this.computeOrbitState(p, liveElapsed);
+      const lx = sx(liveSt.x);
+      const ly = sy(liveSt.y);
+
+      // Live anchor dot
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+      ctx.beginPath();
+      ctx.arc(lx, ly, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dashed tether
+      ctx.setLineDash([2, 2]);
+      ctx.strokeStyle = 'rgba(110, 242, 255, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(gx, gy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const fc = this.getMacroForecast(p.id, scrubSec);
+      ctx.globalAlpha = 0.6;
+      ctx.fillStyle = p.colorCore;
+      ctx.beginPath();
+      ctx.arc(gx, gy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.strokeStyle = fc.hot ? '#ffbe5c' : '#74f7ff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(gx, gy, r + 1.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const hasBeacon = preview.beaconPlanetId === p.id;
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = fc.hot ? '#ffe09c' : '#c6fbff';
+      ctx.fillText(`${p.shortName} · ${fc.label}`, gx, gy - r - 4);
+      if (hasBeacon) {
+        ctx.font = '8.5px sans-serif';
+        ctx.fillStyle = '#8ef5c8';
+        ctx.fillText(fc.beaconExpected, gx, gy + r + 10);
+      }
+    }
+    ctx.restore();
   }
 
   private drawTagPill(

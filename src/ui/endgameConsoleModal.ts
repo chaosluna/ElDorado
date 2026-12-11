@@ -1,5 +1,5 @@
 import { ShipLog } from '../core/shipLog';
-import { ClueId } from '../core/types';
+import { ClueId, ResonanceCode } from '../core/types';
 
 type ResonanceSymbol = '▲' | '◆' | '✦' | '●';
 
@@ -8,6 +8,7 @@ const SYMBOLS: ResonanceSymbol[] = ['▲', '◆', '✦', '●'];
 interface SlotSpec {
   id: string;
   clueId: ClueId;
+  code: ResonanceCode;
   title: string;
   planetHint: string;
   accentClass: string;
@@ -19,6 +20,7 @@ const SLOT_SPECS: SlotSpec[] = [
   {
     id: 'flame',
     clueId: 'homeworld_freq',
+    code: '▲-04',
     title: '槽位 I · 焰脉频率',
     planetHint: '壁炉星 · 溪谷地热腔',
     accentClass: 'slot-flame',
@@ -28,6 +30,7 @@ const SLOT_SPECS: SlotSpec[] = [
   {
     id: 'sand',
     clueId: 'hourglass_freq',
+    code: '◆-19',
     title: '槽位 II · 流沙频率',
     planetHint: '沙漏星 · 流沙神殿上殿',
     accentClass: 'slot-sand',
@@ -37,6 +40,7 @@ const SLOT_SPECS: SlotSpec[] = [
   {
     id: 'frost',
     clueId: 'comet_core_freq',
+    code: '✦-82',
     title: '槽位 III · 霜轨频率',
     planetHint: '冰彗星 · 寒核圣殿',
     accentClass: 'slot-frost',
@@ -71,6 +75,7 @@ export class EndgameConsoleModal {
   private readonly onSuccess: () => void;
   private readonly onError: () => void;
   private readonly onTone: () => void;
+  private readonly onPreviewFrequency: (code: ResonanceCode, isHover: boolean) => void;
   private readonly onClose: () => void;
 
   constructor(
@@ -80,6 +85,7 @@ export class EndgameConsoleModal {
       onSuccess: () => void;
       onError: () => void;
       onTone: () => void;
+      onPreviewFrequency: (code: ResonanceCode, isHover: boolean) => void;
       onClose: () => void;
     }
   ) {
@@ -87,6 +93,7 @@ export class EndgameConsoleModal {
     this.onSuccess = callbacks.onSuccess;
     this.onError = callbacks.onError;
     this.onTone = callbacks.onTone;
+    this.onPreviewFrequency = callbacks.onPreviewFrequency;
     this.onClose = callbacks.onClose;
 
     this.backdrop = document.createElement('div');
@@ -193,7 +200,26 @@ export class EndgameConsoleModal {
         rt.symbolIdx = (rt.symbolIdx + 1) % SYMBOLS.length;
         this.clearSlotErrors();
         this.renderSlot(rt);
-        this.onTone();
+        if (this.log.has(rt.spec.clueId) && SYMBOLS[rt.symbolIdx] === rt.spec.targetSymbol) {
+          this.onPreviewFrequency(rt.spec.code, false);
+        } else {
+          this.onTone();
+        }
+      });
+
+      const previewHover = () => {
+        if (this.isActivating || !this.log.has(rt.spec.clueId)) return;
+        this.onPreviewFrequency(rt.spec.code, true);
+      };
+      symBtn.addEventListener('mouseenter', previewHover);
+      readoutEl.addEventListener('mouseenter', previewHover);
+      readoutEl.addEventListener('click', () => {
+        if (this.isActivating || !this.log.has(rt.spec.clueId)) return;
+        this.onPreviewFrequency(rt.spec.code, false);
+      });
+      hintEl.addEventListener('click', () => {
+        if (this.isActivating || !this.log.has(rt.spec.clueId)) return;
+        this.onPreviewFrequency(rt.spec.code, false);
       });
 
       decBtn.addEventListener('click', () => {
@@ -248,7 +274,7 @@ export class EndgameConsoleModal {
         if (this.isActivating) return;
         this.fillSlotFromLog(rt);
         this.clearSlotErrors();
-        this.onTone();
+        this.onPreviewFrequency(rt.spec.code, false);
       });
     }
 
