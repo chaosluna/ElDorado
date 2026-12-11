@@ -47,6 +47,8 @@ body {
 }
 
 #game-canvas {
+  position: fixed;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -61,6 +63,7 @@ body {
   inset: 0;
   pointer-events: none;
   z-index: 10;
+  contain: layout style;
   padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
@@ -88,6 +91,7 @@ body {
   padding: 8px 10px;
   min-width: 174px;
   pointer-events: auto;
+  contain: layout style;
 }
 
 .atmo-badge {
@@ -229,6 +233,7 @@ body {
   border-radius: 8px;
   padding: 6px 14px;
   min-width: 160px;
+  contain: layout style;
 }
 
 .space-telemetry {
@@ -245,6 +250,7 @@ body {
   max-width: 56vw;
   overflow: hidden;
   text-overflow: ellipsis;
+  contain: layout style paint;
 }
 
 .space-telemetry.visible {

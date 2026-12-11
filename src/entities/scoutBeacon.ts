@@ -22,6 +22,8 @@ export class ScoutBeacon {
   public planetId: PlanetId | null = null;
   public x = 0;
   public y = 0;
+  public prevX = 0;
+  public prevY = 0;
   public vx = 0;
   public vy = 0;
   public state: ScoutBeaconState = 'flying';
@@ -61,6 +63,8 @@ export class ScoutBeacon {
     this.planetId = pid;
     this.x = sx;
     this.y = sy;
+    this.prevX = sx;
+    this.prevY = sy;
     this.vx = dx * 136;
     this.vy = dy * 136 - 20;
     this.state = 'flying';
@@ -71,6 +75,8 @@ export class ScoutBeacon {
   public updateOnPlanet(dt: number, grid: CellularGrid, gravityScale: number): boolean {
     this.tickCooldown(dt);
     if (!this.active) return false;
+    this.prevX = this.x;
+    this.prevY = this.y;
 
     if (this.state === 'flying') {
       this.vy = Math.min(220, this.vy + 210 * gravityScale * dt);
@@ -211,12 +217,22 @@ export class ScoutBeacon {
     buf32[m - 1] = buf32[m + 1] = buf32[m - BEACON_VIEW_W] = buf32[m + BEACON_VIEW_W] = packABGR(220, 236, 252);
   }
 
-  public render(ctx: CanvasRenderingContext2D, w2s: WorldToScreenFn, tick: number): void {
+  public render(
+    ctx: CanvasRenderingContext2D,
+    w2s: WorldToScreenFn,
+    tick: number,
+    alpha = 1,
+    grid?: CellularGrid
+  ): void {
     if (!this.active) return;
-    const sp = w2s(this.x, this.y + (this.state === 'floating' ? Math.sin(this.bob) * 0.85 : 0));
+    const rx = grid
+      ? grid.wrapX(this.prevX + grid.shortestDeltaX(this.prevX, this.x) * alpha)
+      : this.x;
+    const ry = this.prevY + (this.y - this.prevY) * alpha;
+    const sp = w2s(rx, ry + (this.state === 'floating' ? Math.sin(this.bob) * 0.85 : 0));
     if (!sp.visible) return;
-    const sx = Math.round(sp.sx);
-    const sy = Math.round(sp.sy);
+    const sx = sp.sx;
+    const sy = sp.sy;
     const pt = (tick % 54) / 54;
     if (pt < 0.72) {
       ctx.strokeStyle = `rgba(${this.state === 'buried' ? '255,184,78' : '94,240,248'},${((1 - pt / 0.72) * 0.5).toFixed(2)})`;

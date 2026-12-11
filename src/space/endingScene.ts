@@ -79,7 +79,9 @@ export class EndingScene {
 
     // 3. Draw 4 planetary orbital resonance ellipses
     ctx.save();
-    for (const p of solar.planets) {
+    for (let pi = 0; pi < solar.planets.length; pi++) {
+      const p = solar.planets[pi];
+      const poly = solar.orbits[pi];
       const isTriad = p.id !== 'hollow';
       const ringAlpha = isTriad ? 0.28 + bloom * 0.35 : 0.14;
       ctx.strokeStyle =
@@ -92,16 +94,11 @@ export class EndingScene {
               : `rgba(180, 140, 255, ${ringAlpha.toFixed(2)})`;
       ctx.lineWidth = isTriad ? 1.5 : 1;
       ctx.beginPath();
-      const ct = Math.cos(p.orbitTilt);
-      const st = Math.sin(p.orbitTilt);
-      for (let i = 0; i <= 72; i++) {
-        const a = (i / 72) * Math.PI * 2;
-        const ex = Math.cos(a) * p.orbitRx * orbitScale;
-        const ey = Math.sin(a) * p.orbitRy * orbitScale;
-        const wx = ex * ct - ey * st;
-        const wy = ex * st + ey * ct;
-        if (i === 0) ctx.moveTo(cx + wx, cy + wy);
-        else ctx.lineTo(cx + wx, cy + wy);
+      for (let i = 0; i < poly.length; i += 2) {
+        const x = cx + poly[i] * orbitScale;
+        const y = cy + poly[i + 1] * orbitScale;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
       }
       ctx.stroke();
     }

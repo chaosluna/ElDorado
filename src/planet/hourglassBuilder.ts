@@ -1,6 +1,6 @@
 import { CellularGrid, PlanetRenderTheme } from './cellularGrid';
 import { Material } from './materials';
-import { evaluateMechanisms, syncAllDoorsToGrid } from './mechanisms';
+import { drawHollowStele, drawRadialGlow, evaluateMechanisms, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
 import {
   GridDoor,
   OxygenVent,
@@ -42,21 +42,6 @@ function computeHourglassSurfaceY(w: number): Int16Array {
     sy[x] = Math.round(y);
   }
   return sy;
-}
-
-function fillRect(
-  grid: CellularGrid,
-  x0: number,
-  y0: number,
-  w: number,
-  h: number,
-  mat: Material
-): void {
-  for (let y = y0; y < y0 + h; y++) {
-    for (let x = x0; x < x0 + w; x++) {
-      grid.set(x, y, mat);
-    }
-  }
 }
 
 function createHourglassMeta(): PlanetInstanceMeta {
@@ -202,7 +187,7 @@ function createHourglassMeta(): PlanetInstanceMeta {
     {
       id: 'hg_guide_stele',
       kind: 'hg_guide_stele',
-      x: 452,
+      x: 468,
       y: 216,
       radius: 24,
       title: '导沙实验手记碑',
@@ -304,10 +289,11 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 228, 218, 36, 6, Material.RUIN_STONE);
   fillRect(grid, 224, 221, 4, 3, Material.RUIN_STONE);
   fillRect(grid, 264, 221, 4, 3, Material.RUIN_STONE);
-  // Lower Hall East Guide Stele Platform (y = 216, stepped smoothly)
+  // Lower Hall East Guide Stele Platform (y = 216, smooth <=3px terraced steps so vacuuming east never snags!)
   fillRect(grid, 430, 216, 66, 8, Material.RUIN_STONE);
-  fillRect(grid, 425, 220, 5, 4, Material.RUIN_STONE);
-  fillRect(grid, 420, 222, 5, 2, Material.RUIN_STONE);
+  fillRect(grid, 426, 219, 4, 5, Material.RUIN_STONE);
+  fillRect(grid, 422, 221, 4, 3, Material.RUIN_STONE);
+  fillRect(grid, 418, 223, 4, 1, Material.RUIN_STONE);
 
   // 4.5 v0.35 Optional Secondary Chamber — Early-Window Sub-Temple Hydro Vault (x = 496..608, y = 160..227)
   // Situated completely east of Lower Hall & well below Reverse Funnel Tower shortcut gallery (y=108..130)
@@ -331,8 +317,8 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
 
   // 5. Level 2 — Mid Hall / 中殿 · 分流大厅 (x = 213..496, y = 132..183, headroom 52px!)
   fillRect(grid, 213, 132, 283, 52, Material.EMPTY);
-  // Mid Hall floor (y = 184..187) with central-right sand drain chute (x = 362..394, 33px wide!)
-  fillRect(grid, 213, 184, 149, 4, Material.RUIN_STONE);
+  // Mid Hall floor (y = 184..187; starts at x=216 so west shaft drops cleanly past x=215 into Lower Hall!)
+  fillRect(grid, 216, 184, 146, 4, Material.RUIN_STONE);
   fillRect(grid, 395, 184, 101, 4, Material.RUIN_STONE);
   fillRect(grid, 362, 184, 33, 4, Material.EMPTY);
 
@@ -543,14 +529,20 @@ export function injectHourglassTimeSlice(
   const prevTotal = Math.floor(clampedFrom * 28);
   const nextTotal = Math.floor(clampedTarget * 28);
 
-  // 1. Lower Hall filling (0..1540 grains -> fills bottom & buries lower entrance by ~55s)
-  const lowerPrev = Math.min(2800, Math.floor(prevTotal * 1.8));
-  const lowerNext = Math.min(2800, Math.floor(nextTotal * 1.8));
+  // 1. Lower Hall filling (two-phase curve: stays cleanly passable throughout Early Window 0..48s,
+  // then surges rapidly during 48..75s to bury lower entrance right on Mid Window 0:55 schedule!)
+  const calcLowerSand = (t: number): number => {
+    if (t <= 48) return Math.floor(t * 14); // <= 672 grains across 0..48s (ample >=22px headroom & <1 gun tank)
+    return Math.min(2800, 672 + Math.floor((t - 48) * 78));
+  };
+  const lowerPrev = calcLowerSand(clampedFrom);
+  const lowerNext = calcLowerSand(clampedTarget);
   const lowerDelta = Math.max(0, lowerNext - lowerPrev);
   if (lowerDelta > 0) {
-    // Under the main drain chute first (x=290..425)
+    // Keep early-window sand spread gently under the central chute (y >= 196 until Mid Window)
     let rem = lowerDelta;
-    rem -= depositRegionSand(270, 424, 189, 223, Math.min(rem, 1900), 376);
+    const yCeiling = clampedTarget < 48 ? 200 : 189;
+    rem -= depositRegionSand(274, 416, yCeiling, 223, Math.min(rem, 1900), 374);
     // Spread across lower hall west entrance once Early Window passes (> 50s)
     if (rem > 0 && clampedTarget >= 52) {
       depositRegionSand(204, 275, 194, 223, rem, 222);
@@ -700,8 +692,8 @@ function renderHourglassProps(
     ctx.fillRect(ox - 2, oy - 6, 5, 1);
   }
 
-  // 2. Lower Hall Sand-Diversion Guide Stele (452, 216)
-  const guide = worldToScreen(452, 216);
+  // 2. Lower Hall Sand-Diversion Guide Stele (468, 216)
+  const guide = worldToScreen(468, 216);
   if (guide.visible) {
     const gx = Math.round(guide.sx);
     const gy = Math.round(guide.sy);
@@ -718,12 +710,7 @@ function renderHourglassProps(
   if (freq.visible) {
     const fx = Math.round(freq.sx);
     const fy = Math.round(freq.sy);
-    const auraR = 18 + Math.sin(animTick * 0.12) * 3;
-    const aura = ctx.createRadialGradient(fx, fy - 9, 1, fx, fy - 9, auraR);
-    aura.addColorStop(0, 'rgba(255, 216, 108, 0.45)');
-    aura.addColorStop(1, 'rgba(245, 168, 60, 0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(fx - auraR, fy - 9 - auraR, auraR * 2, auraR * 2);
+    drawRadialGlow(ctx, fx, fy - 9, 1, 18 + Math.sin(animTick * 0.12) * 3, 'rgba(255, 216, 108, 0.45)', 'rgba(245, 168, 60, 0)');
 
     ctx.fillStyle = '#68597a';
     ctx.fillRect(fx - 5, fy - 17, 10, 17);
@@ -783,44 +770,8 @@ function renderHourglassProps(
   // 7. v0.35 Sub-Temple Hydro Vault Hollow Gravity Seal Stele (588, 216)
   const hSeal = worldToScreen(588, 216);
   if (hSeal.visible) {
-    const sx = Math.round(hSeal.sx);
-    const sy = Math.round(hSeal.sy);
-    const auraR = 14 + Math.sin(animTick * 0.11) * 2;
-    const aura = ctx.createRadialGradient(sx, sy - 8, 1, sx, sy - 8, auraR);
-    aura.addColorStop(0, 'rgba(180, 140, 255, 0.42)');
-    aura.addColorStop(1, 'rgba(130, 86, 210, 0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(sx - auraR, sy - 8 - auraR, auraR * 2, auraR * 2);
-    ctx.fillStyle = '#5c4e72';
-    ctx.fillRect(sx - 5, sy - 15, 10, 15);
-    ctx.fillStyle = '#927fb0';
-    ctx.fillRect(sx - 4, sy - 17, 8, 2);
-    ctx.fillStyle = (animTick & 15) < 8 ? '#e4ccff' : '#b48cff';
-    ctx.fillRect(sx - 1, sy - 13, 3, 1);
-    ctx.fillRect(sx - 2, sy - 12, 1, 3);
-    ctx.fillRect(sx + 2, sy - 12, 1, 3);
-    ctx.fillRect(sx - 1, sy - 9, 3, 1);
-    ctx.fillStyle = '#6ee8ff';
-    ctx.fillRect(sx - 2, sy - 6, 5, 1);
+    drawHollowStele(ctx, Math.round(hSeal.sx), Math.round(hSeal.sy), animTick, 'rgba(180,140,255,.42)', 'rgba(130,86,210,0)', '#5c4e72', '#927fb0', '#e4ccff');
   }
-}
-
-function lerpZone(
-  x: number,
-  start: number,
-  end: number,
-  blend: number,
-  original: number,
-  target: number
-): number {
-  let t = 1;
-  if (x < start + blend) {
-    t = Math.max(0, (x - start) / blend);
-  } else if (x > end - blend) {
-    t = Math.max(0, (end - x) / blend);
-  }
-  const smooth = t * t * (3 - 2 * t);
-  return original * (1 - smooth) + target * smooth;
 }
 
 export const HOURGLASS_DEF: PlanetDefinition = {

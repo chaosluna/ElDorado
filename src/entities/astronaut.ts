@@ -31,6 +31,8 @@ export interface AstronautEnvironment {
 export class Astronaut {
   public x: number;
   public y: number; // Bottom-center feet position
+  public prevX: number;
+  public prevY: number;
   public vx = 0;
   public vy = 0;
   public facing = 1; // 1 right, -1 left
@@ -55,11 +57,28 @@ export class Astronaut {
   constructor(spawnX: number, spawnY: number) {
     this.x = spawnX;
     this.y = spawnY;
+    this.prevX = spawnX;
+    this.prevY = spawnY;
+  }
+
+  public syncPrev(): void {
+    this.prevX = this.x;
+    this.prevY = this.y;
+  }
+
+  public getInterpolatedPos(alpha: number, grid: CellularGrid): { x: number; y: number } {
+    const dx = grid.shortestDeltaX(this.prevX, this.x);
+    return {
+      x: grid.wrapX(this.prevX + dx * alpha),
+      y: this.prevY + (this.y - this.prevY) * alpha,
+    };
   }
 
   public reset(spawnX: number, spawnY: number): void {
     this.x = spawnX;
     this.y = spawnY;
+    this.prevX = spawnX;
+    this.prevY = spawnY;
     this.vx = 0;
     this.vy = 0;
     this.facing = 1;
@@ -111,6 +130,8 @@ export class Astronaut {
     input: AstronautInput,
     env: AstronautEnvironment
   ): string | null {
+    this.prevX = this.x;
+    this.prevY = this.y;
     // Check medium at head, torso & feet
     const headMat = grid.get(Math.floor(this.x), Math.floor(this.y - 12));
     const torsoMat = grid.get(Math.floor(this.x), Math.floor(this.y - 7));
@@ -314,6 +335,8 @@ export class Astronaut {
         if (ny >= this.height + 2 && !blocked(cx, ny)) {
           this.x = cx;
           this.y = ny;
+          this.prevX = cx;
+          this.prevY = ny;
           this.vx = 0;
           this.vy = 0;
           return true;
@@ -338,6 +361,8 @@ export class Astronaut {
     }
     this.x = grid.wrapX(fallbackX);
     this.y = fallbackY;
+    this.prevX = this.x;
+    this.prevY = this.y;
     this.vx = 0;
     this.vy = 0;
     return !this.overlapsSolid(grid, this.x, this.y);
@@ -347,7 +372,7 @@ export class Astronaut {
     const left = Math.floor(cx - this.halfW);
     const right = Math.floor(cx + this.halfW - 0.01);
     const top = Math.floor(bottomY - this.height);
-    const bottom = Math.floor(bottomY - 1);
+    const bottom = Math.floor(bottomY - 0.001);
 
     for (let py = top; py <= bottom; py++) {
       for (let px = left; px <= right; px++) {
@@ -390,7 +415,7 @@ export class Astronaut {
   private moveVertical(dy: number, grid: CellularGrid): void {
     const steps = Math.ceil(Math.abs(dy));
     if (steps === 0) {
-      this.grounded = this.overlapsSolid(grid, this.x, this.y + 1);
+      this.grounded = this.overlapsSolid(grid, this.x, this.y + 0.05);
       return;
     }
 
@@ -408,6 +433,10 @@ export class Astronaut {
         this.y = nextY;
       } else {
         if (stepSize > 0) {
+          const snappedY = Math.floor(nextY);
+          if (snappedY >= this.y && !this.overlapsSolid(grid, this.x, snappedY)) {
+            this.y = snappedY;
+          }
           this.grounded = true;
         }
         this.vy = 0;
@@ -419,26 +448,28 @@ export class Astronaut {
   public render(
     ctx: CanvasRenderingContext2D,
     worldToScreen: (wx: number, wy: number) => { sx: number; sy: number; visible: boolean },
-    aimAngle: number
+    aimAngle: number,
+    renderX = this.x,
+    renderY = this.y
   ): void {
-    // Draw jetpack & steam updraft wind particles
+    // Draw jetpack & steam updraft wind particles (continuous sub-pixel space)
     for (const p of this.particles) {
       const sp = worldToScreen(p.x, p.y);
       if (!sp.visible) continue;
       ctx.fillStyle = p.color;
       const isUpdraft = p.vy < 0;
       if (isUpdraft) {
-        ctx.fillRect(Math.round(sp.sx), Math.round(sp.sy), 1, 3);
+        ctx.fillRect(sp.sx, sp.sy, 1, 3);
       } else {
         const sz = p.life > 0.14 ? 2 : 1;
-        ctx.fillRect(Math.round(sp.sx), Math.round(sp.sy), sz, sz);
+        ctx.fillRect(sp.sx, sp.sy, sz, sz);
       }
     }
 
-    const pos = worldToScreen(this.x, this.y);
+    const pos = worldToScreen(renderX, renderY);
     if (!pos.visible) return;
-    const px = Math.round(pos.sx);
-    const py = Math.round(pos.sy);
+    const px = pos.sx;
+    const py = pos.sy;
 
     // Subtle upward airflow chevrons around astronaut when lifted by steam
     if (this.inSteamUpdraft) {
@@ -478,8 +509,8 @@ export class Astronaut {
     // Articulated Sampling Gun held at shoulder along aimAngle
     const sx = px + this.facing * 2;
     const sy = py - 8;
-    const gx = Math.round(sx + Math.cos(aimAngle) * 5);
-    const gy = Math.round(sy + Math.sin(aimAngle) * 5);
+    const gx = sx + Math.cos(aimAngle) * 5;
+    const gy = sy + Math.sin(aimAngle) * 5;
 
     ctx.strokeStyle = '#9db4cc';
     ctx.lineWidth = 2;

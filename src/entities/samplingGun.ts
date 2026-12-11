@@ -539,14 +539,14 @@ export class SamplingGun {
       const sp = worldToScreen(g.x, g.y);
       if (!sp.visible) continue;
       ctx.fillStyle = g.kind === 'vacuum' ? '#ffe08a' : '#e6b85c';
-      ctx.fillRect(Math.round(sp.sx), Math.round(sp.sy), 1, 1);
+      ctx.fillRect(sp.sx, sp.sy, 1, 1);
     }
 
     for (const s of this.sparks) {
       const sp = worldToScreen(s.x, s.y);
       if (!sp.visible) continue;
       ctx.fillStyle = s.color;
-      ctx.fillRect(Math.round(sp.sx), Math.round(sp.sy), 1, 1);
+      ctx.fillRect(sp.sx, sp.sy, 1, 1);
     }
   }
 }

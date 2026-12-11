@@ -8,6 +8,75 @@ export interface MechanismEvents {
   doorsToggled: Array<{ door: GridDoor; open: boolean }>;
 }
 
+export function fillGridRect(
+  grid: CellularGrid,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+  mat: Material
+): void {
+  for (let y = y0; y < y0 + h; y++) {
+    for (let x = x0; x < x0 + w; x++) grid.set(x, y, mat);
+  }
+}
+
+export function lerpZone(
+  x: number,
+  start: number,
+  end: number,
+  blend: number,
+  original: number,
+  target: number
+): number {
+  let t = 1;
+  if (x < start + blend) t = Math.max(0, (x - start) / blend);
+  else if (x > end - blend) t = Math.max(0, (end - x) / blend);
+  const s = t * t * (3 - 2 * t);
+  return original * (1 - s) + target * s;
+}
+
+export function drawHollowStele(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  animTick: number,
+  c0: string,
+  c1: string,
+  body: string,
+  cap: string,
+  hi: string
+): void {
+  drawRadialGlow(ctx, sx, sy - 8, 1, 14 + Math.sin(animTick * 0.11) * 2, c0, c1);
+  ctx.fillStyle = body;
+  ctx.fillRect(sx - 5, sy - 15, 10, 15);
+  ctx.fillStyle = cap;
+  ctx.fillRect(sx - 4, sy - 17, 8, 2);
+  ctx.fillStyle = (animTick & 15) < 8 ? hi : '#a97fff';
+  ctx.fillRect(sx - 1, sy - 13, 3, 1);
+  ctx.fillRect(sx - 2, sy - 12, 1, 3);
+  ctx.fillRect(sx + 2, sy - 12, 1, 3);
+  ctx.fillRect(sx - 1, sy - 9, 3, 1);
+  ctx.fillStyle = '#70e2ff';
+  ctx.fillRect(sx - 2, sy - 6, 5, 1);
+}
+
+export function drawRadialGlow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r0: number,
+  r1: number,
+  c0: string,
+  c1: string
+): void {
+  const g = ctx.createRadialGradient(x, y, r0, x, y, r1);
+  g.addColorStop(0, c0);
+  g.addColorStop(1, c1);
+  ctx.fillStyle = g;
+  ctx.fillRect(x - r1, y - r1, r1 * 2, r1 * 2);
+}
+
 export function getSensorKind(sensor: PixelSensorRegion): SensorMediumKind {
   if (sensor.targetMaterials.includes(Material.STEAM)) return 'steam';
   if (sensor.targetMaterials.includes(Material.WATER)) return 'water';

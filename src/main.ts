@@ -83,6 +83,11 @@ class ElDoradoGame {
   private lastTime = 0;
   private spaceCamX = 0;
   private spaceCamY = 0;
+  private prevSpaceCamX = 0;
+  private prevSpaceCamY = 0;
+  private uiTick = 0;
+  private cachedSpaceTelemetry: string | null = null;
+  private cachedSpaceTelemetryKey = '';
 
   constructor() {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -319,7 +324,7 @@ class ElDoradoGame {
     }
 
     this.syncUI();
-    this.render();
+    this.render(1);
     this.lastTime = performance.now();
     requestAnimationFrame((t) => this.loop(t));
   }
@@ -344,6 +349,7 @@ class ElDoradoGame {
     this.canvas.width = Math.max(320, Math.floor(vw * dpr));
     this.canvas.height = Math.max(180, Math.floor(vh * dpr));
     this.ctx.imageSmoothingEnabled = false;
+    this.solar.ensureBg(this.canvas.width, this.canvas.height);
     this.input.refreshCanvasRect();
   }
 
@@ -434,12 +440,11 @@ class ElDoradoGame {
       const originBody =
         this.solar.getPlanetById(this.planet.planetId) ?? this.solar.getHomeworld();
       this.ship.launchFrom(originBody);
-      this.spaceCamX = this.ship.x;
-      this.spaceCamY = this.ship.y;
-      this.remoteSyncAccum = 0;
-      if (this.beacon.active) {
-        this.syncRemoteBeaconTelemetry();
-      }
+      this.spaceCamX = this.prevSpaceCamX = this.ship.x;
+      this.spaceCamY = this.prevSpaceCamY = this.ship.y;
+      this.cachedSpaceTelemetryKey = '';
+      // Defer remote beacon sync slightly past the swap frame to keep PLANET -> SPACE transition stutter-free
+      this.remoteSyncAccum = this.beacon.active ? 0.85 : 0;
     } else {
       this.ship.clearTrail();
       const destId: PlanetId = targetPlanetId ?? 'homeworld';
@@ -450,6 +455,7 @@ class ElDoradoGame {
       // Place astronaut cleanly beside the parked ship on landing pad
       this.astronaut.x = meta.shipX - 18;
       this.astronaut.y = meta.shipY;
+      this.astronaut.syncPrev();
       this.astronaut.vx = 0;
       this.astronaut.vy = 0;
       this.astronaut.oxygen = 100;
@@ -502,12 +508,19 @@ class ElDoradoGame {
     this.lastTime = now;
     this.accumulator += dt;
 
+    let stepped = false;
     while (this.accumulator >= FIXED_DT) {
       this.fixedUpdate(FIXED_DT);
       this.accumulator -= FIXED_DT;
+      stepped = true;
     }
 
-    this.render();
+    if (stepped) {
+      this.syncUI();
+    }
+
+    const alpha = Math.min(1, Math.max(0, this.accumulator / FIXED_DT));
+    this.render(alpha);
     requestAnimationFrame((t) => this.loop(t));
   }
 
@@ -614,8 +627,7 @@ class ElDoradoGame {
     } else {
       this.sound.setSteamUpdraftActive(false);
     }
-
-    this.syncUI();
+    this.uiTick = (this.uiTick + 1) & 0xffff;
   }
 
   private updatePlanetMode(dt: number, modalOpen: boolean): void {
@@ -828,8 +840,10 @@ class ElDoradoGame {
       }
     }
 
-    // Camera smooth wrap-around follow
-    this.planet.followCamera(this.astronaut.x, this.astronaut.y - 10, dt);
+    // Camera smooth wrap-around follow (with prev snapshot for fixed-step alpha interpolation)
+    this.planet.capturePrevCamera();
+    this.planet.followCamera(this.astronaut.x, this.astronaut.y - 10, dt, this.astronaut.grounded);
+    this.planet.syncRenderCameraToCurrent();
 
     // Update Scout Beacon (local physics + 20Hz periscope)
     if (this.beacon.active && this.beacon.planetId === def.id) {
@@ -926,7 +940,9 @@ class ElDoradoGame {
       this.hud.showToast('⚠ 飞船维生氧气偏低！请着陆壁炉星、沙漏星或冰彗星停机坪补氧');
     }
 
-    const lerp = Math.min(1, dt * 6);
+    this.prevSpaceCamX = this.spaceCamX;
+    this.prevSpaceCamY = this.spaceCamY;
+    const lerp = 1 - Math.exp(-6.5 * dt);
     this.spaceCamX += (this.ship.x - this.spaceCamX) * lerp;
     this.spaceCamY += (this.ship.y - this.spaceCamY) * lerp;
 
@@ -1510,17 +1526,33 @@ class ElDoradoGame {
   }
 
   private getSpaceTelemetry(): string | null {
-    if (this.state.mode !== 'SPACE') return null;
+    if (this.state.mode !== 'SPACE') {
+      this.cachedSpaceTelemetry = null;
+      this.cachedSpaceTelemetryKey = '';
+      return null;
+    }
+    const stateKey = `${this.lockedPlanetId ?? ''}|${this.ship.isMatchingVelocity ? 1 : 0}|${this.input.isTouchDevice ? 1 : 0}`;
+    // Update numeric velocity/distance at 10Hz (every 6 ticks), or immediately on target/mode state changes
+    if (
+      this.cachedSpaceTelemetry !== null &&
+      stateKey === this.cachedSpaceTelemetryKey &&
+      this.uiTick % 6 !== 0
+    ) {
+      return this.cachedSpaceTelemetry;
+    }
+    this.cachedSpaceTelemetryKey = stateKey;
     const locked = this.solar.getPlanetById(this.lockedPlanetId);
     if (locked) {
       const dist = Math.round(Math.hypot(locked.x - this.ship.x, locked.y - this.ship.y));
       const relV = Math.hypot(this.ship.vx - locked.vx, this.ship.vy - locked.vy).toFixed(1);
       const matchTag = this.ship.isMatchingVelocity ? ' · 匹配速度中' : '';
-      return `◎ 锁定：${locked.shortName} | 距离 ${dist}m | 相对速度 ${relV} m/s${matchTag}`;
+      this.cachedSpaceTelemetry = `◎ 锁定：${locked.shortName} | 距离 ${dist}m | 相对速度 ${relV} m/s${matchTag}`;
+      return this.cachedSpaceTelemetry;
     }
     const absV = Math.hypot(this.ship.vx, this.ship.vy).toFixed(1);
     const hint = this.input.isTouchDevice ? '点按天体或[锁定目标]' : '点击天体或按 [T] 锁定';
-    return `未锁定目标（${hint}）| 航速 ${absV} m/s`;
+    this.cachedSpaceTelemetry = `未锁定目标（${hint}）| 航速 ${absV} m/s`;
+    return this.cachedSpaceTelemetry;
   }
 
   private syncUI(): void {
@@ -1606,7 +1638,7 @@ class ElDoradoGame {
     });
   }
 
-  private render(): void {
+  private render(alpha = 1): void {
     const cw = this.canvas.width;
     const ch = this.canvas.height;
     const ctx = this.ctx;
@@ -1625,9 +1657,9 @@ class ElDoradoGame {
           (!this.state.transition.swapped && this.state.transition.from === 'SPACE')));
 
     if (renderSpace) {
-      this.renderSpaceView(ctx, cw, ch);
+      this.renderSpaceView(ctx, cw, ch, alpha);
     } else {
-      this.renderPlanetView(ctx, cw, ch);
+      this.renderPlanetView(ctx, cw, ch, alpha);
     }
 
     // Smooth Doze / Time Fast-Forward Overlay
@@ -1691,37 +1723,18 @@ class ElDoradoGame {
     }
   }
 
-  private renderPlanetView(ctx: CanvasRenderingContext2D, cw: number, ch: number): void {
-    const shoulder = this.astronaut.getShoulderPos();
+  private renderPlanetView(ctx: CanvasRenderingContext2D, cw: number, ch: number, alpha: number): void {
     const aimAngle = this.input.getCurrentAimAngle();
+    const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
+    const interpAlpha = modalOpen || this.state.mode !== 'PLANET' ? 1 : alpha;
 
-    const offscreen = this.planet.renderToOffscreen(
+    this.planet.updateRenderCamera(interpAlpha);
+    const frame = this.planet.renderToOffscreen(
       this.state.loop.progress,
       this.state.loop.elapsed,
       this.state.shipUnlocked,
       this.log.hasLinkedStatue,
-      this.state.memoryPulseTimer,
-      (offCtx) => {
-        this.astronaut.render(
-          offCtx,
-          (wx, wy) => this.planet.worldToScreen(wx, wy),
-          aimAngle
-        );
-        this.gun.render(
-          offCtx,
-          (wx, wy) => this.planet.worldToScreen(wx, wy),
-          shoulder.x,
-          shoulder.y,
-          aimAngle
-        );
-        if (this.beacon.active && this.beacon.planetId === this.planet.planetId) {
-          this.beacon.render(
-            offCtx,
-            (wx, wy) => this.planet.worldToScreen(wx, wy),
-            this.planet.animTick
-          );
-        }
-      }
+      this.state.memoryPulseTimer
     );
 
     ctx.fillStyle = '#050811';
@@ -1734,15 +1747,53 @@ class ElDoradoGame {
     const offsetY = Math.floor((ch - drawH) * 0.5);
 
     this.input.setViewportRect(offsetX, offsetY, drawW, drawH, VIEW_W, VIEW_H);
+
+    // Clip to exact viewport and blit overscanned terrain + static props at continuous sub-pixel camera offset
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(offsetX, offsetY, drawW, drawH);
+    ctx.clip();
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(offscreen, 0, 0, VIEW_W, VIEW_H, offsetX, offsetY, drawW, drawH);
+    ctx.drawImage(
+      frame.canvas,
+      0,
+      0,
+      frame.offW,
+      frame.offH,
+      offsetX - frame.fracX * scale,
+      offsetY - frame.fracY * scale,
+      frame.offW * scale,
+      frame.offH * scale
+    );
+
+    // Draw dynamic entities in the exact same continuous sub-pixel camera space (zero background/entity desync!)
+    ctx.translate(offsetX, offsetY);
+    ctx.scale(scale, scale);
+    const w2s = (wx: number, wy: number) => this.planet.worldToScreen(wx, wy);
+    const interpAstro = this.astronaut.getInterpolatedPos(interpAlpha, this.planet.grid);
+    const interpShoulderX = this.planet.grid.wrapX(interpAstro.x + this.astronaut.facing * 2);
+    const interpShoulderY = interpAstro.y - 9;
+    this.astronaut.render(ctx, w2s, aimAngle, interpAstro.x, interpAstro.y);
+    this.gun.render(ctx, w2s, interpShoulderX, interpShoulderY, aimAngle);
+    if (this.beacon.active && this.beacon.planetId === this.planet.planetId) {
+      this.beacon.render(ctx, w2s, this.planet.animTick, interpAlpha, this.planet.grid);
+    }
+    ctx.restore();
   }
 
-  private renderSpaceView(ctx: CanvasRenderingContext2D, cw: number, ch: number): void {
+  private renderSpaceView(ctx: CanvasRenderingContext2D, cw: number, ch: number, alpha: number): void {
     const scale = Math.max(1, Math.min(cw / 560, ch / 330));
     this.lastSpaceScale = scale;
     const logicalW = cw / scale;
     const logicalH = ch / scale;
+    const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
+    const t = modalOpen || this.state.mode !== 'SPACE' ? 1 : alpha;
+
+    const camX = this.prevSpaceCamX + (this.spaceCamX - this.prevSpaceCamX) * t;
+    const camY = this.prevSpaceCamY + (this.spaceCamY - this.prevSpaceCamY) * t;
+    const renderOrbitTime =
+      this.solar.prevOrbitTime + (this.solar.orbitTime - this.solar.prevOrbitTime) * t;
+    const interpShip = this.ship.getInterpolated(t);
 
     const lockedPlanet = this.solar.getPlanetById(this.lockedPlanetId);
     const beaconBadge: PlanetBeaconBadge | null =
@@ -1763,26 +1814,38 @@ class ElDoradoGame {
           }
         : null;
 
+    this.solar.drawBg(ctx, cw, ch);
     ctx.save();
     ctx.scale(scale, scale);
     this.solar.render(
       ctx,
       logicalW,
       logicalH,
-      this.spaceCamX,
-      this.spaceCamY,
+      camX,
+      camY,
       this.state.loop.progress,
       this.ship.nearestPlanet ? this.ship.nearestPlanet.id : null,
       this.lockedPlanetId,
-      this.ship.x,
-      this.ship.y,
+      interpShip.x,
+      interpShip.y,
       this.ship.vx,
       this.ship.vy,
       this.exploreBadges,
       beaconBadge,
-      orreryPreview
+      orreryPreview,
+      renderOrbitTime
     );
-    this.ship.render(ctx, logicalW, logicalH, this.spaceCamX, this.spaceCamY, lockedPlanet, this.solar);
+    this.ship.render(
+      ctx,
+      logicalW,
+      logicalH,
+      camX,
+      camY,
+      lockedPlanet,
+      this.solar,
+      t,
+      renderOrbitTime
+    );
     ctx.restore();
   }
 }

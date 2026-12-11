@@ -1,6 +1,6 @@
 import { CellularGrid, DEFAULT_PLANET_THEME } from './cellularGrid';
 import { Material } from './materials';
-import { syncAllDoorsToGrid } from './mechanisms';
+import { drawHollowStele, drawRadialGlow, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
 import {
   GridDoor,
   OxygenVent,
@@ -43,21 +43,6 @@ function computeSurfaceY(w: number): Int16Array {
     surfaceY[x] = Math.round(y);
   }
   return surfaceY;
-}
-
-function fillRect(
-  grid: CellularGrid,
-  x0: number,
-  y0: number,
-  w: number,
-  h: number,
-  mat: Material
-): void {
-  for (let y = y0; y < y0 + h; y++) {
-    for (let x = x0; x < x0 + w; x++) {
-      grid.set(x, y, mat);
-    }
-  }
 }
 
 function fillCircle(
@@ -138,13 +123,13 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     },
     {
       id: 'hw_hydro_sensor',
-      x: 447,
+      x: 445,
       y: 218,
-      w: 28,
+      w: 30,
       h: 7,
       targetMaterials: [Material.WATER],
-      threshold: 48,
-      releaseThreshold: 34,
+      threshold: 42,
+      releaseThreshold: 30,
       latch: true,
       label: '沉沙水感皿',
       conduitPoints: [
@@ -430,31 +415,31 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   // Meltable THIN_ICE entrance curtain in Geothermal Cavern east wall (x = 373..374, y = 194..216 -> 23px tall >= 20px!)
   fillRect(grid, 373, 194, 2, 23, Material.THIN_ICE);
   fillRect(grid, 375, 194, 1, 23, Material.EMPTY);
-  // Compact Sand-Displacement Pool (x = 418..443, y = 217..229 -> 26px wide, water sits 1px below weir crest!)
-  // Spraying ~80-95 SAND grains sinks & displaces >=48 WATER cleanly over the weir into hw_hydro_sensor!
-  fillRect(grid, 418, 217, 26, 13, Material.EMPTY);
-  fillRect(grid, 418, 222, 3, 8, Material.RUIN_STONE); // Smooth west swim-out step
-  fillRect(grid, 441, 222, 3, 8, Material.RUIN_STONE); // Smooth east swim-out step
-  for (let y = 219; y <= 229; y++) {
-    for (let x = 418; x <= 443; x++) {
+  // High-efficiency Sand-Displacement Pool (x = 418..441 -> 24px wide, water filled flush to weir crest y=218!)
+  // Contained at t=0 (0 pre-spill), then every sprayed sand grain immediately displaces water EAST over y=217 weir!
+  fillRect(grid, 418, 217, 24, 13, Material.EMPTY);
+  fillRect(grid, 418, 221, 3, 9, Material.RUIN_STONE); // Smooth 4px west swim-out step
+  fillRect(grid, 439, 221, 3, 9, Material.RUIN_STONE); // Smooth 3px east swim-out step
+  for (let y = 218; y <= 229; y++) {
+    for (let x = 418; x <= 441; x++) {
       if (grid.get(x, y) === Material.EMPTY) grid.set(x, y, Material.WATER);
     }
   }
-  // Weir divider stone (x = 444..446, top y = 218 -> 1px lower than west deck y=217 so displaced water spills east!)
-  fillRect(grid, 444, 217, 3, 1, Material.EMPTY);
-  fillRect(grid, 444, 218, 3, 14, Material.RUIN_STONE);
-  // Water Sensor Basin (`hw_hydro_sensor`: x = 447..474, y = 218..224 -> 28x7 recessed dish with smooth 3px walk ledges)
-  fillRect(grid, 447, 217, 28, 8, Material.EMPTY);
-  fillRect(grid, 447, 221, 3, 4, Material.RUIN_STONE);
+  // Weir divider stone (x = 442..444, top y=218 flush with pool water -> open channel y=217 spills cleanly east!)
+  fillRect(grid, 442, 217, 3, 1, Material.EMPTY);
+  fillRect(grid, 442, 218, 3, 14, Material.RUIN_STONE);
+  // Water Sensor Basin (`hw_hydro_sensor`: x = 445..474, y = 218..224 -> 30x7 recessed dish with smooth 3px walk ledges)
+  fillRect(grid, 445, 217, 30, 8, Material.EMPTY);
+  fillRect(grid, 445, 221, 3, 4, Material.RUIN_STONE);
   fillRect(grid, 472, 221, 3, 4, Material.RUIN_STONE);
   // Gate lintel above `hw_hydro_gate` (x = 480..483, y = 185..192; doorway y = 193..216 -> 24px headroom!)
   fillRect(grid, 480, 185, 4, 8, Material.RUIN_STONE);
-  // Generous local golden sand mound inside chamber (~220 grains at x=392..412, kept clear of vent_hydro_vault at x=382!)
+  // Local golden sand mound (~200 grains at x=390..407, leaving clear firing deck x=408..417 right beside pool!)
   for (let y = 200; y < 217; y++) {
     const p = (y - 200) / 17;
-    const hw = Math.round(3 + p * 7);
-    for (let x = 402 - hw; x <= 402 + hw; x++) {
-      if (x >= 390 && x <= 412 && grid.get(x, y) === Material.EMPTY) {
+    const hw = Math.round(3 + p * 6);
+    for (let x = 398 - hw; x <= 398 + hw; x++) {
+      if (x >= 390 && x <= 407 && grid.get(x, y) === Material.EMPTY) {
         grid.set(x, y, Material.SAND);
       }
     }
@@ -646,16 +631,10 @@ function renderHomeworldProps(
     ctx.fillRect(lx + 3, ly - 9, 2, 2);
   }
 
-  // Warm campfire glow halo
   if (meta.campfireX !== undefined && meta.campfireY !== undefined) {
     const cf = worldToScreen(meta.campfireX, meta.campfireY - 3);
     if (cf.visible) {
-      const pulse = 24 + Math.sin(animTick * 0.16) * 3;
-      const grad = ctx.createRadialGradient(cf.sx, cf.sy, 2, cf.sx, cf.sy, pulse);
-      grad.addColorStop(0, 'rgba(255, 190, 86, 0.34)');
-      grad.addColorStop(1, 'rgba(255, 120, 30, 0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(cf.sx - pulse, cf.sy - pulse, pulse * 2, pulse * 2);
+      drawRadialGlow(ctx, cf.sx, cf.sy, 2, 24 + Math.sin(animTick * 0.16) * 3, 'rgba(255, 190, 86, 0.34)', 'rgba(255, 120, 30, 0)');
     }
   }
 
@@ -699,12 +678,7 @@ function renderHomeworldProps(
   if (freq.visible) {
     const fx = Math.round(freq.sx);
     const fy = Math.round(freq.sy);
-    const auraR = 16 + Math.sin(animTick * 0.12) * 2.5;
-    const aura = ctx.createRadialGradient(fx, fy - 9, 1, fx, fy - 9, auraR);
-    aura.addColorStop(0, 'rgba(255, 164, 72, 0.42)');
-    aura.addColorStop(1, 'rgba(255, 110, 40, 0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(fx - auraR, fy - 9 - auraR, auraR * 2, auraR * 2);
+    drawRadialGlow(ctx, fx, fy - 9, 1, 16 + Math.sin(animTick * 0.12) * 2.5, 'rgba(255, 164, 72, 0.42)', 'rgba(255, 110, 40, 0)');
 
     ctx.fillStyle = '#5c4b6e';
     ctx.fillRect(fx - 5, fy - 16, 10, 16);
@@ -789,11 +763,7 @@ function renderHomeworldProps(
     ctx.fillRect(sx - 1, sy - 13, 2, 2);
 
     if (activeGlow) {
-      const aura = ctx.createRadialGradient(sx, sy - 14, 2, sx, sy - 14, 20);
-      aura.addColorStop(0, 'rgba(108, 247, 255, 0.34)');
-      aura.addColorStop(1, 'rgba(108, 247, 255, 0)');
-      ctx.fillStyle = aura;
-      ctx.fillRect(sx - 20, sy - 34, 40, 40);
+      drawRadialGlow(ctx, sx, sy - 14, 2, 20, 'rgba(108, 247, 255, 0.34)', 'rgba(108, 247, 255, 0)');
     }
   }
 
@@ -842,45 +812,8 @@ function renderHomeworldProps(
   // v0.35 Subterranean Hollow Singularity Tablet inside Hydro Vault (504, 217)
   const hTab = worldToScreen(504, 217);
   if (hTab.visible) {
-    const hx = Math.round(hTab.sx);
-    const hy = Math.round(hTab.sy);
-    const auraR = 14 + Math.sin(animTick * 0.11) * 2;
-    const aura = ctx.createRadialGradient(hx, hy - 8, 1, hx, hy - 8, auraR);
-    aura.addColorStop(0, 'rgba(180, 140, 255, 0.42)');
-    aura.addColorStop(1, 'rgba(110, 80, 210, 0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(hx - auraR, hy - 8 - auraR, auraR * 2, auraR * 2);
-    ctx.fillStyle = '#4f466e';
-    ctx.fillRect(hx - 5, hy - 15, 10, 15);
-    ctx.fillStyle = '#8b74b8';
-    ctx.fillRect(hx - 4, hy - 17, 8, 2);
-    // Violet ● singularity foreshadowing ring glyph
-    ctx.fillStyle = (animTick & 15) < 8 ? '#dfc4ff' : '#a97fff';
-    ctx.fillRect(hx - 1, hy - 13, 3, 1);
-    ctx.fillRect(hx - 2, hy - 12, 1, 3);
-    ctx.fillRect(hx + 2, hy - 12, 1, 3);
-    ctx.fillRect(hx - 1, hy - 9, 3, 1);
-    ctx.fillStyle = '#70e2ff';
-    ctx.fillRect(hx - 2, hy - 6, 5, 1);
+    drawHollowStele(ctx, Math.round(hTab.sx), Math.round(hTab.sy), animTick, 'rgba(180,140,255,.42)', 'rgba(110,80,210,0)', '#4f466e', '#8b74b8', '#dfc4ff');
   }
-}
-
-function lerpZone(
-  x: number,
-  start: number,
-  end: number,
-  blend: number,
-  original: number,
-  target: number
-): number {
-  let t = 1;
-  if (x < start + blend) {
-    t = Math.max(0, (x - start) / blend);
-  } else if (x > end - blend) {
-    t = Math.max(0, (end - x) / blend);
-  }
-  const smooth = t * t * (3 - 2 * t);
-  return original * (1 - smooth) + target * smooth;
 }
 
 export const HOMEWORLD_DEF: PlanetDefinition = {

@@ -1,6 +1,14 @@
 import { ClueId, TIMELINE_WINDOWS } from '../core/types';
 import { OrreryKnowledgeState } from '../core/shipLog';
 
+const TAU = Math.PI * 2;
+const drawCircle = (ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fill: boolean) => {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, TAU);
+  if (fill) ctx.fill();
+  else ctx.stroke();
+};
+
 export const COMET_MELT_HEAT_THRESHOLD = 0.65;
 export const ORBIT_LEAD_ARC_SECONDS = 10;
 const HEAT_DIST_FAR = 190;
@@ -88,9 +96,19 @@ interface SpaceStar {
 export class SolarSystem {
   public readonly planets: PlanetBody[];
   public orbitTime = 0;
+  public prevOrbitTime = 0;
   public lastClickTargets: SpaceWaypointHitbox[] = [];
   private readonly stars: SpaceStar[];
+  public readonly orbits: Float32Array[] = [];
+  private readonly leadX = new Float32Array(20);
+  private readonly leadY = new Float32Array(20);
+  private readonly twCache = new Map<string, number>();
+  private readonly tmp = { x: 0, y: 0 };
   private cachedCometThermalArc: CometThermalArc | null = null;
+  private bgC: HTMLCanvasElement | null = null;
+  private bgW = 0;
+  private bgH = 0;
+  private coronas: HTMLCanvasElement[] | null = null;
 
   constructor() {
     this.planets = [
@@ -184,12 +202,89 @@ export class SolarSystem {
     ];
 
     this.stars = this.generateStarfield(160);
+    this.cachedCometThermalArc = this.getCometThermalArc(28);
+    this.initCaches();
     this.update(0);
+    this.prevOrbitTime = this.orbitTime;
   }
 
   public reset(): void {
-    this.orbitTime = 0;
+    this.orbitTime = this.prevOrbitTime = 0;
     this.update(0);
+  }
+
+  private initCaches(): void {
+    for (const p of this.planets) {
+      const buf = new Float32Array(146);
+      const ct = Math.cos(p.orbitTilt), st = Math.sin(p.orbitTilt);
+      for (let i = 0; i <= 72; i++) {
+        const a = (i / 72) * TAU, ex = Math.cos(a) * p.orbitRx, ey = Math.sin(a) * p.orbitRy;
+        buf[i * 2] = ex * ct - ey * st;
+        buf[i * 2 + 1] = ex * st + ey * ct;
+      }
+      this.orbits.push(buf);
+    }
+    if (typeof document === 'undefined') return;
+    const specs: Array<[string, string, number, string]> = [
+      ['rgba(255,244,170,1)', 'rgba(255,175,58,.42)', 0.5, 'rgba(255,120,20,0)'],
+      ['rgba(255,155,72,1)', 'rgba(230,60,42,.45)', 0.5, 'rgba(180,20,20,0)'],
+      ['rgba(220,252,255,1)', 'rgba(110,210,255,.65)', 0.4, 'rgba(60,120,255,0)'],
+    ];
+    this.coronas = specs.map(([c0, c1, s1, c2]) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 96;
+      const g = c.getContext('2d');
+      if (g) {
+        const rg = g.createRadialGradient(48, 48, 6, 48, 48, 48);
+        rg.addColorStop(0, c0); rg.addColorStop(s1, c1); rg.addColorStop(1, c2);
+        g.fillStyle = rg; g.fillRect(0, 0, 96, 96);
+      }
+      return c;
+    });
+    const w = document.createElement('canvas').getContext('2d');
+    if (w) {
+      const sample = this.planets.map((p) => p.name).join('') + '☀✦✓◎0123456789m';
+      for (const f of ['bold 9.5px sans-serif', 'bold 8.5px monospace', 'bold 7.5px sans-serif', '8px sans-serif']) {
+        w.font = f; w.fillText(sample, 0, 12);
+      }
+    }
+  }
+
+  public ensureBg(cw: number, ch: number): HTMLCanvasElement | null {
+    if (typeof document === 'undefined' || cw <= 0 || ch <= 0) return null;
+    if (this.bgC && this.bgW === cw && this.bgH === ch) return this.bgC;
+    const c = (this.bgC ??= document.createElement('canvas'));
+    c.width = this.bgW = cw; c.height = this.bgH = ch;
+    const g = c.getContext('2d', { alpha: false });
+    if (!g) return null;
+    g.fillStyle = '#050814';
+    g.fillRect(0, 0, cw, ch);
+    const neb = g.createRadialGradient(cw * 0.5, ch * 0.5, 10, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.65);
+    neb.addColorStop(0, 'rgba(22,34,68,.45)');
+    neb.addColorStop(0.55, 'rgba(10,16,36,.25)');
+    neb.addColorStop(1, 'rgba(5,8,20,0)');
+    g.fillStyle = neb; g.fillRect(0, 0, cw, ch);
+    const ps = Math.max(1, Math.round(Math.min(cw, ch) / 480));
+    for (let i = 32; i < this.stars.length; i++) {
+      const s = this.stars[i];
+      g.fillStyle = `rgba(210,228,255,${(s.alpha * 0.85).toFixed(2)})`;
+      g.fillRect((s.x * cw / 1400) | 0, (s.y * ch / 900) | 0, s.size * ps, s.size * ps);
+    }
+    return c;
+  }
+
+  public drawBg(ctx: CanvasRenderingContext2D, cw: number, ch: number): void {
+    const bg = this.ensureBg(cw, ch);
+    if (bg) ctx.drawImage(bg, 0, 0);
+    else { ctx.fillStyle = '#050814'; ctx.fillRect(0, 0, cw, ch); }
+  }
+
+  public orbitXY(p: PlanetBody, timeSec: number, out: { x: number; y: number }): void {
+    const a = p.initialAngle + p.angularSpeed * timeSec;
+    const ex = Math.cos(a) * p.orbitRx, ey = Math.sin(a) * p.orbitRy;
+    const ct = Math.cos(p.orbitTilt), st = Math.sin(p.orbitTilt);
+    out.x = ex * ct - ey * st;
+    out.y = ex * st + ey * ct;
   }
 
   public getHomeworld(): PlanetBody {
@@ -319,25 +414,6 @@ export class SolarSystem {
     };
   }
 
-  /**
-   * Computes exact future orbital trajectory points over the next `durationSec` seconds (8-10s lead arc).
-   */
-  public getOrbitLeadArc(
-    planetId: PlanetBody['id'],
-    durationSec = ORBIT_LEAD_ARC_SECONDS,
-    segments = 16
-  ): Array<{ x: number; y: number; t: number }> {
-    const p = this.getPlanetById(planetId);
-    if (!p) return [];
-    const pts: Array<{ x: number; y: number; t: number }> = [];
-    for (let i = 0; i <= segments; i++) {
-      const dt = (durationSec * i) / segments;
-      const st = this.computeOrbitState(p, this.orbitTime + dt);
-      pts.push({ x: st.x, y: st.y, t: dt });
-    }
-    return pts;
-  }
-
   public pickPlanetAtLogical(lx: number, ly: number): PlanetBody | null {
     let best: PlanetBody | null = null;
     let bestD2 = Infinity;
@@ -354,6 +430,7 @@ export class SolarSystem {
   }
 
   public update(dt: number): void {
+    this.prevOrbitTime = this.orbitTime;
     this.orbitTime += dt;
     for (const p of this.planets) {
       const st = this.computeOrbitState(p, this.orbitTime);
@@ -391,28 +468,32 @@ export class SolarSystem {
     shipVy: number,
     exploreBadges?: PlanetExploreBadgeMap,
     beaconBadge?: PlanetBeaconBadge | null,
-    orreryPreview?: OrreryPreviewState | null
+    orreryPreview?: OrreryPreviewState | null,
+    renderOrbitTime = this.orbitTime
   ): void {
     this.lastClickTargets.length = 0;
 
-    // Deep space background
-    ctx.fillStyle = '#050814';
-    ctx.fillRect(0, 0, viewW, viewH);
-
-    // Parallax starfield
-    for (const s of this.stars) {
+    // 32 bright foreground parallax stars in a single fillStyle pass (zero per-star string allocs!)
+    ctx.fillStyle = 'rgba(220, 238, 255, 0.78)';
+    for (let i = 0; i < 32 && i < this.stars.length; i++) {
+      const s = this.stars[i];
       const sx = (((s.x - camX * 0.2) % viewW) + viewW) % viewW;
       const sy = (((s.y - camY * 0.2) % viewH) + viewH) % viewH;
-      ctx.fillStyle = `rgba(215, 232, 255, ${s.alpha})`;
-      ctx.fillRect(Math.floor(sx), Math.floor(sy), s.size, s.size);
+      ctx.fillRect(sx | 0, sy | 0, s.size, s.size);
     }
 
-    const toScreenX = (wx: number) => viewW * 0.5 + (wx - camX);
-    const toScreenY = (wy: number) => viewH * 0.5 + (wy - camY);
+    const halfW = viewW * 0.5;
+    const halfH = viewH * 0.5;
+    const offX = halfW - camX;
+    const offY = halfH - camY;
+    const toScreenX = (wx: number) => offX + wx;
+    const toScreenY = (wy: number) => offY + wy;
 
-    // Draw orbital guide paths
+    // Draw pre-baked orbital guide paths (zero trig per frame!)
     ctx.save();
-    for (const p of this.planets) {
+    for (let pi = 0; pi < this.planets.length; pi++) {
+      const p = this.planets[pi];
+      const poly = this.orbits[pi];
       const isLocked = p.id === lockedId;
       ctx.strokeStyle = isLocked
         ? 'rgba(110, 245, 255, 0.42)'
@@ -421,41 +502,33 @@ export class SolarSystem {
           : 'rgba(130, 175, 225, 0.16)';
       ctx.lineWidth = isLocked ? 1.4 : 1;
       ctx.beginPath();
-      const steps = 72;
-      const ct = Math.cos(p.orbitTilt);
-      const st = Math.sin(p.orbitTilt);
-      for (let i = 0; i <= steps; i++) {
-        const a = (i / steps) * Math.PI * 2;
-        const ex = Math.cos(a) * p.orbitRx;
-        const ey = Math.sin(a) * p.orbitRy;
-        const wx = ex * ct - ey * st;
-        const wy = ex * st + ey * ct;
-        const sx = toScreenX(wx);
-        const sy = toScreenY(wy);
+      for (let i = 0; i < poly.length; i += 2) {
+        const sx = offX + poly[i];
+        const sy = offY + poly[i + 1];
         if (i === 0) ctx.moveTo(sx, sy);
         else ctx.lineTo(sx, sy);
       }
       ctx.stroke();
     }
 
-    // Ice Comet perihelion melting thermal arc (exact ambientHeat >= 0.65 zone, orange-cyan highlight)
+    // Ice Comet perihelion melting thermal arc (zero per-frame createLinearGradient!)
     const thermalArc = (this.cachedCometThermalArc ??= this.getCometThermalArc(28));
     if (thermalArc && thermalArc.points.length >= 2) {
       const pts = thermalArc.points;
       const p0 = pts[0];
       const pMid = pts[pts.length >> 1];
       const p1 = pts[pts.length - 1];
-      const sx0 = toScreenX(p0.x);
-      const sy0 = toScreenY(p0.y);
-      const sx1 = toScreenX(p1.x);
-      const sy1 = toScreenY(p1.y);
+      const sx0 = offX + p0.x;
+      const sy0 = offY + p0.y;
+      const sx1 = offX + p1.x;
+      const sy1 = offY + p1.y;
       const cometHeat = this.getPlanetAmbientHeat('comet');
       const isHotNow = cometHeat >= COMET_MELT_HEAT_THRESHOLD;
 
       ctx.beginPath();
       for (let i = 0; i < pts.length; i++) {
-        const sx = toScreenX(pts[i].x);
-        const sy = toScreenY(pts[i].y);
+        const sx = offX + pts[i].x;
+        const sy = offY + pts[i].y;
         if (i === 0) ctx.moveTo(sx, sy);
         else ctx.lineTo(sx, sy);
       }
@@ -464,12 +537,22 @@ export class SolarSystem {
       ctx.lineCap = 'round';
       ctx.stroke();
 
-      const arcGrad = ctx.createLinearGradient(sx0, sy0, sx1, sy1);
-      arcGrad.addColorStop(0, '#ff983c');
-      arcGrad.addColorStop(0.5, '#72f6ff');
-      arcGrad.addColorStop(1, '#ff983c');
-      ctx.strokeStyle = arcGrad;
+      ctx.strokeStyle = '#ff983c';
       ctx.lineWidth = isHotNow ? 2.6 : 2;
+      ctx.stroke();
+
+      // Cyan inner peak highlight (middle 50% of perihelion arc)
+      const q1 = pts.length >> 2;
+      const q3 = pts.length - q1;
+      ctx.beginPath();
+      for (let i = q1; i < q3; i++) {
+        const sx = offX + pts[i].x;
+        const sy = offY + pts[i].y;
+        if (i === q1) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.strokeStyle = '#58e4ff';
+      ctx.lineWidth = isHotNow ? 2.4 : 1.8;
       ctx.stroke();
 
       // Crisp thermal window entry/exit pips
@@ -479,28 +562,36 @@ export class SolarSystem {
       ctx.arc(sx1, sy1, 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle micro-tag slightly outward from perihelion midpoint when visible on screen
-      const midSX = toScreenX(pMid.x);
-      const midSY = toScreenY(pMid.y);
+      const midSX = offX + pMid.x;
+      const midSY = offY + pMid.y;
       if (midSX >= 36 && midSX <= viewW - 36 && midSY >= 28 && midSY <= viewH - 24) {
         const md = Math.hypot(pMid.x, pMid.y) || 1;
-        const lblX = midSX + (pMid.x / md) * 14;
-        const lblY = midSY + (pMid.y / md) * 14;
         ctx.font = 'bold 7.5px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = isHotNow ? '#a6fbff' : 'rgba(255, 206, 138, 0.85)';
-        ctx.fillText('☀ 融冰热区', lblX, lblY);
+        ctx.fillText('☀ 融冰热区', midSX + (pMid.x / md) * 14, midSY + (pMid.y / md) * 14);
       }
     }
 
-    // Locked target future orbital lead arc (exact 10s predictive dashed trajectory)
+    // Locked target future orbital lead arc (zero-allocation pre-allocated buffers!)
     if (lockedId) {
-      const leadPts = this.getOrbitLeadArc(lockedId, ORBIT_LEAD_ARC_SECONDS, 16);
-      if (leadPts.length >= 2) {
+      const lp = this.getPlanetById(lockedId);
+      if (lp) {
+        const segs = 16;
+        const ct = Math.cos(lp.orbitTilt);
+        const st = Math.sin(lp.orbitTilt);
         ctx.beginPath();
-        for (let i = 0; i < leadPts.length; i++) {
-          const sx = toScreenX(leadPts[i].x);
-          const sy = toScreenY(leadPts[i].y);
+        for (let i = 0; i <= segs; i++) {
+          const dt = (ORBIT_LEAD_ARC_SECONDS * i) / segs;
+          const a = lp.initialAngle + lp.angularSpeed * (renderOrbitTime + dt);
+          const ex = Math.cos(a) * lp.orbitRx;
+          const ey = Math.sin(a) * lp.orbitRy;
+          const wx = ex * ct - ey * st;
+          const wy = ex * st + ey * ct;
+          this.leadX[i] = wx;
+          this.leadY[i] = wy;
+          const sx = offX + wx;
+          const sy = offY + wy;
           if (i === 0) ctx.moveTo(sx, sy);
           else ctx.lineTo(sx, sy);
         }
@@ -510,13 +601,12 @@ export class SolarSystem {
         ctx.stroke();
         ctx.setLineDash([]);
 
-        const last = leadPts[leadPts.length - 1];
-        const prev = leadPts[leadPts.length - 2];
-        const ex = toScreenX(last.x);
-        const ey = toScreenY(last.y);
-        const dir = Math.atan2(last.y - prev.y, last.x - prev.x);
-
-        // Directional intercept arrowhead at t + 10s tip
+        const ex = offX + this.leadX[segs];
+        const ey = offY + this.leadY[segs];
+        const dir = Math.atan2(
+          this.leadY[segs] - this.leadY[segs - 1],
+          this.leadX[segs] - this.leadX[segs - 1]
+        );
         ctx.save();
         ctx.translate(ex, ey);
         ctx.rotate(dir);
@@ -533,104 +623,80 @@ export class SolarSystem {
     }
     ctx.restore();
 
-    // Central Star: Helios
-    const sunSX = toScreenX(0);
-    const sunSY = toScreenY(0);
+    // Central Star: Helios (uses pre-rendered 128x128 corona sprite -> 0 createRadialGradient/frame!)
+    const sunSX = offX;
+    const sunSY = offY;
     const sunR = this.getSunRadius(loopProgress);
     const collapsing = loopProgress >= 0.94;
     const redGiant = loopProgress >= 0.65 && !collapsing;
 
     const coronaR = sunR * 2.4;
-    const corona = ctx.createRadialGradient(sunSX, sunSY, sunR * 0.3, sunSX, sunSY, coronaR);
-    if (collapsing) {
-      corona.addColorStop(0, 'rgba(220, 252, 255, 1)');
-      corona.addColorStop(0.4, 'rgba(110, 210, 255, 0.65)');
-      corona.addColorStop(1, 'rgba(60, 120, 255, 0)');
-    } else if (redGiant) {
-      corona.addColorStop(0, 'rgba(255, 155, 72, 1)');
-      corona.addColorStop(0.5, 'rgba(230, 60, 42, 0.45)');
-      corona.addColorStop(1, 'rgba(180, 20, 20, 0)');
-    } else {
-      corona.addColorStop(0, 'rgba(255, 244, 170, 1)');
-      corona.addColorStop(0.5, 'rgba(255, 175, 58, 0.42)');
-      corona.addColorStop(1, 'rgba(255, 120, 20, 0)');
+    if (this.coronas) {
+      const sp = this.coronas[collapsing ? 2 : redGiant ? 1 : 0];
+      ctx.drawImage(sp, sunSX - coronaR, sunSY - coronaR, coronaR * 2, coronaR * 2);
     }
-    ctx.fillStyle = corona;
-    ctx.beginPath();
-    ctx.arc(sunSX, sunSY, coronaR, 0, Math.PI * 2);
-    ctx.fill();
 
     ctx.fillStyle = collapsing ? '#e0fcff' : redGiant ? '#ff6a3c' : '#ffe37a';
-    ctx.beginPath();
-    ctx.arc(sunSX, sunSY, sunR, 0, Math.PI * 2);
-    ctx.fill();
+    drawCircle(ctx, sunSX, sunSY, sunR, true);
 
     // Draw planets & track on-screen click targets
     const edgePadX = 36;
     const edgeMinY = 44;
     const edgeMaxY = viewH - 30;
-    const halfW = viewW * 0.5;
-    const halfH = viewH * 0.5;
+    const tmpPos = this.tmp;
 
     for (const p of this.planets) {
-      const px = toScreenX(p.x);
-      const py = toScreenY(p.y);
+      this.orbitXY(p, renderOrbitTime, tmpPos);
+      const pwx = tmpPos.x;
+      const pwy = tmpPos.y;
+      const px = offX + pwx;
+      const py = offY + pwy;
       const isLocked = p.id === lockedId;
-      const dist = Math.hypot(p.x - shipX, p.y - shipY);
+      const dist = Math.hypot(pwx - shipX, pwy - shipY);
       const relV = Math.hypot(shipVx - p.vx, shipVy - p.vy);
 
       // Register planet disc click hitbox
       this.lastClickTargets.push({ planet: p, sx: px, sy: py, hitRadius: p.radius + 16 });
 
-      // Comet icy tail pointing directly away from Sun (dramatically intensifies near perihelion!)
+      // Comet icy tail pointing away from Sun (2-pass solid alpha strokes -> 0 createLinearGradient!)
       if (p.id === 'comet') {
-        const dSun = Math.hypot(p.x, p.y) || 1;
-        const heat = this.getPlanetAmbientHeat('comet');
-        const awayX = p.x / dSun;
-        const awayY = p.y / dSun;
+        const dSun = Math.hypot(pwx, pwy) || 1;
+        const heat = this.getAmbientHeatAt(pwx, pwy);
+        const awayX = pwx / dSun;
+        const awayY = pwy / dSun;
         const tailLen = 28 + heat * 36;
-        const grad = ctx.createLinearGradient(px, py, px + awayX * tailLen, py + awayY * tailLen);
-        grad.addColorStop(
-          0,
-          heat >= 0.65 ? 'rgba(215, 252, 255, 0.92)' : 'rgba(155, 245, 255, 0.65)'
-        );
-        grad.addColorStop(
-          0.45,
-          heat >= 0.65 ? 'rgba(120, 232, 255, 0.48)' : 'rgba(120, 210, 255, 0.25)'
-        );
-        grad.addColorStop(1, 'rgba(120, 210, 255, 0)');
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = heat >= 0.65 ? 9.5 : 7;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle =
+          heat >= 0.65 ? 'rgba(120, 232, 255, 0.32)' : 'rgba(120, 210, 255, 0.18)';
+        ctx.lineWidth = heat >= 0.65 ? 9 : 6.5;
         ctx.beginPath();
         ctx.moveTo(px, py);
         ctx.lineTo(px + awayX * tailLen, py + awayY * tailLen);
         ctx.stroke();
+
+        ctx.strokeStyle =
+          heat >= 0.65 ? 'rgba(215, 252, 255, 0.72)' : 'rgba(165, 246, 255, 0.48)';
+        ctx.lineWidth = heat >= 0.65 ? 5 : 3.8;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + awayX * (tailLen * 0.52), py + awayY * (tailLen * 0.52));
+        ctx.stroke();
       }
 
-      // Highlight proximity interaction ring
       if (nearestId === p.id) {
         ctx.strokeStyle = p.landable ? '#69e29c' : '#5ee6e6';
         ctx.lineWidth = 1.5;
         ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.arc(px, py, p.interactRadius, 0, Math.PI * 2);
-        ctx.stroke();
+        drawCircle(ctx, px, py, p.interactRadius, false);
         ctx.setLineDash([]);
       }
 
-      // Planet disc
       ctx.fillStyle = p.colorCore;
-      ctx.beginPath();
-      ctx.arc(px, py, p.radius, 0, Math.PI * 2);
-      ctx.fill();
+      drawCircle(ctx, px, py, p.radius, true);
 
-      // Simple surface motif band
       ctx.fillStyle = p.colorAccent;
-      ctx.beginPath();
-      ctx.arc(px + p.radius * 0.25, py - p.radius * 0.15, p.radius * 0.45, 0, Math.PI * 2);
-      ctx.fill();
+      drawCircle(ctx, px + p.radius * 0.25, py - p.radius * 0.15, p.radius * 0.45, true);
 
-      // Landable ring halo (emerald-cyan for Homeworld, warm gold for Hourglass, frost cyan for Ice Comet)
       if (p.landable) {
         ctx.strokeStyle =
           p.id === 'hourglass'
@@ -639,9 +705,7 @@ export class SolarSystem {
               ? 'rgba(126, 246, 255, 0.78)'
               : 'rgba(130, 238, 255, 0.55)';
         ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(px, py, p.radius + 2.5, 0, Math.PI * 2);
-        ctx.stroke();
+        drawCircle(ctx, px, py, p.radius + 2.5, false);
       }
 
       // Locked target corner reticle brackets
@@ -820,25 +884,20 @@ export class SolarSystem {
         ? 'rgba(255, 118, 92, 0.72)'
         : 'rgba(130, 236, 255, 0.42)';
     ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(sunSX, sunSY, projSunR + 2, 0, Math.PI * 2);
-    ctx.stroke();
+    drawCircle(ctx, sunSX, sunSY, projSunR + 2, false);
 
     for (const p of this.planets) {
       const unlocked = Boolean(preview.knowledge[p.id]);
-      const st = this.computeOrbitState(p, scrubSec);
-      const gx = toScreenX(st.x);
-      const gy = toScreenY(st.y);
+      this.orbitXY(p, scrubSec, this.tmp);
+      const gx = toScreenX(this.tmp.x);
+      const gy = toScreenY(this.tmp.y);
 
       if (!unlocked) {
-        // Unexplored planet: dim fogged silhouette only (zero spoilers!)
         ctx.setLineDash([2, 3]);
         ctx.strokeStyle = 'rgba(120, 146, 186, 0.28)';
         ctx.fillStyle = 'rgba(90, 110, 148, 0.14)';
         ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(gx, gy, p.radius, 0, Math.PI * 2);
-        ctx.fill();
+        drawCircle(ctx, gx, gy, p.radius, true);
         ctx.stroke();
         if (gx >= 16 && gx <= viewW - 16 && gy >= 18 && gy <= viewH - 16) {
           ctx.setLineDash([]);
@@ -854,7 +913,6 @@ export class SolarSystem {
       const liveSX = toScreenX(p.x);
       const liveSY = toScreenY(p.y);
 
-      // Holographic projection tether from live body to scrubSec ghost
       ctx.setLineDash([3, 3]);
       ctx.strokeStyle = forecast.hot
         ? 'rgba(255, 188, 92, 0.55)'
@@ -865,27 +923,20 @@ export class SolarSystem {
       ctx.lineTo(gx, gy);
       ctx.stroke();
 
-      // Translucent ghost disc & holographic outer halo
       ctx.setLineDash([]);
       ctx.globalAlpha = 0.48;
       ctx.fillStyle = p.colorCore;
-      ctx.beginPath();
-      ctx.arc(gx, gy, p.radius, 0, Math.PI * 2);
-      ctx.fill();
+      drawCircle(ctx, gx, gy, p.radius, true);
       ctx.globalAlpha = 1;
 
       ctx.strokeStyle = forecast.hot ? '#ffbe5c' : '#78f5ff';
       ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(gx, gy, p.radius + 2.5, 0, Math.PI * 2);
-      ctx.stroke();
+      drawCircle(ctx, gx, gy, p.radius + 2.5, false);
 
       if (p.id === 'comet' && forecast.hot) {
         ctx.strokeStyle = 'rgba(255, 152, 62, 0.65)';
         ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(gx, gy, p.radius + 6, 0, Math.PI * 2);
-        ctx.stroke();
+        drawCircle(ctx, gx, gy, p.radius + 6, false);
       }
 
       if (gx >= 24 && gx <= viewW - 24 && gy >= 22 && gy <= viewH - 20) {
@@ -945,21 +996,17 @@ export class SolarSystem {
 
     // Subtle concentric grid rings
     ctx.save();
-    for (const p of this.planets) {
+    for (let pi = 0; pi < this.planets.length; pi++) {
+      const p = this.planets[pi];
+      const poly = this.orbits[pi];
       const unlocked = Boolean(preview.knowledge[p.id]);
       ctx.strokeStyle = unlocked ? 'rgba(120, 192, 240, 0.34)' : 'rgba(110, 130, 165, 0.14)';
       ctx.lineWidth = unlocked ? 1.1 : 0.8;
       ctx.setLineDash(unlocked ? [] : [3, 4]);
       ctx.beginPath();
-      const steps = 64;
-      const ct = Math.cos(p.orbitTilt);
-      const st = Math.sin(p.orbitTilt);
-      for (let i = 0; i <= steps; i++) {
-        const a = (i / steps) * Math.PI * 2;
-        const ex = Math.cos(a) * p.orbitRx;
-        const ey = Math.sin(a) * p.orbitRy;
-        const px = sx(ex * ct - ey * st);
-        const py = sy(ex * st + ey * ct);
+      for (let i = 0; i < poly.length; i += 2) {
+        const px = sx(poly[i]);
+        const py = sy(poly[i + 1]);
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
@@ -987,18 +1034,14 @@ export class SolarSystem {
     // Central Star Helios at scrubSec
     const scrubProg = scrubSec / TIMELINE_WINDOWS.durationSec;
     const sunR = Math.max(5, this.getSunRadius(scrubProg) * scale * 0.85);
-    const isRed = scrubSec >= TIMELINE_WINDOWS.redGiantStartSec;
-    ctx.fillStyle = isRed ? '#ff6a3c' : '#ffe37a';
-    ctx.beginPath();
-    ctx.arc(cx, cy, sunR, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = scrubSec >= TIMELINE_WINDOWS.redGiantStartSec ? '#ff6a3c' : '#ffe37a';
+    drawCircle(ctx, cx, cy, sunR, true);
 
-    // Live markers (faint) + holographic ghost projections at scrubSec
     for (const p of this.planets) {
       const unlocked = Boolean(preview.knowledge[p.id]);
-      const st = this.computeOrbitState(p, scrubSec);
-      const gx = sx(st.x);
-      const gy = sy(st.y);
+      this.orbitXY(p, scrubSec, this.tmp);
+      const gx = sx(this.tmp.x);
+      const gy = sy(this.tmp.y);
       const r = Math.max(3.5, p.radius * scale * 1.15);
 
       if (!unlocked) {
@@ -1006,9 +1049,7 @@ export class SolarSystem {
         ctx.strokeStyle = 'rgba(130, 152, 190, 0.34)';
         ctx.fillStyle = 'rgba(85, 105, 140, 0.2)';
         ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(gx, gy, r, 0, Math.PI * 2);
-        ctx.fill();
+        drawCircle(ctx, gx, gy, r, true);
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.font = '9px sans-serif';
@@ -1018,17 +1059,13 @@ export class SolarSystem {
         continue;
       }
 
-      const liveSt = this.computeOrbitState(p, liveElapsed);
-      const lx = sx(liveSt.x);
-      const ly = sy(liveSt.y);
+      this.orbitXY(p, liveElapsed, this.tmp);
+      const lx = sx(this.tmp.x);
+      const ly = sy(this.tmp.y);
 
-      // Live anchor dot
       ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
-      ctx.beginPath();
-      ctx.arc(lx, ly, 2, 0, Math.PI * 2);
-      ctx.fill();
+      drawCircle(ctx, lx, ly, 2, true);
 
-      // Dashed tether
       ctx.setLineDash([2, 2]);
       ctx.strokeStyle = 'rgba(110, 242, 255, 0.45)';
       ctx.lineWidth = 1;
@@ -1041,16 +1078,12 @@ export class SolarSystem {
       const fc = this.getMacroForecast(p.id, scrubSec);
       ctx.globalAlpha = 0.6;
       ctx.fillStyle = p.colorCore;
-      ctx.beginPath();
-      ctx.arc(gx, gy, r, 0, Math.PI * 2);
-      ctx.fill();
+      drawCircle(ctx, gx, gy, r, true);
       ctx.globalAlpha = 1;
 
       ctx.strokeStyle = fc.hot ? '#ffbe5c' : '#74f7ff';
       ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(gx, gy, r + 1.5, 0, Math.PI * 2);
-      ctx.stroke();
+      drawCircle(ctx, gx, gy, r + 1.5, false);
 
       const hasBeacon = preview.beaconPlanetId === p.id;
       ctx.font = 'bold 9.5px sans-serif';
@@ -1079,14 +1112,21 @@ export class SolarSystem {
     lineW: number
   ): void {
     ctx.font = font;
-    const pw = ctx.measureText(text).width + 8;
+    const cacheKey = `${font}|${text.replace(/\d/g, '0')}`;
+    let tw = this.twCache.get(cacheKey);
+    if (tw === undefined) {
+      if (this.twCache.size > 160) this.twCache.clear();
+      tw = ctx.measureText(text).width;
+      this.twCache.set(cacheKey, tw);
+    }
+    const pw = tw + 8;
+    const rx = cx - pw * 0.5;
+    const ry = cy - h * 0.5;
     ctx.fillStyle = bg;
+    ctx.fillRect(rx, ry, pw, h);
     ctx.strokeStyle = border;
     ctx.lineWidth = lineW;
-    ctx.beginPath();
-    ctx.roundRect(cx - pw * 0.5, cy - h * 0.5, pw, h, 4);
-    ctx.fill();
-    ctx.stroke();
+    ctx.strokeRect(rx, ry, pw, h);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = fg;

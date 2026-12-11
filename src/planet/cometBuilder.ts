@@ -1,6 +1,6 @@
 import { CellularGrid, PlanetRenderTheme } from './cellularGrid';
 import { Material } from './materials';
-import { syncAllDoorsToGrid } from './mechanisms';
+import { drawHollowStele, drawRadialGlow, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
 import {
   GridDoor,
   OxygenVent,
@@ -40,21 +40,6 @@ function computeCometSurfaceY(w: number): Int16Array {
     sy[x] = Math.round(y);
   }
   return sy;
-}
-
-function fillRect(
-  grid: CellularGrid,
-  x0: number,
-  y0: number,
-  w: number,
-  h: number,
-  mat: Material
-): void {
-  for (let y = y0; y < y0 + h; y++) {
-    for (let x = x0; x < x0 + w; x++) {
-      grid.set(x, y, mat);
-    }
-  }
 }
 
 function createCometMeta(): PlanetInstanceMeta {
@@ -567,12 +552,7 @@ function renderCometProps(
   if (freq.visible) {
     const fx = Math.round(freq.sx);
     const fy = Math.round(freq.sy);
-    const auraR = 18 + Math.sin(animTick * 0.12) * 3;
-    const aura = ctx.createRadialGradient(fx, fy - 9, 1, fx, fy - 9, auraR);
-    aura.addColorStop(0, 'rgba(110, 242, 255, 0.45)');
-    aura.addColorStop(1, 'rgba(70, 180, 255, 0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(fx - auraR, fy - 9 - auraR, auraR * 2, auraR * 2);
+    drawRadialGlow(ctx, fx, fy - 9, 1, 18 + Math.sin(animTick * 0.12) * 3, 'rgba(110, 242, 255, 0.45)', 'rgba(70, 180, 255, 0)');
 
     ctx.fillStyle = '#4f6287';
     ctx.fillRect(fx - 5, fy - 17, 10, 17);
@@ -660,44 +640,8 @@ function renderCometProps(
   // 7. v0.35 Core-West Secret Vault Hollow Tidal Archive Stele (72, 204)
   const arch = worldToScreen(72, 204);
   if (arch.visible) {
-    const ax = Math.round(arch.sx);
-    const ay = Math.round(arch.sy);
-    const auraR = 14 + Math.sin(animTick * 0.1) * 2;
-    const aura = ctx.createRadialGradient(ax, ay - 8, 1, ax, ay - 8, auraR);
-    aura.addColorStop(0, 'rgba(180, 140, 255, 0.44)');
-    aura.addColorStop(1, 'rgba(90, 140, 240, 0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(ax - auraR, ay - 8 - auraR, auraR * 2, auraR * 2);
-    ctx.fillStyle = '#4c527a';
-    ctx.fillRect(ax - 5, ay - 15, 10, 15);
-    ctx.fillStyle = '#858ac2';
-    ctx.fillRect(ax - 4, ay - 17, 8, 2);
-    ctx.fillStyle = (animTick & 15) < 8 ? '#e2caff' : '#a97fff';
-    ctx.fillRect(ax - 1, ay - 13, 3, 1);
-    ctx.fillRect(ax - 2, ay - 12, 1, 3);
-    ctx.fillRect(ax + 2, ay - 12, 1, 3);
-    ctx.fillRect(ax - 1, ay - 9, 3, 1);
-    ctx.fillStyle = '#7ef6ff';
-    ctx.fillRect(ax - 2, ay - 6, 5, 1);
+    drawHollowStele(ctx, Math.round(arch.sx), Math.round(arch.sy), animTick, 'rgba(180,140,255,.44)', 'rgba(90,140,240,0)', '#4c527a', '#858ac2', '#e2caff');
   }
-}
-
-function lerpZone(
-  x: number,
-  start: number,
-  end: number,
-  blend: number,
-  original: number,
-  target: number
-): number {
-  let t = 1;
-  if (x < start + blend) {
-    t = Math.max(0, (x - start) / blend);
-  } else if (x > end - blend) {
-    t = Math.max(0, (end - x) / blend);
-  }
-  const smooth = t * t * (3 - 2 * t);
-  return original * (1 - smooth) + target * smooth;
 }
 
 export const COMET_DEF: PlanetDefinition = {

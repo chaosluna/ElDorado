@@ -19,6 +19,11 @@ interface ThrusterSpark {
 const MAX_TRAIL_POINTS = 16;
 const PREDICT_STEPS = 12;
 const PREDICT_STEP_DT = 0.25;
+const TRAIL_STYLES: ReadonlyArray<[string, number, number, number]> = [
+  ['rgba(94,238,255,0.18)', 1.0, 0, 0.35],
+  ['rgba(94,238,255,0.36)', 1.5, 0.35, 0.7],
+  ['rgba(94,238,255,0.56)', 2.0, 0.7, 1],
+];
 
 interface TrailPoint {
   x: number;
@@ -28,9 +33,12 @@ interface TrailPoint {
 export class SpaceShip {
   public x = 0;
   public y = 0;
+  public prevX = 0;
+  public prevY = 0;
   public vx = 0;
   public vy = 0;
   public angle = -Math.PI / 2;
+  public prevAngle = -Math.PI / 2;
   public fuel = 100;
   public oxygen = 100;
   public isThrusting = false;
@@ -41,6 +49,7 @@ export class SpaceShip {
   private sparks: ThrusterSpark[] = [];
   private trail: TrailPoint[] = [];
   private trailAccum = 0;
+  private readonly tmpOrbitPos = { x: 0, y: 0 };
 
   public clearTrail(): void {
     this.trail.length = 0;
@@ -57,10 +66,13 @@ export class SpaceShip {
     const outY = planet.y / dist;
     this.x = planet.x + outX * (planet.radius + 18);
     this.y = planet.y + outY * (planet.radius + 18);
+    this.prevX = this.x;
+    this.prevY = this.y;
     // Inherit planet orbital velocity + gentle launch boost away from surface
     this.vx = planet.vx + outX * 26;
     this.vy = planet.vy + outY * 26;
     this.angle = Math.atan2(outY, outX);
+    this.prevAngle = this.angle;
     this.fuel = 100;
     this.oxygen = 100;
     this.isMatchingVelocity = false;
@@ -70,30 +82,18 @@ export class SpaceShip {
     this.trailAccum = 0;
   }
 
-  private applyGravityStep(
-    px: number,
-    py: number,
-    vx: number,
-    vy: number,
-    dt: number
-  ): { vx: number; vy: number } {
-    const distSun = Math.hypot(px, py);
-    if (distSun > 20) {
-      const pull = Math.min(34, 240000 / (distSun * distSun + 3500));
-      vx -= (px / distSun) * pull * dt;
-      vy -= (py / distSun) * pull * dt;
-    }
-    if (distSun > 390) {
-      vx -= (px / distSun) * 65 * dt;
-      vy -= (py / distSun) * 65 * dt;
-    }
-    return { vx, vy };
+  public getInterpolated(alpha: number): { x: number; y: number; angle: number } {
+    const t = Math.max(0, Math.min(1, alpha));
+    let da = this.angle - this.prevAngle;
+    while (da > Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    return {
+      x: this.prevX + (this.x - this.prevX) * t,
+      y: this.prevY + (this.y - this.prevY) * t,
+      angle: this.prevAngle + da * t,
+    };
   }
 
-  /**
-   * Zero-drag Newtonian 2D flight with subtle solar gravity and locked-target Match Velocity.
-   * Returns fatal message string if ship flies directly into the Sun or runs out of life-support O2.
-   */
   public update(
     dt: number,
     input: SpaceShipInput,
@@ -101,6 +101,9 @@ export class SpaceShip {
     loopProgress: number,
     lockedPlanet: PlanetBody | null
   ): string | null {
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevAngle = this.angle;
     const thrustMag = Math.min(1, Math.hypot(input.thrustX, input.thrustY));
     this.isThrusting = false;
     this.isMatchingVelocity = false;
@@ -186,9 +189,11 @@ export class SpaceShip {
     if (distSun <= sunRadius + 3) {
       return '飞船坠入恒星赫利俄斯 — 记忆紧急回溯';
     }
-    const grav = this.applyGravityStep(this.x, this.y, this.vx, this.vy, dt);
-    this.vx = grav.vx;
-    this.vy = grav.vy;
+    if (distSun > 20) {
+      const pull = Math.min(34, 240000 / (distSun * distSun + 3500)) + (distSun > 390 ? 65 : 0);
+      this.vx -= (this.x / distSun) * pull * dt;
+      this.vy -= (this.y / distSun) * pull * dt;
+    }
 
     // Pure Newtonian integration (NO artificial air drag!)
     this.x += this.vx * dt;
@@ -237,83 +242,103 @@ export class SpaceShip {
     camX: number,
     camY: number,
     lockedPlanet: PlanetBody | null,
-    solar?: SolarSystem
+    solar?: SolarSystem,
+    alpha = 1,
+    renderOrbitTime?: number
   ): void {
-    const toSX = (wx: number) => viewW * 0.5 + (wx - camX);
-    const toSY = (wy: number) => viewH * 0.5 + (wy - camY);
+    const offX = viewW * 0.5 - camX;
+    const offY = viewH * 0.5 - camY;
+    const interp = this.getInterpolated(alpha);
+    const orbitT = renderOrbitTime ?? solar?.orbitTime ?? 0;
 
-    // 1. Orbital breadcrumb trail (16 points, cyan fading gradient)
     const tLen = this.trail.length;
     if (tLen >= 2) {
       ctx.save();
-      for (let i = 1; i < tLen; i++) {
-        const f = i / tLen;
-        const p0 = this.trail[i - 1];
-        const p1 = this.trail[i];
-        const x1 = toSX(p1.x);
-        const y1 = toSY(p1.y);
-        ctx.strokeStyle = `rgba(94,238,255,${(0.08 + f * 0.48).toFixed(2)})`;
-        ctx.lineWidth = 0.8 + f * 1.4;
+      for (const [style, width, f0, f1] of TRAIL_STYLES) {
+        const s0 = Math.max(1, (tLen * f0) | 0);
+        const s1 = Math.max(1, (tLen * f1) | 0);
+        if (s0 >= s1) continue;
+        ctx.strokeStyle = ctx.fillStyle = style;
+        ctx.lineWidth = width;
         ctx.beginPath();
-        ctx.moveTo(toSX(p0.x), toSY(p0.y));
-        ctx.lineTo(x1, y1);
+        for (let i = s0; i < s1; i++) {
+          ctx.moveTo(offX + this.trail[i - 1].x, offY + this.trail[i - 1].y);
+          ctx.lineTo(offX + this.trail[i].x, offY + this.trail[i].y);
+        }
         ctx.stroke();
-        ctx.fillStyle = ctx.strokeStyle;
-        ctx.fillRect(x1 - 1, y1 - 1, 2, 2);
+        for (let i = s0; i < s1; i++) {
+          ctx.fillRect(offX + this.trail[i].x - 1, offY + this.trail[i].y - 1, 2, 2);
+        }
       }
       ctx.restore();
     }
 
-    // 2. 3.0s future intercept prediction (12 steps x 0.25s) when locked
+    // 2. 3.0s future intercept prediction (12 steps x 0.25s, zero heap allocations!)
     if (lockedPlanet && solar) {
-      let px = this.x;
-      let py = this.y;
+      let px = interp.x;
+      let py = interp.y;
       let pvx = this.vx;
       let pvy = this.vy;
-      let best: { sx: number; sy: number; t: number; dist: number } | null = null;
+      let bestFound = false;
+      let bestSx = 0;
+      let bestSy = 0;
+      let bestT = 0;
+      let bestDist = Infinity;
+      const tmpPos = this.tmpOrbitPos;
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(toSX(px), toSY(py));
+      ctx.moveTo(offX + px, offY + py);
       const hs = PREDICT_STEP_DT * 0.5;
       for (let step = 1; step <= PREDICT_STEPS; step++) {
         for (let sub = 0; sub < 2; sub++) {
-          const g = this.applyGravityStep(px, py, pvx, pvy, hs);
-          pvx = g.vx;
-          pvy = g.vy;
+          const dSun = Math.hypot(px, py);
+          if (dSun > 20) {
+            const pull = Math.min(34, 240000 / (dSun * dSun + 3500));
+            pvx -= (px / dSun) * pull * hs;
+            pvy -= (py / dSun) * pull * hs;
+          }
+          if (dSun > 390) {
+            pvx -= (px / dSun) * 65 * hs;
+            pvy -= (py / dSun) * 65 * hs;
+          }
           px += pvx * hs;
           py += pvy * hs;
         }
-        const sxp = toSX(px);
-        const syp = toSY(py);
+        const sxp = offX + px;
+        const syp = offY + py;
         ctx.lineTo(sxp, syp);
         const t = step * PREDICT_STEP_DT;
-        const ps = solar.computeOrbitState(lockedPlanet, solar.orbitTime + t);
-        const dist = Math.hypot(px - ps.x, py - ps.y);
-        if (dist <= lockedPlanet.interactRadius && (!best || dist < best.dist)) {
-          best = { sx: sxp, sy: syp, t, dist };
+        solar.orbitXY(lockedPlanet, orbitT + t, tmpPos);
+        const dist = Math.hypot(px - tmpPos.x, py - tmpPos.y);
+        if (dist <= lockedPlanet.interactRadius && dist < bestDist) {
+          bestFound = true;
+          bestSx = sxp;
+          bestSy = syp;
+          bestT = t;
+          bestDist = dist;
         }
       }
-      ctx.strokeStyle = best ? 'rgba(105,244,188,0.86)' : 'rgba(126,240,255,0.58)';
+      ctx.strokeStyle = bestFound ? 'rgba(105,244,188,0.86)' : 'rgba(126,240,255,0.58)';
       ctx.lineWidth = 1.3;
       ctx.setLineDash([4, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      if (best) {
-        const pulse = 1 + Math.sin(solar.orbitTime * 8) * 0.14;
+      if (bestFound) {
+        const pulse = 1 + Math.sin(orbitT * 8) * 0.14;
         ctx.strokeStyle = '#5ef7c2';
         ctx.lineWidth = 1.7;
         ctx.beginPath();
-        ctx.arc(best.sx, best.sy, 8.5 * pulse, 0, Math.PI * 2);
+        ctx.arc(bestSx, bestSy, 8.5 * pulse, 0, Math.PI * 2);
         ctx.stroke();
         ctx.fillStyle = '#9effde';
         ctx.beginPath();
-        ctx.arc(best.sx, best.sy, 2, 0, Math.PI * 2);
+        ctx.arc(bestSx, bestSy, 2, 0, Math.PI * 2);
         ctx.fill();
-        if (best.sx >= 34 && best.sx <= viewW - 34 && best.sy >= 24 && best.sy <= viewH - 20) {
+        if (bestSx >= 34 && bestSx <= viewW - 34 && bestSy >= 24 && bestSy <= viewH - 20) {
           ctx.font = 'bold 7.5px sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(`可切入着陆 +${best.t.toFixed(1)}s`, best.sx, best.sy - 13);
+          ctx.fillText(`可切入着陆 +${bestT.toFixed(1)}s`, bestSx, bestSy - 13);
         }
       }
       ctx.restore();
@@ -322,11 +347,11 @@ export class SpaceShip {
     // Exhaust particles
     for (const s of this.sparks) {
       ctx.fillStyle = s.color;
-      ctx.fillRect(Math.floor(toSX(s.x)), Math.floor(toSY(s.y)), 2, 2);
+      ctx.fillRect(Math.floor(offX + s.x), Math.floor(offY + s.y), 2, 2);
     }
 
-    const sx = toSX(this.x);
-    const sy = toSY(this.y);
+    const sx = offX + interp.x;
+    const sy = offY + interp.y;
 
     // Velocity vector line (relative to locked target if locked, otherwise heliocentric)
     const relVx = lockedPlanet ? this.vx - lockedPlanet.vx : this.vx;
@@ -344,7 +369,7 @@ export class SpaceShip {
     // Ship crisp pixel-triangle silhouette
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.rotate(this.angle);
+    ctx.rotate(interp.angle);
 
     // Retro-RCS ring when matching velocity
     if (this.isMatchingVelocity) {

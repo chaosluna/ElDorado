@@ -2,6 +2,7 @@ import { CellularGrid, StarDot } from './cellularGrid';
 import { Material } from './materials';
 import {
   applyDoorToGrid,
+  drawRadialGlow,
   evaluateMechanisms,
   getSensorKind,
   MechanismEvents,
@@ -19,6 +20,17 @@ import {
 
 export const VIEW_W = 320;
 export const VIEW_H = 180;
+const OVERSCAN = 2;
+const OFF_W = VIEW_W + OVERSCAN;
+const OFF_H = VIEW_H + OVERSCAN;
+
+export interface PlanetOffscreenFrame {
+  canvas: HTMLCanvasElement;
+  offW: number;
+  offH: number;
+  fracX: number;
+  fracY: number;
+}
 
 export type TelemetryTone =
   | 'sensor'
@@ -53,8 +65,13 @@ export class PlanetWorld {
   public readonly manager: PlanetManager;
   public camX = 0;
   public camY = 16;
+  public prevCamX = 0;
+  public prevCamY = 16;
+  public renderCamX = 0;
+  public renderCamY = 16;
   public animTick = 0;
 
+  private camTargetY = 16;
   private readonly stars: StarDot[];
   private readonly offCanvas: HTMLCanvasElement;
   private readonly offCtx: CanvasRenderingContext2D;
@@ -65,13 +82,13 @@ export class PlanetWorld {
     this.manager = manager ?? new PlanetManager();
 
     this.offCanvas = document.createElement('canvas');
-    this.offCanvas.width = VIEW_W;
-    this.offCanvas.height = VIEW_H;
+    this.offCanvas.width = OFF_W;
+    this.offCanvas.height = OFF_H;
     const ctx = this.offCanvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Unable to create offscreen 2D context');
     ctx.imageSmoothingEnabled = false;
     this.offCtx = ctx;
-    this.imageData = ctx.createImageData(VIEW_W, VIEW_H);
+    this.imageData = ctx.createImageData(OFF_W, OFF_H);
     this.buf32 = new Uint32Array(this.imageData.data.buffer);
 
     this.stars = this.createStars(95);
@@ -151,33 +168,63 @@ export class PlanetWorld {
 
   public snapCameraTo(targetX: number, targetY: number): void {
     const grid = this.grid;
-    this.camX = grid.wrapX(targetX - VIEW_W * 0.5);
-    this.camY = Math.max(0, Math.min(grid.height - VIEW_H, targetY - VIEW_H * 0.62));
+    const cx = grid.wrapX(targetX - VIEW_W * 0.5);
+    const cy = Math.max(0, Math.min(grid.height - VIEW_H, targetY - VIEW_H * 0.62));
+    this.camX = this.prevCamX = this.renderCamX = cx;
+    this.camY = this.prevCamY = this.renderCamY = this.camTargetY = cy;
   }
 
-  public followCamera(targetX: number, targetY: number, dt: number): void {
+  public capturePrevCamera(): void {
+    this.prevCamX = this.camX;
+    this.prevCamY = this.camY;
+  }
+
+  public syncRenderCameraToCurrent(): void {
+    this.renderCamX = this.camX;
+    this.renderCamY = this.camY;
+  }
+
+  public updateRenderCamera(alpha: number): void {
+    const t = Math.max(0, Math.min(1, alpha));
+    const dx = this.grid.shortestDeltaX(this.prevCamX, this.camX);
+    this.renderCamX = this.grid.wrapX(this.prevCamX + dx * t);
+    this.renderCamY = this.prevCamY + (this.camY - this.prevCamY) * t;
+  }
+
+  public followCamera(targetX: number, targetY: number, dt: number, grounded = false): void {
     const grid = this.grid;
     const desiredX = grid.wrapX(targetX - VIEW_W * 0.5);
     const dx = grid.shortestDeltaX(this.camX, desiredX);
-    const lerp = Math.min(1, dt * 7.5);
-    this.camX = grid.wrapX(this.camX + dx * lerp);
+    const lerpX = 1 - Math.exp(-8.5 * dt);
+    this.camX = grid.wrapX(this.camX + dx * lerpX);
 
-    const desiredY = Math.max(0, Math.min(grid.height - VIEW_H, targetY - VIEW_H * 0.58));
-    this.camY += (desiredY - this.camY) * lerp;
+    const rawDesiredY = Math.max(0, Math.min(grid.height - VIEW_H, targetY - VIEW_H * 0.58));
+    const dyTarget = rawDesiredY - this.camTargetY;
+    const deadzone = grounded ? 2.5 : 0;
+    if (Math.abs(dyTarget) > deadzone) {
+      this.camTargetY = rawDesiredY - Math.sign(dyTarget) * deadzone;
+    }
+    const lerpY = 1 - Math.exp(-(grounded ? 6.0 : 8.5) * dt);
+    this.camY = Math.max(
+      0,
+      Math.min(grid.height - VIEW_H, this.camY + (this.camTargetY - this.camY) * lerpY)
+    );
+  }
+
+  private project(wx: number, wy: number, cx: number, cy: number, vw: number, vh: number) {
+    const sx = vw * 0.5 + this.grid.shortestDeltaX(cx + vw * 0.5, wx);
+    const sy = wy - cy;
+    return { sx, sy, visible: sx >= -40 && sx <= vw + 40 && sy >= -48 && sy <= vh + 48 };
   }
 
   public worldToScreen(wx: number, wy: number): { sx: number; sy: number; visible: boolean } {
-    const dx = this.grid.shortestDeltaX(this.camX + VIEW_W * 0.5, wx);
-    const sx = VIEW_W * 0.5 + dx;
-    const sy = wy - this.camY;
-    const visible = sx >= -40 && sx <= VIEW_W + 40 && sy >= -48 && sy <= VIEW_H + 48;
-    return { sx, sy, visible };
+    return this.project(wx, wy, this.renderCamX, this.renderCamY, VIEW_W, VIEW_H);
   }
 
   public screenToWorld(sx: number, sy: number): { wx: number; wy: number } {
     return {
-      wx: this.grid.wrapX(this.camX + sx),
-      wy: this.camY + sy,
+      wx: this.grid.wrapX(this.renderCamX + sx),
+      wy: this.renderCamY + sy,
     };
   }
 
@@ -281,19 +328,23 @@ export class PlanetWorld {
     loopElapsed: number,
     shipUnlocked: boolean,
     statueLinked: boolean,
-    memoryPulse: number,
-    drawEntities: (ctx: CanvasRenderingContext2D) => void
-  ): HTMLCanvasElement {
+    memoryPulse: number
+  ): PlanetOffscreenFrame {
     const active = this.manager.getActive();
     const { def, grid, meta } = active;
 
-    // 1. Direct Uint32Array pixel terrain + sky + stars
+    const baseCamX = Math.floor(this.renderCamX);
+    const baseCamY = Math.floor(this.renderCamY);
+    const fracX = this.renderCamX - baseCamX;
+    const fracY = this.renderCamY - baseCamY;
+
+    // 1. Direct Uint32Array overscanned pixel terrain + sky + stars (locked to baseCamX/baseCamY)
     grid.renderViewport(
       this.buf32,
-      VIEW_W,
-      VIEW_H,
-      this.camX,
-      this.camY,
+      OFF_W,
+      OFF_H,
+      baseCamX,
+      baseCamY,
       this.animTick,
       loopProgress,
       this.stars,
@@ -301,16 +352,17 @@ export class PlanetWorld {
     );
     this.offCtx.putImageData(this.imageData, 0, 0);
 
-    const w2s = (wx: number, wy: number) => this.worldToScreen(wx, wy);
+    // World-locked static props & mechanisms share the exact same integer baseCam grid as terrain (zero terrain-prop desync)
+    const w2off = (wx: number, wy: number) => this.project(wx, wy, baseCamX, baseCamY, OFF_W, OFF_H);
 
     // 2. Shared planet props: Parked Spaceship + Oxygen Crystals + Sensors/Doors/Conduits
-    this.drawParkedShip(this.offCtx, meta.shipX, meta.shipY, shipUnlocked);
-    this.drawOxygenVents(this.offCtx, meta.oxygenVents);
-    renderMechanisms(this.offCtx, meta.sensors, meta.doors, w2s, this.animTick);
+    this.drawParkedShip(this.offCtx, meta.shipX, meta.shipY, shipUnlocked, w2off);
+    this.drawOxygenVents(this.offCtx, meta.oxygenVents, w2off);
+    renderMechanisms(this.offCtx, meta.sensors, meta.doors, w2off, this.animTick);
 
     // 3. Planet-specific props (trees, steles, statues, lamps, temple glyphs)
     if (def.renderProps) {
-      def.renderProps(this.offCtx, meta, w2s, {
+      def.renderProps(this.offCtx, meta, w2off, {
         loopProgress,
         loopElapsed,
         shipUnlocked,
@@ -320,30 +372,29 @@ export class PlanetWorld {
       });
     }
 
-    // 4. Astronaut, sampling gun, particles
-    drawEntities(this.offCtx);
-
-    return this.offCanvas;
+    return {
+      canvas: this.offCanvas,
+      offW: OFF_W,
+      offH: OFF_H,
+      fracX,
+      fracY,
+    };
   }
 
   private drawParkedShip(
     ctx: CanvasRenderingContext2D,
     shipX: number,
     shipY: number,
-    shipUnlocked: boolean
+    shipUnlocked: boolean,
+    w2s: (wx: number, wy: number) => { sx: number; sy: number; visible: boolean }
   ): void {
-    const ship = this.worldToScreen(shipX, shipY);
+    const ship = w2s(shipX, shipY);
     if (!ship.visible) return;
     const sx = Math.round(ship.sx);
     const sy = Math.round(ship.sy);
 
-    // Soft oxygen-supply aura on airless planets so player sees the ship refills O2
     if (!this.def.hasAtmosphere) {
-      const aura = ctx.createRadialGradient(sx, sy - 10, 4, sx, sy - 10, 28);
-      aura.addColorStop(0, 'rgba(94, 240, 245, 0.22)');
-      aura.addColorStop(1, 'rgba(94, 240, 245, 0)');
-      ctx.fillStyle = aura;
-      ctx.fillRect(sx - 28, sy - 38, 56, 56);
+      drawRadialGlow(ctx, sx, sy - 10, 4, 28, 'rgba(94, 240, 245, 0.22)', 'rgba(94, 240, 245, 0)');
     }
 
     // Landing struts
@@ -382,19 +433,19 @@ export class PlanetWorld {
     ctx.fillRect(sx - 1, sy - 35, 3, 2);
   }
 
-  private drawOxygenVents(ctx: CanvasRenderingContext2D, vents: OxygenVent[]): void {
+  private drawOxygenVents(
+    ctx: CanvasRenderingContext2D,
+    vents: OxygenVent[],
+    w2s: (wx: number, wy: number) => { sx: number; sy: number; visible: boolean }
+  ): void {
     for (const vent of vents) {
-      const vp = this.worldToScreen(vent.x, vent.y);
+      const vp = w2s(vent.x, vent.y);
       if (!vp.visible) continue;
       const vx = Math.round(vp.sx);
       const vy = Math.round(vp.sy);
 
       const pulseR = 14 + Math.sin(this.animTick * 0.1 + vent.x) * 2.5;
-      const aura = ctx.createRadialGradient(vx, vy - 4, 1, vx, vy - 4, pulseR);
-      aura.addColorStop(0, 'rgba(94, 246, 240, 0.36)');
-      aura.addColorStop(1, 'rgba(54, 210, 220, 0)');
-      ctx.fillStyle = aura;
-      ctx.fillRect(vx - pulseR, vy - 4 - pulseR, pulseR * 2, pulseR * 2);
+      drawRadialGlow(ctx, vx, vy - 4, 1, pulseR, 'rgba(94, 246, 240, 0.36)', 'rgba(54, 210, 220, 0)');
 
       // Ancient stone vent base & glowing cyan crystal cluster
       ctx.fillStyle = '#475976';
