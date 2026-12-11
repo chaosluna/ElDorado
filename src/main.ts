@@ -631,6 +631,7 @@ class ElDoradoGame {
   }
 
   private updatePlanetMode(dt: number, modalOpen: boolean): void {
+    this.planet.syncRenderCameraToCurrent();
     const shoulder = this.astronaut.getShoulderPos();
     const shoulderScreen = this.planet.worldToScreen(shoulder.x, shoulder.y);
     const snap = this.input.sample(shoulderScreen.sx, shoulderScreen.sy, modalOpen);
@@ -842,7 +843,7 @@ class ElDoradoGame {
 
     // Camera smooth wrap-around follow (with prev snapshot for fixed-step alpha interpolation)
     this.planet.capturePrevCamera();
-    this.planet.followCamera(this.astronaut.x, this.astronaut.y - 10, dt, this.astronaut.grounded);
+    this.planet.followCamera(this.astronaut.x, this.astronaut.y - 9, dt, this.astronaut.grounded);
     this.planet.syncRenderCameraToCurrent();
 
     // Update Scout Beacon (local physics + 20Hz periscope)
@@ -1772,7 +1773,7 @@ class ElDoradoGame {
     const w2s = (wx: number, wy: number) => this.planet.worldToScreen(wx, wy);
     const interpAstro = this.astronaut.getInterpolatedPos(interpAlpha, this.planet.grid);
     const interpShoulderX = this.planet.grid.wrapX(interpAstro.x + this.astronaut.facing * 2);
-    const interpShoulderY = interpAstro.y - 9;
+    const interpShoulderY = interpAstro.y - 8;
     this.astronaut.render(ctx, w2s, aimAngle, interpAstro.x, interpAstro.y);
     this.gun.render(ctx, w2s, interpShoulderX, interpShoulderY, aimAngle);
     if (this.beacon.active && this.beacon.planetId === this.planet.planetId) {

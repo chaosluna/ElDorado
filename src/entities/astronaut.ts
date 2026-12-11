@@ -98,7 +98,7 @@ export class Astronaut {
   public getShoulderPos(): { x: number; y: number } {
     return {
       x: this.x + this.facing * 2,
-      y: this.y - 9,
+      y: this.y - 8,
     };
   }
 
