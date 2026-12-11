@@ -7,10 +7,12 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "npm run build",
-    "test:ci": "npm run build"
+    "test": "npm run test:ci",
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "test:ci": "npm run build && npm run test:e2e"
   },
   "devDependencies": {
+    "playwright": "^1.66.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.3"
   }
