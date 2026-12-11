@@ -71,7 +71,6 @@ export class PlanetWorld {
   public renderCamY = 16;
   public animTick = 0;
 
-  private camTargetY = 16;
   private readonly stars: StarDot[];
   private readonly offCanvas: HTMLCanvasElement;
   private readonly offCtx: CanvasRenderingContext2D;
@@ -171,7 +170,7 @@ export class PlanetWorld {
     const cx = grid.wrapX(targetX - VIEW_W * 0.5);
     const cy = Math.max(0, Math.min(grid.height - VIEW_H, targetY - VIEW_H * 0.62));
     this.camX = this.prevCamX = this.renderCamX = cx;
-    this.camY = this.prevCamY = this.renderCamY = this.camTargetY = cy;
+    this.camY = this.prevCamY = this.renderCamY = cy;
   }
 
   public capturePrevCamera(): void {
@@ -198,16 +197,11 @@ export class PlanetWorld {
     const lerpX = 1 - Math.exp(-8.5 * dt);
     this.camX = grid.wrapX(this.camX + dx * lerpX);
 
-    const rawDesiredY = Math.max(0, Math.min(grid.height - VIEW_H, targetY - VIEW_H * 0.58));
-    const dyTarget = rawDesiredY - this.camTargetY;
-    const deadzone = grounded ? 2.5 : 0;
-    if (Math.abs(dyTarget) > deadzone) {
-      this.camTargetY = rawDesiredY - Math.sign(dyTarget) * deadzone;
-    }
-    const lerpY = 1 - Math.exp(-(grounded ? 6.0 : 8.5) * dt);
+    const desiredY = Math.max(0, Math.min(grid.height - VIEW_H, targetY - VIEW_H * 0.58));
+    const lerpY = 1 - Math.exp(-(grounded ? 6.5 : 8.5) * dt);
     this.camY = Math.max(
       0,
-      Math.min(grid.height - VIEW_H, this.camY + (this.camTargetY - this.camY) * lerpY)
+      Math.min(grid.height - VIEW_H, this.camY + (desiredY - this.camY) * lerpY)
     );
   }
 
