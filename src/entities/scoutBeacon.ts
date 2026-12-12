@@ -30,6 +30,7 @@ export class ScoutBeacon {
   public state: ScoutBeaconState = 'flying';
   public cooldown = 0;
   private bob = 0;
+  private readonly scanOut = { solid3: false, support: false, lava: false, sand: 0, water: 0 };
 
   public reset(): void {
     this.recall();
@@ -104,7 +105,7 @@ export class ScoutBeacon {
         this.x = nx;
         this.y = ny;
         if (e.water >= 2) {
-          this.vx *= 0.25;
+          this.vx = Math.max(-44, Math.min(44, this.vx * 0.42));
           this.vy = 0;
           this.state = 'floating';
           break;
@@ -123,9 +124,39 @@ export class ScoutBeacon {
     } else if (e.water >= 2) {
       this.state = 'floating';
       this.bob += dt * 4.5;
-      if (grid.get(ix, iy - 1) === Material.WATER && !this.scan(grid, ix, iy - 1).solid3) {
+      // Gentle meltwater-current horizontal drift (carries beacon along flowing channels)
+      let leftW = 0;
+      let rightW = 0;
+      for (let dy = -2; dy <= 1; dy++) {
+        if (grid.get(ix - 4, iy + dy) === Material.WATER) leftW++;
+        if (grid.get(ix + 4, iy + dy) === Material.WATER) rightW++;
+      }
+      if (leftW !== rightW) {
+        this.vx += (leftW > rightW ? 28 : -28) * dt;
+      }
+      this.vx *= Math.exp(-0.55 * dt);
+      if (this.vx > 36) this.vx = 36;
+      else if (this.vx < -36) this.vx = -36;
+      if (Math.abs(this.vx) > 0.6) {
+        const nx = grid.wrapX(this.x + this.vx * dt);
+        const nix = Math.round(nx);
+        if (!this.scan(grid, nix, iy).solid3) {
+          this.x = nx;
+        } else if (
+          grid.get(nix, iy + 1) === Material.WATER &&
+          !this.scan(grid, nix, iy + 1).solid3
+        ) {
+          // Duck cleanly beneath low floating piers while drifting on water
+          this.x = nx;
+          this.y = Math.min(grid.height - 3, this.y + 1);
+        } else {
+          this.vx *= -0.15;
+        }
+      }
+      const cix = Math.round(this.x);
+      if (grid.get(cix, iy - 1) === Material.WATER && !this.scan(grid, cix, iy - 1).solid3) {
         this.y = Math.max(2, this.y - 18 * dt);
-      } else if (grid.get(ix, iy + 2) === Material.EMPTY) {
+      } else if (grid.get(cix, iy + 2) === Material.EMPTY) {
         this.y = Math.min(grid.height - 3, this.y + 24 * dt);
       }
     } else if (!e.support) {
@@ -157,11 +188,23 @@ export class ScoutBeacon {
       alert,
     });
 
-    const s = PlanetWorld.findNearestBox(grid, meta.sensors, this.x, this.y, 28);
+    let s = PlanetWorld.findNearestBox(grid, meta.sensors, this.x, this.y, 28);
+    if (!s) {
+      s = this.findNearestLightSensor(grid, meta, 68);
+    }
     if (s) {
       const pct = Math.round(s.ratio * 100);
       const displayCount = Math.min(s.count, s.threshold);
       const kind = getSensorKind(s);
+      if (kind === 'light') {
+        if (this.state === 'buried') {
+          return out('光敏失光', '⚠ 信标已埋没 · 光敏熄灭', true);
+        }
+        const label = s.label ?? '光敏晶皿';
+        return s.active
+          ? out('光敏就绪', `✦ ${label} ${pct}% · 已激活`)
+          : out(`光敏 ${pct}%`, `${label} ${pct}% · 需信标强光`);
+      }
       const shortKind = kind === 'water' ? '水感皿' : kind === 'steam' ? '汽压皿' : '感应皿';
       const txt = `${s.label ?? shortKind} ${pct}% (${displayCount}/${s.threshold})`;
       return s.active ? out(`${shortKind}就绪`, `✦ ${txt}`) : out(`${shortKind} ${pct}%`, txt);
@@ -211,8 +254,22 @@ export class ScoutBeacon {
       alert,
     });
 
-    const s = PlanetWorld.findNearestBox(grid, meta.sensors, this.x, this.y, 28);
+    let s = PlanetWorld.findNearestBox(grid, meta.sensors, this.x, this.y, 28);
+    if (!s) {
+      s = this.findNearestLightSensor(grid, meta, 68);
+    }
     if (s) {
+      const kind = getSensorKind(s);
+      if (kind === 'light') {
+        if (this.state === 'buried') {
+          return out('光敏失光', '⚠ 信标已埋没 · 光敏熄灭', true);
+        }
+        const pct = Math.round(s.ratio * 100);
+        const label = s.label ?? '光敏晶皿';
+        return s.active
+          ? out('光敏就绪', `✦ ${label} ${pct}% · 已激活`)
+          : out(`光敏 ${pct}%`, `${label} ${pct}% · 需信标强光`);
+      }
       let estCount = s.count;
       let estActive = s.active;
       if (meta.planetId === 'hourglass' && s.id === 'hg_sand_scale' && elapsed > lastSyncedElapsed) {
@@ -225,7 +282,6 @@ export class ScoutBeacon {
       }
       const pct = Math.min(100, Math.round((estCount / Math.max(1, s.threshold)) * 100));
       const displayCount = Math.min(estCount, s.threshold);
-      const kind = getSensorKind(s);
       const shortKind = kind === 'water' ? '水感皿' : kind === 'steam' ? '汽压皿' : '感应皿';
       const txt = `${s.label ?? shortKind} ${pct}% (${displayCount}/${s.threshold})`;
       return estActive ? out(`${shortKind}就绪`, `✦ ${txt}`) : out(`${shortKind} ${pct}%`, txt);
@@ -337,6 +393,24 @@ export class ScoutBeacon {
     return true;
   }
 
+  private findNearestLightSensor(grid: CellularGrid, meta: PlanetInstanceMeta, maxDist: number) {
+    let best = null;
+    let bestD2 = maxDist * maxDist;
+    const sensors = meta.sensors;
+    for (let i = 0; i < sensors.length; i++) {
+      const s = sensors[i];
+      if (s.sensorKind !== 'light') continue;
+      const dx = grid.shortestDeltaX(s.x + s.w * 0.5, this.x);
+      const dy = this.y - (s.y + s.h * 0.5);
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = s;
+      }
+    }
+    return best;
+  }
+
   private scan(grid: CellularGrid, cx: number, cy: number) {
     let solid3 = false;
     let support = false;
@@ -358,7 +432,13 @@ export class ScoutBeacon {
         }
       }
     }
-    return { solid3, support, lava, sand, water };
+    const o = this.scanOut;
+    o.solid3 = solid3;
+    o.support = support;
+    o.lava = lava;
+    o.sand = sand;
+    o.water = water;
+    return o;
   }
 
   private nearMat(grid: CellularGrid, cx: number, cy: number, target: Material, r: number): boolean {

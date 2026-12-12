@@ -76,6 +76,14 @@ function createCometMeta(): PlanetInstanceMeta {
       label: '古代补氧晶簇 · 水汽密室',
       canDoze: true,
     },
+    {
+      id: 'vent_comet_prism',
+      x: 292,
+      y: 133,
+      radius: 22,
+      label: '古代补氧晶簇 · 寒棱光室',
+      canDoze: true,
+    },
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -127,6 +135,33 @@ function createCometMeta(): PlanetInstanceMeta {
       lastStepBucket: 0,
       holdTimer: 0,
     },
+    {
+      id: 'comet_light_sensor',
+      x: 332,
+      y: 142,
+      w: 10,
+      h: 10,
+      targetMaterials: [],
+      sensorKind: 'light',
+      threshold: 100,
+      releaseThreshold: 35,
+      chargeSeconds: 0.5,
+      dischargeSeconds: 0.7,
+      latch: false,
+      label: '寒棱光敏晶皿',
+      conduitPoints: [
+        { x: 337, y: 142 },
+        { x: 337, y: 134 },
+        { x: 274, y: 134 },
+        { x: 274, y: 132 },
+      ],
+      gaugeX: 327,
+      gaugeY: 154,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
   ];
 
   const doors: GridDoor[] = [
@@ -149,6 +184,17 @@ function createCometMeta(): PlanetInstanceMeta {
       w: 4,
       h: 28,
       sensorIds: ['comet_hydro_sensor', 'comet_steam_sensor'],
+      logic: 'AND',
+      initialOpen: false,
+      open: false,
+    },
+    {
+      id: 'comet_light_gate',
+      x: 272,
+      y: 113,
+      w: 4,
+      h: 20,
+      sensorIds: ['comet_light_sensor'],
       logic: 'AND',
       initialOpen: false,
       open: false,
@@ -195,6 +241,14 @@ function createCometMeta(): PlanetInstanceMeta {
       y: 204,
       radius: 24,
       title: '寒核密室 · 碎空潮汐档案碑',
+    },
+    {
+      id: 'comet_light_stele',
+      kind: 'comet_light_stele',
+      x: 316,
+      y: 133,
+      radius: 22,
+      title: '寒棱光室 · 漂流星光刻铭',
     },
   ];
 
@@ -274,9 +328,9 @@ export function buildComet(grid: CellularGrid): PlanetInstanceMeta {
 
   // Reservoir floor (y = 172..177, 6px thick RUIN_STONE with TWO THIN_ICE floodgate plugs!)
   fillRect(grid, 249, 172, 97, 6, Material.RUIN_STONE);
-  // Central dry stone pier bridge floating 10px above basin floor (y = 158..161) so water equalizes freely underneath!
-  // Headroom above pier: 158 - 136 = 22px (>= 20px redline!)
-  fillRect(grid, 290, 158, 18, 4, Material.RUIN_STONE);
+  // Central dry stone pier bridge floating 11px above basin floor (y = 157..160) so water & floating beacons glide freely underneath!
+  // Headroom above pier: 157 - 136 = 21px (>= 20px redline!)
+  fillRect(grid, 290, 157, 18, 4, Material.RUIN_STONE);
   // Step-stone lips on reservoir walls for easy traversal (<=4px rise per step -> effortless walk-out!)
   fillRect(grid, 249, 163, 4, 3, Material.RUIN_STONE);
   fillRect(grid, 253, 167, 4, 5, Material.RUIN_STONE);
@@ -399,6 +453,13 @@ export function buildComet(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 100, 176, 4, 28, Material.EMPTY);
   // Inner Secret Vault (x = 56..99, y = 176..203 -> 44px wide x 28px tall, floor y = 204)
   fillRect(grid, 56, 176, 44, 28, Material.EMPTY);
+
+  // 11.5 Frost-Prism Light-Sensor Chamber above Mid-Level Reservoir (x = 272..343, y = 111..135)
+  // Opens onto North Fissure east wall; illuminated either by high-throwing beacon to east ceiling/wall
+  // OR by floating the beacon east on perihelion meltwater beneath the central pier!
+  fillRect(grid, 276, 111, 68, 22, Material.EMPTY); // Inner Chamber (22px headroom >= 20px, floor y=133..135)
+  fillRect(grid, 272, 113, 4, 20, Material.EMPTY); // comet_light_gate doorway (20px tall >= 20px)
+  fillRect(grid, 331, 133, 11, 3, Material.GLASS); // Anti-softlock glass floor viewport directly over comet_light_sensor!
 
   // Create metadata & seal the Sanctuary East Exit Gate (opens once player reaches Sanctuary inside!)
   const meta = createCometMeta();
@@ -642,6 +703,25 @@ function renderCometProps(
   if (arch.visible) {
     const revealed = state.isStrongLit(72, 195);
     drawHollowStele(ctx, Math.round(arch.sx), Math.round(arch.sy), animTick, revealed, 'rgba(180,140,255,.48)', 'rgba(90,140,240,0)', '#4c527a', '#858ac2', '#e2caff');
+  }
+
+  // 8. Frost-Prism Light Chamber Ancient Drift-Light Stele (316, 133)
+  const prismStele = worldToScreen(316, 133);
+  if (prismStele.visible) {
+    const px = Math.round(prismStele.sx);
+    const py = Math.round(prismStele.sy);
+    drawRadialGlow(ctx, px, py - 9, 1, 14 + Math.sin(animTick * 0.1) * 2, 'rgba(255, 228, 136, 0.34)', 'rgba(110, 224, 255, 0)');
+    ctx.fillStyle = '#475778';
+    ctx.fillRect(px - 5, py - 15, 10, 15);
+    ctx.fillStyle = '#7c96bd';
+    ctx.fillRect(px - 4, py - 17, 8, 2);
+    const glint = (animTick & 15) < 8 ? '#fff6c8' : '#ffd25c';
+    ctx.fillStyle = glint;
+    ctx.fillRect(px, py - 13, 1, 5);
+    ctx.fillRect(px - 2, py - 11, 5, 1);
+    ctx.fillStyle = '#8efcff';
+    ctx.fillRect(px - 2, py - 6, 5, 1);
+    ctx.fillRect(px - 1, py - 4, 3, 1);
   }
 }
 

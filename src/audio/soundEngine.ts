@@ -532,16 +532,18 @@ export class SoundEngine {
   }
 
   /** Stepped pentatonic chime as a PixelSensorRegion charges up (ratio 0..1) */
-  public playSensorProgress(ratio: number, kind: 'sand' | 'water' | 'steam' = 'sand'): void {
+  public playSensorProgress(ratio: number, kind: 'sand' | 'water' | 'steam' | 'light' = 'sand'): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
     const scale =
-      kind === 'water'
-        ? [440, 493.88, 587.33, 659.25, 783.99, 880]
-        : kind === 'steam'
-          ? [523.25, 587.33, 698.46, 783.99, 932.33, 1046.5]
-          : [392, 440, 523.25, 587.33, 659.25, 783.99];
+      kind === 'light'
+        ? [587.33, 659.25, 783.99, 880, 1046.5, 1174.66]
+        : kind === 'water'
+          ? [440, 493.88, 587.33, 659.25, 783.99, 880]
+          : kind === 'steam'
+            ? [523.25, 587.33, 698.46, 783.99, 932.33, 1046.5]
+            : [392, 440, 523.25, 587.33, 659.25, 783.99];
     const idx = Math.min(scale.length - 1, Math.max(0, Math.floor(ratio * 5)));
     const freq = scale[idx];
 
@@ -551,12 +553,16 @@ export class SoundEngine {
       kind === 'sand' ? 'triangle' : 'sine',
       kind === 'water' ? freq * 0.92 : freq,
       kind === 'water' ? freq * 1.08 : null,
-      kind === 'steam' ? 0.13 : 0.16,
+      kind === 'steam' ? 0.13 : kind === 'light' ? 0.14 : 0.16,
       0.015,
-      0.24,
+      kind === 'light' ? 0.28 : 0.24,
       t
     );
-    if (kind === 'steam') this.playNoiseBurst(1400 + ratio * 900, 2.6, 0.06, 0.02, 0.16);
+    if (kind === 'light') {
+      this.playTone(ctx, 'triangle', freq * 1.5, null, 0.055, 0.012, 0.22, t + 0.02);
+    } else if (kind === 'steam') {
+      this.playNoiseBurst(1400 + ratio * 900, 2.6, 0.06, 0.02, 0.16);
+    }
   }
 
   /** Deep ancient harmonic resonance when a GridDoor opens or closes */

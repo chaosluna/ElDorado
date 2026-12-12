@@ -1079,6 +1079,23 @@ export class PlanetLightingSystem {
             );
           }
           break;
+        case 'hw_sunwell_stele':
+        case 'hg_light_stele':
+        case 'comet_light_stele':
+          this.pushWorldLight(
+            grid,
+            baseCamX,
+            baseCamY,
+            item.x,
+            item.y - 9,
+            18 + Math.sin(animTick * 0.1) * 1.5,
+            0.55,
+            'gold',
+            0.18,
+            0.8,
+            true
+          );
+          break;
         default:
           // Ordinary underground steles emit no large halo; rely on Scout Beacon or surface light
           break;
@@ -1129,27 +1146,42 @@ export class PlanetLightingSystem {
     const sensors = meta.sensors;
     for (let i = 0; i < sensors.length; i++) {
       const s = sensors[i];
-      if (!s.active && s.ratio <= 0.08) continue;
-
       const kind = getSensorKind(s);
-      const tint: LightTintKind =
-        kind === 'water' ? 'cyan' : kind === 'steam' ? 'white' : s.active ? 'cyan' : 'gold';
-      const power = s.active ? 1 : 0.45 + s.ratio * 0.45;
       const cx = s.x + s.w * 0.5;
       const cy = s.y + s.h * 0.5;
 
-      // Basin glow (restrained when merely charging; clearer once activated)
+      if (!s.active && s.ratio <= 0.08) {
+        if (kind === 'light') {
+          // Tiny idle starlight-amber prism eye glint so players can spot optical sensors in dark caverns
+          this.pushWorldLight(grid, baseCamX, baseCamY, cx, cy, 10, 0.28, 'gold', 0.14, 0.85, true);
+        }
+        continue;
+      }
+
+      const tint: LightTintKind =
+        kind === 'light'
+          ? 'gold'
+          : kind === 'water'
+            ? 'cyan'
+            : kind === 'steam'
+              ? 'white'
+              : s.active
+                ? 'cyan'
+                : 'gold';
+      const power = s.active ? 1 : 0.45 + s.ratio * 0.45;
+
+      // Basin / prism eye glow (restrained when merely charging; clearer once activated)
       this.pushWorldLight(
         grid,
         baseCamX,
         baseCamY,
         cx,
         cy,
-        s.active ? 26 : 16,
-        (s.active ? 0.76 : 0.55) * power,
+        s.active ? (kind === 'light' ? 28 : 26) : 16,
+        (s.active ? (kind === 'light' ? 0.82 : 0.76) : 0.55) * power,
         tint,
-        0.2 * power,
-        0.8,
+        (kind === 'light' ? 0.24 : 0.2) * power,
+        0.84,
         s.active
       );
 

@@ -95,6 +95,14 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       label: '古代补氧晶簇 · 沉沙密室',
       canDoze: true,
     },
+    {
+      id: 'vent_hw_sunwell',
+      x: 610,
+      y: 209,
+      radius: 22,
+      label: '古代补氧晶簇 · 日晷密室',
+      canDoze: true,
+    },
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -144,6 +152,31 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       active: false,
       lastStepBucket: 0,
     },
+    {
+      id: 'hw_sunwell_light',
+      x: 658,
+      y: 180,
+      w: 10,
+      h: 10,
+      targetMaterials: [],
+      sensorKind: 'light',
+      threshold: 100,
+      releaseThreshold: 35,
+      chargeSeconds: 0.5,
+      dischargeSeconds: 0.7,
+      latch: false,
+      label: '日晷光敏晶皿',
+      conduitPoints: [
+        { x: 658, y: 185 },
+        { x: 644, y: 185 },
+      ],
+      gaugeX: 671,
+      gaugeY: 196,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
   ];
 
   const doors: GridDoor[] = [
@@ -166,6 +199,17 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       w: 4,
       h: 24,
       sensorIds: ['hw_hydro_sensor'],
+      logic: 'AND',
+      initialOpen: false,
+      open: false,
+    },
+    {
+      id: 'hw_light_gate',
+      x: 642,
+      y: 184,
+      w: 4,
+      h: 25,
+      sensorIds: ['hw_sunwell_light'],
       logic: 'AND',
       initialOpen: false,
       open: false,
@@ -253,6 +297,14 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       radius: 24,
       title: '沉沙密室 · 碎空奇点残碑',
     },
+    {
+      id: 'hw_sunwell_stele',
+      kind: 'hw_sunwell_stele',
+      x: 626,
+      y: 209,
+      radius: 22,
+      title: '日晷密室 · 星光刻铭碑',
+    },
   ];
 
   const lanterns = [
@@ -261,7 +313,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     { x: 262, y: surfaceY[262] },
     { x: 378, y: surfaceY[378] },
     { x: 564, y: surfaceY[564] },
-    { x: 688, y: surfaceY[688] },
+    { x: 705, y: surfaceY[705] },
     { x: 18, y: surfaceY[18] },
   ];
 
@@ -271,7 +323,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     { x: 146, y: surfaceY[146], height: 20 },
     { x: 254, y: surfaceY[254], height: 18 },
     { x: 576, y: surfaceY[576], height: 21 },
-    { x: 704, y: surfaceY[704], height: 19 },
+    { x: 713, y: surfaceY[713], height: 19 },
   ];
 
   const extras: HomeworldExtras = {
@@ -526,7 +578,28 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 600, 122, 5, 5, Material.RUIN_STONE);
   fillRect(grid, 643, 122, 5, 5, Material.RUIN_STONE);
   fillRect(grid, 598, 119, 52, 4, Material.RUIN_STONE);
-  fillCircle(grid, 672, 148, 10, Material.SAND, true);
+
+  // 7.5 Subterranean Sunwell Light-Sensor Chamber (x = 596..703, y = 148..219)
+  // Day: vacuum surface sand plug off the GLASS skylight to let direct skylight open hw_light_gate.
+  // Night: skylight dims -> deploy Scout Beacon inside or atop the skylight to substitute for sunlight!
+  fillRect(grid, 596, 174, 108, 46, Material.RUIN_STONE); // Protective indestructible shell
+  fillRect(grid, 600, 178, 42, 31, Material.EMPTY); // Inner Sunwell Sanctum (31px headroom >= 20px, floor y=209)
+  fillRect(grid, 642, 184, 4, 25, Material.EMPTY); // hw_light_gate doorway (25px tall >= 20px)
+  fillRect(grid, 642, 178, 4, 6, Material.GLASS); // Anti-softlock crystal transom (beacon inside re-opens gate!)
+  fillRect(grid, 646, 178, 55, 31, Material.EMPTY); // Outer Sunwell Hall (31px headroom >= 20px)
+  // Sunwell skylight chimney strictly east of Ruin Overlook (x = 656..669, open sky above!)
+  fillRect(grid, 654, 150, 2, 28, Material.RUIN_STONE);
+  fillRect(grid, 670, 150, 2, 28, Material.RUIN_STONE);
+  fillRect(grid, 656, 146, 14, 32, Material.EMPTY);
+  fillRect(grid, 656, 162, 14, 2, Material.GLASS); // Transparent skylight lens holding the vacuumable sand plug
+  fillRect(grid, 656, 150, 14, 12, Material.SAND); // Sand plug blocking skylight until vacuumed
+  fillRect(grid, 658, 148, 10, 2, Material.SAND); // Eye-catching golden dome cap on surface
+  // East entrance descent shaft (x = 674..700 -> 27px wide; steps 7px -> 20px clear shaft >= 18px!)
+  fillRect(grid, 672, 150, 2, 28, Material.RUIN_STONE);
+  fillRect(grid, 701, 152, 3, 68, Material.RUIN_STONE);
+  fillRect(grid, 674, 148, 27, 61, Material.EMPTY);
+  fillRect(grid, 694, 168, 7, 2, Material.RUIN_STONE);
+  fillRect(grid, 694, 188, 7, 2, Material.RUIN_STONE);
 
   // Create metadata and sync closed GridDoor (obs_east_gate) before settling
   const meta = createHomeworldMeta();
@@ -813,6 +886,26 @@ function renderHomeworldProps(
   if (hTab.visible) {
     const revealed = state.isStrongLit(504, 208);
     drawHollowStele(ctx, Math.round(hTab.sx), Math.round(hTab.sy), animTick, revealed, 'rgba(180,140,255,.46)', 'rgba(110,80,210,0)', '#4f466e', '#8b74b8', '#dfc4ff');
+  }
+
+  // Sunwell Light Sanctum Phosphorescent Ancient Stele (626, 209)
+  const sunStele = worldToScreen(626, 209);
+  if (sunStele.visible) {
+    const sx = Math.round(sunStele.sx);
+    const sy = Math.round(sunStele.sy);
+    drawRadialGlow(ctx, sx, sy - 9, 1, 14 + Math.sin(animTick * 0.1) * 2, 'rgba(255, 224, 126, 0.34)', 'rgba(255, 190, 80, 0)');
+    ctx.fillStyle = '#4c4666';
+    ctx.fillRect(sx - 5, sy - 15, 10, 15);
+    ctx.fillStyle = '#7e769c';
+    ctx.fillRect(sx - 4, sy - 17, 8, 2);
+    // Starlight sun-prism rune
+    const glint = (animTick & 15) < 8 ? '#fff6c8' : '#ffd25c';
+    ctx.fillStyle = glint;
+    ctx.fillRect(sx, sy - 13, 1, 5);
+    ctx.fillRect(sx - 2, sy - 11, 5, 1);
+    ctx.fillStyle = '#8efcff';
+    ctx.fillRect(sx - 2, sy - 6, 5, 1);
+    ctx.fillRect(sx - 1, sy - 4, 3, 1);
   }
 }
 
