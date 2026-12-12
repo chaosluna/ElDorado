@@ -129,32 +129,6 @@ function createHourglassMeta(): PlanetInstanceMeta {
       active: false,
       lastStepBucket: 0,
     },
-    {
-      id: 'hg_light_sensor',
-      x: 485,
-      y: 132,
-      w: 9,
-      h: 9,
-      targetMaterials: [],
-      sensorKind: 'light',
-      threshold: 100,
-      releaseThreshold: 35,
-      chargeSeconds: 0.5,
-      dischargeSeconds: 0.7,
-      latch: false,
-      label: '避沙光敏晶皿',
-      conduitPoints: [
-        { x: 494, y: 136 },
-        { x: 498, y: 136 },
-        { x: 498, y: 138 },
-      ],
-      gaugeX: 481,
-      gaugeY: 147,
-      count: 0,
-      ratio: 0,
-      active: false,
-      lastStepBucket: 0,
-    },
   ];
 
   const doors: GridDoor[] = [
@@ -187,17 +161,6 @@ function createHourglassMeta(): PlanetInstanceMeta {
       w: 4,
       h: 24,
       sensorIds: ['hg_hydro_sensor'],
-      logic: 'AND',
-      initialOpen: false,
-      open: false,
-    },
-    {
-      id: 'hg_light_gate',
-      x: 496,
-      y: 138,
-      w: 4,
-      h: 20,
-      sensorIds: ['hg_light_sensor'],
       logic: 'AND',
       initialOpen: false,
       open: false,
@@ -252,14 +215,6 @@ function createHourglassMeta(): PlanetInstanceMeta {
       y: 216,
       radius: 24,
       title: '沙下秘室 · 碎空引力碑文',
-    },
-    {
-      id: 'hg_light_stele',
-      kind: 'hg_light_stele',
-      x: 538,
-      y: 158,
-      radius: 22,
-      title: '流沙光鉴密室 · 先民光棱刻铭',
     },
   ];
 
@@ -340,17 +295,14 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 422, 221, 4, 3, Material.RUIN_STONE);
   fillRect(grid, 418, 223, 4, 1, Material.RUIN_STONE);
 
-  // 4.5 v0.35 Optional Secondary Chamber — Early-Window Sub-Temple Hydro Vault (x = 496..608, y = 160..227)
-  // Situated completely east of Lower Hall & well below Reverse Funnel Tower shortcut gallery (y=108..130)
+  // 4.5 Early-Window Sub-Temple Hydro Vault (x = 496..608, y = 160..227)
+  // Situated completely east of Lower Hall & directly beneath the Mid-Hall East Periscope Dark Chamber (Section 8.5).
+  // Vault ceiling opens up to y=163 right against the GLASS floor viewport so a beacon above illuminates the whole room!
   fillRect(grid, 500, 160, 108, 68, Material.RUIN_STONE);
-  fillRect(grid, 500, 185, 52, 31, Material.EMPTY); // Main gallery (31px headroom >= 20px!)
+  fillRect(grid, 500, 163, 52, 53, Material.EMPTY); // Main gallery (53px tall beneath glass viewport & drain chute!)
   // Meltable THIN_ICE entrance curtain in Lower Hall east wall (x = 497..498, y = 192..215 -> 24px tall >= 20px!)
   fillRect(grid, 496, 192, 4, 24, Material.EMPTY);
   fillRect(grid, 497, 192, 2, 24, Material.THIN_ICE);
-  // Sealed overhead glacial pocket (x = 514..540, y = 164..179) over THIN_ICE plug (y = 180..184)
-  fillRect(grid, 514, 164, 27, 16, Material.EMPTY);
-  fillRect(grid, 514, 168, 27, 12, Material.WATER); // ~324 water pixels
-  fillRect(grid, 521, 180, 13, 5, Material.THIN_ICE);
   // Recessed Water Sensor Basin (`hg_hydro_sensor`: x = 514..540, y = 217..223) with smooth 3px walk ledges
   fillRect(grid, 514, 216, 27, 8, Material.EMPTY);
   fillRect(grid, 514, 220, 3, 4, Material.RUIN_STONE);
@@ -479,14 +431,26 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
     fillRect(grid, x, floorY - 28, 1, 4, Material.RUIN_STONE);
   }
 
-  // 8.5 Mid-Hall East Sand-Curtain Light-Sensor Chamber (x = 459..559, y = 130..163)
-  // Fits strictly between shortcut gallery underside (y<=129) and Sub-Temple Hydro Vault roof (y>=160).
-  // Secondary sand drip at x=477 buries low-placed beacons; stick beacon high on ceiling/wall or build a sand berm!
-  fillRect(grid, 496, 130, 64, 34, Material.RUIN_STONE); // Protective indestructible shell
-  fillRect(grid, 500, 133, 55, 25, Material.EMPTY); // Inner Light Chamber (25px headroom >= 20px, floor y=158)
-  fillRect(grid, 496, 138, 4, 20, Material.EMPTY); // hg_light_gate doorway (20px tall >= 20px)
-  fillRect(grid, 496, 133, 4, 5, Material.GLASS); // Anti-softlock crystal transom (beacon inside shines through!)
-  fillRect(grid, 523, 158, 8, 6, Material.GLASS); // Floor viewport peering into hidden Hydro Vault water pocket below!
+  // 8.5 Mid-Hall East Blind-Wall Peephole & Periscope Dark Chamber (x = 459..559, y = 130..162)
+  // Fits strictly between shortcut gallery underside (y<=128) and Sub-Temple Hydro Vault ceiling (y=163).
+  // Solid indestructible blind wall at x=496..499 with a chest-height 7px peephole slit (y=146..152):
+  // - 7x14px astronaut cannot enter; 3x3px Scout Beacon flies cleanly onto the GLASS periscope floor window;
+  // - 2D beacon light shines down through GLASS to reveal the hidden Sub-Temple Hydro Vault & y=192 thin-ice entrance;
+  // - Sampling gun from x~=490 reaches diagonally through the peephole (~40px) to melt the high-level THIN_ICE drain plug!
+  fillRect(grid, 496, 130, 64, 33, Material.RUIN_STONE); // Protective indestructible shell (y=130..162)
+  fillRect(grid, 500, 133, 56, 25, Material.EMPTY); // Pitch-dark chamber interior (x=500..555, y=133..157)
+  fillRect(grid, 496, 146, 4, 7, Material.EMPTY); // Chest-height 7px peephole slit (y=146..152)
+  // Wide GLASS periscope floor viewport directly overlooking Sub-Temple Hydro Vault, hg_hydro_sensor & y=192 entrance
+  fillRect(grid, 506, 158, 24, 5, Material.GLASS);
+  // High-level glacial cistern inside the east side of the dark chamber (x = 530..555, y = 137..150, ~364 WATER pixels)
+  // Transparent GLASS west wall (x=528..529) & east floor pane (x=538..544) let beacon light reveal both water & vault!
+  fillRect(grid, 528, 133, 2, 18, Material.GLASS); // Watertight transparent west wall (y=133..150)
+  fillRect(grid, 528, 156, 2, 2, Material.GLASS); // 2px crystal curb keeping beacon on viewport & channeling water down chute
+  fillRect(grid, 530, 137, 26, 14, Material.WATER); // Sealed overhead reservoir (~364 water cells >> 80 threshold)
+  fillRect(grid, 530, 151, 8, 5, Material.THIN_ICE); // Peephole-meltable THIN_ICE plug (reachable from x~=490 at ~40px!)
+  fillRect(grid, 530, 156, 8, 7, Material.EMPTY); // Open vertical drain chute directly into hg_hydro_sensor (x=514..540)
+  fillRect(grid, 538, 151, 7, 12, Material.GLASS); // Transparent watertight east floor pane beneath tank
+  fillRect(grid, 545, 151, 11, 12, Material.RUIN_STONE); // Solid east support ledge beneath tank
   // Mid Hall East approach shelf (y=158..161: 29px headroom above, 22px headroom below!) & stepping stone
   fillRect(grid, 468, 158, 28, 4, Material.RUIN_STONE);
   fillRect(grid, 459, 171, 8, 2, Material.RUIN_STONE);
@@ -637,14 +601,6 @@ export function injectHourglassTimeSlice(
     }
   }
 
-  // 3.5 Secondary sand-drip cone on Mid Hall East light-sensor approach tray (x=469..485, y=150..157)
-  if (clampedTarget > 4) {
-    const dripBudget = Math.min(72, Math.floor(deltaSec * 6));
-    if (dripBudget > 0) {
-      depositRegionSand(469, 485, 150, 157, dripBudget, 477);
-    }
-  }
-
   // 4. Reverse Funnel Tower Surface Dune Drainage (drains cleanly from t = 80s..115s, wide open in Late Window!)
   if (clampedTarget >= 80) {
     const drain = Math.max(0, Math.min(1, (clampedTarget - 80) / 35));
@@ -706,14 +662,6 @@ function updateHourglassDynamic(
       grid.set(sx, fy, Material.SAND);
     } else if (grid.get(fx, fy + 1) === Material.EMPTY) {
       grid.set(fx, fy + 1, Material.SAND);
-    }
-  }
-
-  // Secondary sand-drip over Mid Hall East light-sensor approach shelf (buries careless low-placed beacons!)
-  if (animTick % 7 === 0) {
-    const dx = ((animTick >> 3) % 3) - 1;
-    if (grid.get(477 + dx, 129) === Material.EMPTY) {
-      grid.set(477 + dx, 129, Material.SAND);
     }
   }
 
@@ -849,23 +797,15 @@ function renderHourglassProps(
     drawHollowStele(ctx, Math.round(hSeal.sx), Math.round(hSeal.sy), animTick, revealed, 'rgba(180,140,255,.46)', 'rgba(130,86,210,0)', '#5c4e72', '#927fb0', '#e4ccff');
   }
 
-  // 8. Mid Hall East Sand-Curtain Light Chamber Ancient Prism Stele (538, 158)
-  const lStele = worldToScreen(538, 158);
-  if (lStele.visible) {
-    const lx = Math.round(lStele.sx);
-    const ly = Math.round(lStele.sy);
-    drawRadialGlow(ctx, lx, ly - 9, 1, 14 + Math.sin(animTick * 0.1) * 2, 'rgba(255, 216, 112, 0.34)', 'rgba(245, 168, 60, 0)');
-    ctx.fillStyle = '#5c4e68';
-    ctx.fillRect(lx - 5, ly - 15, 10, 15);
-    ctx.fillStyle = '#927ea6';
-    ctx.fillRect(lx - 4, ly - 17, 8, 2);
-    const glint = (animTick & 15) < 8 ? '#fff6c8' : '#ffd25c';
-    ctx.fillStyle = glint;
-    ctx.fillRect(lx, ly - 13, 1, 5);
-    ctx.fillRect(lx - 2, ly - 11, 5, 1);
-    ctx.fillStyle = '#7efcff';
-    ctx.fillRect(lx - 2, ly - 6, 5, 1);
-    ctx.fillRect(lx - 1, ly - 4, 3, 1);
+  // 8. Subtle carved stone trim beside the Mid-Hall East blind-wall 7px peephole (non-luminous affordance)
+  const peepMark = worldToScreen(495, 149);
+  if (peepMark.visible) {
+    const px = Math.round(peepMark.sx);
+    const py = Math.round(peepMark.sy);
+    ctx.fillStyle = '#9c8369';
+    ctx.fillRect(px, py - 1, 1, 3);
+    ctx.fillRect(px - 1, py - 2, 1, 1);
+    ctx.fillRect(px - 1, py + 2, 1, 1);
   }
 }
 
