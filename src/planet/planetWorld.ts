@@ -267,10 +267,11 @@ export class PlanetWorld {
   public sampleMicroTelemetry(wx: number, wy: number): MicroTelemetrySample | null {
     const sensor = this.findNearestSensor(wx, wy, 16);
     if (sensor) {
+      const displayCount = Math.min(sensor.count, sensor.threshold);
       const kind = getSensorKind(sensor);
       if (kind === 'water') {
         return {
-          text: `${sensor.label ?? '水感皿'} · ${sensor.count} / ${sensor.threshold}${sensor.active ? ' ✓ 蓄水达标' : ''}`,
+          text: `${sensor.label ?? '水感皿'} · ${displayCount} / ${sensor.threshold}${sensor.active ? ' ✓ 蓄水达标' : ''}`,
           tone: 'sensor-water',
         };
       }
@@ -282,12 +283,12 @@ export class PlanetWorld {
               ? ' ✓ 汽压达标'
               : '';
         return {
-          text: `${sensor.label ?? '汽压皿'} · ${sensor.count} / ${sensor.threshold}${holdNote}`,
+          text: `${sensor.label ?? '汽压皿'} · ${displayCount} / ${sensor.threshold}${holdNote}`,
           tone: 'sensor-steam',
         };
       }
       return {
-        text: `${sensor.label ?? '感应皿'} · ${sensor.count} / ${sensor.threshold}${sensor.active ? ' ✓ 已激活' : ''}`,
+        text: `${sensor.label ?? '感应皿'} · ${displayCount} / ${sensor.threshold}${sensor.active ? ' ✓ 已激活' : ''}`,
         tone: 'sensor',
       };
     }

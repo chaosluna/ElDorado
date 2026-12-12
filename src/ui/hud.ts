@@ -19,6 +19,8 @@ export interface HudBeaconState {
   alert?: boolean;
 }
 
+export type ToastCategory = 'default' | 'oxygen-warning';
+
 export interface HudUpdateData {
   mode: GameMode;
   planetName: string;
@@ -42,6 +44,7 @@ export interface HudUpdateData {
   hasUnreadLog: boolean;
   interactPrompt: string | null;
   secondaryPrompt: string | null;
+  modalOpen?: boolean;
   spaceTelemetry: string | null;
   spaceMatching: boolean;
   beacon: HudBeaconState;
@@ -88,7 +91,12 @@ export class HudUI {
   private readonly remotePill: HTMLButtonElement;
 
   private toastTimer: number | null = null;
+  private activeToastCategory: ToastCategory | null = null;
   private dialogueTimer: number | null = null;
+  private dialogueVisible = false;
+  private modalVisible = false;
+  private lastPromptSuppressed: boolean | null = null;
+  private onDialogueManualDismiss: (() => void) | null = null;
 
   // Value cache for dirty-checking (eliminates 60Hz DOM thrashing)
   private lastO2Pct = -1;
@@ -338,7 +346,7 @@ export class HudUI {
     this.dialogueText = document.createElement('div');
     this.dialogueText.className = 'dialogue-text';
     this.dialogueBox.append(speakerBar, this.dialogueText);
-    this.dialogueBox.addEventListener('click', () => this.hideDialogue());
+    this.dialogueBox.addEventListener('click', () => this.hideDialogue(true));
 
     // Desktop interact prompt stack (primary [E] + optional secondary [C])
     this.promptStack = document.createElement('div');
@@ -431,6 +439,14 @@ export class HudUI {
     if (atmoKey !== this.lastAtmoKey) {
       this.lastAtmoKey = atmoKey;
       this.applyAtmoBadge(data.oxygenStatus, o2Low, data.inSteamUpdraft);
+    }
+
+    const safeO2Now =
+      (data.mode === 'PLANET' &&
+        (data.oxygenStatus === 'surface' || data.oxygenStatus === 'vent' || data.oxygen >= 35)) ||
+      (data.mode === 'SPACE' && data.oxygen >= 35);
+    if (safeO2Now) {
+      this.clearOxygenWarningToast();
     }
 
     const fuelPct = Math.round(data.fuel);
@@ -583,6 +599,9 @@ export class HudUI {
       this.unreadDot.classList.toggle('visible', data.hasUnreadLog);
     }
 
+    this.modalVisible = Boolean(data.modalOpen);
+    this.syncPromptVisibility();
+
     if (data.interactPrompt !== this.lastInteractPrompt) {
       this.lastInteractPrompt = data.interactPrompt;
       if (data.interactPrompt) {
@@ -665,30 +684,69 @@ export class HudUI {
     }
   }
 
-  public showToast(msg: string): void {
+  public showToast(msg: string, category: ToastCategory = 'default'): void {
+    this.activeToastCategory = category;
     this.toastEl.textContent = msg;
     this.toastEl.classList.add('visible');
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
-      this.toastEl.classList.remove('visible');
+      this.clearToast();
     }, 3600);
   }
 
-  public showDialogue(payload: DialoguePayload, autoHideMs = 8500): void {
+  public clearToast(): void {
+    this.activeToastCategory = null;
+    this.toastEl.classList.remove('visible');
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+  }
+
+  public clearOxygenWarningToast(): void {
+    if (this.activeToastCategory === 'oxygen-warning') {
+      this.clearToast();
+    }
+  }
+
+  public showDialogue(
+    payload: DialoguePayload,
+    autoHideMs = 8500,
+    onManualDismiss?: () => void
+  ): void {
     this.dialogueSpeaker.textContent = payload.speaker;
     this.dialogueText.textContent = payload.text;
+    this.dialogueVisible = true;
+    this.onDialogueManualDismiss = onManualDismiss ?? null;
     this.dialogueBox.classList.add('visible');
+    this.syncPromptVisibility();
     if (this.dialogueTimer !== null) window.clearTimeout(this.dialogueTimer);
     this.dialogueTimer = window.setTimeout(() => {
-      this.hideDialogue();
+      this.hideDialogue(false);
     }, autoHideMs);
   }
 
-  public hideDialogue(): void {
+  public hideDialogue(manual = false): void {
+    const wasVisible = this.dialogueVisible;
+    this.dialogueVisible = false;
     this.dialogueBox.classList.remove('visible');
+    this.syncPromptVisibility();
     if (this.dialogueTimer !== null) {
       window.clearTimeout(this.dialogueTimer);
       this.dialogueTimer = null;
+    }
+    const cb = this.onDialogueManualDismiss;
+    this.onDialogueManualDismiss = null;
+    if (manual && wasVisible && cb) {
+      cb();
+    }
+  }
+
+  private syncPromptVisibility(): void {
+    const suppressed = this.dialogueVisible || this.modalVisible;
+    if (suppressed !== this.lastPromptSuppressed) {
+      this.lastPromptSuppressed = suppressed;
+      this.promptStack.classList.toggle('hidden-by-overlay', suppressed);
     }
   }
 

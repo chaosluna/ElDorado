@@ -297,6 +297,34 @@ export class SolarSystem {
   }
 
   /**
+   * Resolves the active space interaction target (landing / orbital scan):
+   * - When a planet is locked, strictly prioritizes the locked target (only active inside its interactRadius).
+   * - When unlocked, falls back to the nearest planet within its interactRadius.
+   */
+  public resolveInteractTarget(
+    shipX: number,
+    shipY: number,
+    lockedId: PlanetBody['id'] | null
+  ): PlanetBody | null {
+    if (lockedId) {
+      const locked = this.getPlanetById(lockedId);
+      if (!locked) return null;
+      const d = Math.hypot(shipX - locked.x, shipY - locked.y);
+      return d <= locked.interactRadius ? locked : null;
+    }
+    let best: PlanetBody | null = null;
+    let bestD = Infinity;
+    for (const p of this.planets) {
+      const d = Math.hypot(shipX - p.x, shipY - p.y);
+      if (d <= p.interactRadius && d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /**
    * Computes exact tilted-ellipse orbital position & velocity at arbitrary `timeSec`.
    * Single source of truth shared by live simulation, locked lead-arc prediction, and thermal arc sampling.
    */

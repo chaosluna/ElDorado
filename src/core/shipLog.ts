@@ -295,12 +295,14 @@ interface PersistedShipLog {
   hasLinkedStatue: boolean;
   shipUnlocked: boolean;
   loopCount: number;
+  campIntroDismissed?: boolean;
 }
 
 export class ShipLog {
   private discovered = new Set<ClueId>();
   private hasLinkedStatueFlag = false;
   private shipUnlockedFlag = false;
+  private campIntroDismissedFlag = false;
   private loopCounter = 1;
   private unread = false;
   private listeners = new Set<(newClue?: ClueDefinition) => void>();
@@ -344,6 +346,17 @@ export class ShipLog {
 
   public get shipUnlocked(): boolean {
     return this.shipUnlockedFlag;
+  }
+
+  public get campIntroDismissed(): boolean {
+    return this.campIntroDismissedFlag;
+  }
+
+  public markCampIntroDismissed(): void {
+    if (!this.campIntroDismissedFlag) {
+      this.campIntroDismissedFlag = true;
+      this.save();
+    }
   }
 
   public markShipUnlocked(): void {
@@ -510,6 +523,7 @@ export class ShipLog {
     this.discovered.add('campfire_wake');
     this.hasLinkedStatueFlag = false;
     this.shipUnlockedFlag = false;
+    this.campIntroDismissedFlag = false;
     this.loopCounter = 1;
     this.unread = false;
     this.save();
@@ -546,6 +560,9 @@ export class ShipLog {
       if (typeof parsed.shipUnlocked === 'boolean') {
         this.shipUnlockedFlag = parsed.shipUnlocked;
       }
+      if (typeof parsed.campIntroDismissed === 'boolean') {
+        this.campIntroDismissedFlag = parsed.campIntroDismissed;
+      }
       if (typeof parsed.loopCount === 'number' && Number.isFinite(parsed.loopCount) && parsed.loopCount >= 1) {
         this.loopCounter = Math.floor(parsed.loopCount);
       }
@@ -566,6 +583,7 @@ export class ShipLog {
         hasLinkedStatue: this.hasLinkedStatueFlag,
         shipUnlocked: this.shipUnlockedFlag,
         loopCount: this.loopCounter,
+        campIntroDismissed: this.campIntroDismissedFlag,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
