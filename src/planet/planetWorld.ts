@@ -390,7 +390,7 @@ export class PlanetWorld {
     // 2. Shared planet props: Parked Spaceship + Oxygen Crystals + Sensors/Doors/Conduits
     this.drawParkedShip(this.offCtx, meta.shipX, meta.shipY, shipUnlocked, w2off);
     this.drawOxygenVents(this.offCtx, meta.oxygenVents, w2off);
-    renderMechanisms(this.offCtx, meta.sensors, meta.doors, w2off, this.animTick);
+    renderMechanisms(this.offCtx, meta.sensors, meta.doors, w2off, this.animTick, grid.width);
 
     // 3. Planet-specific props (trees, steles, statues, lamps, temple glyphs)
     if (def.renderProps) {

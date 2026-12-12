@@ -225,6 +225,14 @@ export function syncAllDoorsToGrid(grid: CellularGrid, doors: GridDoor[]): void 
   }
 }
 
+function shortestWrapDeltaX(fromX: number, toX: number, worldWidth?: number): number {
+  const raw = toX - fromX;
+  if (!worldWidth || worldWidth <= 0) return raw;
+  let dx = ((raw % worldWidth) + worldWidth) % worldWidth;
+  if (dx > worldWidth * 0.5) dx -= worldWidth;
+  return dx;
+}
+
 /**
  * Renders PixelSensorRegion basin trims, 5-bar energy gauges, conduit traces, and GridDoor lintel runes.
  */
@@ -233,8 +241,12 @@ export function renderMechanisms(
   sensors: PixelSensorRegion[],
   doors: GridDoor[],
   worldToScreen: WorldToScreenFn,
-  animTick: number
+  animTick: number,
+  worldWidth?: number
 ): void {
+  const canvasW = ctx.canvas.width;
+  const canvasH = ctx.canvas.height;
+
   // 1. Conduit traces & 5-bar energy meters for each PixelSensorRegion
   for (const s of sensors) {
     const kind = getSensorKind(s);
@@ -243,79 +255,113 @@ export function renderMechanisms(
 
     // Draw ancient energy conduit polyline from sensor to target door/lamp
     if (s.conduitPoints && s.conduitPoints.length >= 2) {
-      ctx.save();
-      const pulse = 0.5 + 0.5 * Math.sin(animTick * 0.14);
-      const baseColor = isWater
-        ? s.active
-          ? `rgba(74, 214, 255, ${(0.8 + pulse * 0.2).toFixed(2)})`
-          : s.ratio > 0.05
-            ? `rgba(56, 178, 245, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
-            : `rgba(58, 126, 186, ${(0.34 + pulse * 0.2).toFixed(2)})`
-        : isSteam
+      // Project each segment around its circular midpoint so segments straddling the
+      // planet's antipode never wrap backwards across the entire viewport.
+      const visibleSegments: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+      const maxDirectSpan = worldWidth && worldWidth > 0 ? worldWidth * 0.5 : Infinity;
+
+      for (let i = 0; i < s.conduitPoints.length - 1; i++) {
+        const p0 = s.conduitPoints[i];
+        const p1 = s.conduitPoints[i + 1];
+        const dx = shortestWrapDeltaX(p0.x, p1.x, worldWidth);
+        const dy = p1.y - p0.y;
+        const mid = worldToScreen(p0.x + dx * 0.5, p0.y + dy * 0.5);
+        const x0 = mid.sx - dx * 0.5;
+        const y0 = mid.sy - dy * 0.5;
+        const x1 = mid.sx + dx * 0.5;
+        const y1 = mid.sy + dy * 0.5;
+
+        if (Math.abs(x1 - x0) > maxDirectSpan) continue;
+        if (
+          Math.max(x0, x1) < -2 ||
+          Math.min(x0, x1) > canvasW + 2 ||
+          Math.max(y0, y1) < -2 ||
+          Math.min(y0, y1) > canvasH + 2
+        ) {
+          continue;
+        }
+        visibleSegments.push({ x0, y0, x1, y1 });
+      }
+
+      if (visibleSegments.length > 0) {
+        ctx.save();
+        const pulse = 0.5 + 0.5 * Math.sin(animTick * 0.14);
+        const baseColor = isWater
           ? s.active
-            ? `rgba(232, 246, 255, ${(0.82 + pulse * 0.18).toFixed(2)})`
+            ? `rgba(74, 214, 255, ${(0.8 + pulse * 0.2).toFixed(2)})`
             : s.ratio > 0.05
-              ? `rgba(196, 224, 246, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
-              : `rgba(146, 170, 198, ${(0.34 + pulse * 0.2).toFixed(2)})`
-          : s.active
-            ? `rgba(110, 248, 255, ${(0.78 + pulse * 0.22).toFixed(2)})`
-            : s.ratio > 0.05
-              ? `rgba(245, 200, 96, ${(0.45 + s.ratio * 0.45).toFixed(2)})`
-              : `rgba(128, 96, 184, ${(0.32 + pulse * 0.2).toFixed(2)})`;
-
-      ctx.strokeStyle = baseColor;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      let started = false;
-      for (const pt of s.conduitPoints) {
-        const sp = worldToScreen(pt.x, pt.y);
-        if (!started) {
-          ctx.moveTo(Math.round(sp.sx) + 0.5, Math.round(sp.sy) + 0.5);
-          started = true;
-        } else {
-          ctx.lineTo(Math.round(sp.sx) + 0.5, Math.round(sp.sy) + 0.5);
-        }
-      }
-      ctx.stroke();
-
-      // Animated energy pulse bead traveling along conduit when charging or active
-      if (s.active || s.ratio > 0.1) {
-        const segCount = s.conduitPoints.length - 1;
-        const speed = s.active ? 0.035 : 0.016;
-        const tTotal = ((animTick * speed) % 1) * segCount;
-        const segIdx = Math.min(segCount - 1, Math.floor(tTotal));
-        const segT = tTotal - segIdx;
-        const p0 = s.conduitPoints[segIdx];
-        const p1 = s.conduitPoints[segIdx + 1];
-        const bx = p0.x + (p1.x - p0.x) * segT;
-        const by = p0.y + (p1.y - p0.y) * segT;
-        const bp = worldToScreen(bx, by);
-        if (bp.visible) {
-          ctx.fillStyle = isWater
+              ? `rgba(56, 178, 245, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
+              : `rgba(58, 126, 186, ${(0.34 + pulse * 0.2).toFixed(2)})`
+          : isSteam
             ? s.active
-              ? '#9cf0ff'
-              : '#4ec6ff'
-            : isSteam
-              ? s.active
-                ? '#ffffff'
-                : '#d8ecff'
-              : s.active
-                ? '#c8ffff'
-                : '#ffe394';
-          ctx.fillRect(Math.round(bp.sx) - 1, Math.round(bp.sy) - 1, 2, 2);
+              ? `rgba(232, 246, 255, ${(0.82 + pulse * 0.18).toFixed(2)})`
+              : s.ratio > 0.05
+                ? `rgba(196, 224, 246, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
+                : `rgba(146, 170, 198, ${(0.34 + pulse * 0.2).toFixed(2)})`
+            : s.active
+              ? `rgba(110, 248, 255, ${(0.78 + pulse * 0.22).toFixed(2)})`
+              : s.ratio > 0.05
+                ? `rgba(245, 200, 96, ${(0.45 + s.ratio * 0.45).toFixed(2)})`
+                : `rgba(128, 96, 184, ${(0.32 + pulse * 0.2).toFixed(2)})`;
+
+        ctx.strokeStyle = baseColor;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        let prevX = NaN;
+        let prevY = NaN;
+        for (const seg of visibleSegments) {
+          const sx0 = Math.round(seg.x0) + 0.5;
+          const sy0 = Math.round(seg.y0) + 0.5;
+          const sx1 = Math.round(seg.x1) + 0.5;
+          const sy1 = Math.round(seg.y1) + 0.5;
+          if (sx0 !== prevX || sy0 !== prevY) {
+            ctx.moveTo(sx0, sy0);
+          }
+          ctx.lineTo(sx1, sy1);
+          prevX = sx1;
+          prevY = sy1;
         }
+        ctx.stroke();
+
+        // Animated energy pulse bead traveling along conduit when charging or active
+        if (s.active || s.ratio > 0.1) {
+          const segCount = s.conduitPoints.length - 1;
+          const speed = s.active ? 0.035 : 0.016;
+          const tTotal = ((animTick * speed) % 1) * segCount;
+          const segIdx = Math.min(segCount - 1, Math.floor(tTotal));
+          const segT = tTotal - segIdx;
+          const p0 = s.conduitPoints[segIdx];
+          const p1 = s.conduitPoints[segIdx + 1];
+          const dx = shortestWrapDeltaX(p0.x, p1.x, worldWidth);
+          const bx = p0.x + dx * segT;
+          const by = p0.y + (p1.y - p0.y) * segT;
+          const bp = worldToScreen(bx, by);
+          if (bp.visible) {
+            ctx.fillStyle = isWater
+              ? s.active
+                ? '#9cf0ff'
+                : '#4ec6ff'
+              : isSteam
+                ? s.active
+                  ? '#ffffff'
+                  : '#d8ecff'
+                : s.active
+                  ? '#c8ffff'
+                  : '#ffe394';
+            ctx.fillRect(Math.round(bp.sx) - 1, Math.round(bp.sy) - 1, 2, 2);
+          }
+        }
+        ctx.restore();
       }
-      ctx.restore();
     }
 
     // Draw sensor basin corner rune markers so players immediately recognize sand vs water vs steam dishes
-    const tl = worldToScreen(s.x, s.y);
-    const br = worldToScreen(s.x + s.w, s.y + s.h);
-    if (tl.visible || br.visible) {
-      const rx = Math.round(tl.sx);
-      const ry = Math.round(tl.sy);
-      const rw = Math.round(br.sx - tl.sx);
-      const rh = Math.round(br.sy - tl.sy);
+    const basinMid = worldToScreen(s.x + s.w * 0.5, s.y + s.h * 0.5);
+    if (basinMid.visible) {
+      const rx = Math.round(basinMid.sx - s.w * 0.5);
+      const ry = Math.round(basinMid.sy - s.h * 0.5);
+      const rw = s.w;
+      const rh = s.h;
       const trimColor = isWater
         ? s.active
           ? '#6ee8ff'
