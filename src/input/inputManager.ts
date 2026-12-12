@@ -57,6 +57,8 @@ export class InputManager {
   private onToggleLog: () => void;
   private onEscape: () => void;
   private onCanvasClick: (canvasX: number, canvasY: number) => void;
+  private onKeyDownIntercept?: (e: KeyboardEvent) => boolean;
+  private isWheelBlocked?: () => boolean;
 
   // Viewport transform info provided by renderer so mouse coords map accurately to 320x180
   private viewRect = { x: 0, y: 0, w: 320, h: 180, internalW: 320, internalH: 180 };
@@ -85,6 +87,8 @@ export class InputManager {
       onToggleLog: () => void;
       onEscape: () => void;
       onCanvasClick: (canvasX: number, canvasY: number) => void;
+      onKeyDownIntercept?: (e: KeyboardEvent) => boolean;
+      isWheelBlocked?: () => boolean;
     }
   ) {
     this.canvas = canvas;
@@ -92,6 +96,8 @@ export class InputManager {
     this.onToggleLog = callbacks.onToggleLog;
     this.onEscape = callbacks.onEscape;
     this.onCanvasClick = callbacks.onCanvasClick;
+    this.onKeyDownIntercept = callbacks.onKeyDownIntercept;
+    this.isWheelBlocked = callbacks.isWheelBlocked;
 
     this.isTouchDevice = InputManager.detectInitialTouch();
     this.canvasRect = { left: 0, top: 0, width: Math.max(1, window.innerWidth), height: Math.max(1, window.innerHeight) };
@@ -463,6 +469,9 @@ export class InputManager {
       if (e.key !== 'Unidentified') {
         this.setTouchMode(false);
       }
+      if (this.onKeyDownIntercept?.(e)) {
+        return;
+      }
       if (e.code === 'Escape') {
         this.onEscape();
         return;
@@ -558,6 +567,7 @@ export class InputManager {
     this.canvas.addEventListener(
       'wheel',
       (e) => {
+        if (this.isWheelBlocked?.()) return;
         e.preventDefault();
         this.toggleGunMode();
       },

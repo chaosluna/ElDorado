@@ -56,9 +56,16 @@ export interface InteractableHint {
   worldY?: number;
 }
 
+export interface DialogueChoice {
+  label: string;
+  action: () => void;
+  tone?: 'default' | 'doze' | 'close';
+}
+
 export interface DialoguePayload {
   speaker: string;
   text: string;
+  choices?: DialogueChoice[];
 }
 
 export interface TransitionState {

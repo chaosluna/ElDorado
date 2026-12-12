@@ -1,4 +1,4 @@
-import { DialoguePayload, GameMode, GunMode, OxygenStatus, TIMELINE_WINDOWS } from '../core/types';
+import { DialogueChoice, DialoguePayload, GameMode, GunMode, OxygenStatus, TIMELINE_WINDOWS } from '../core/types';
 import { BEACON_VIEW_H, BEACON_VIEW_W, ScoutBeaconState } from '../entities/scoutBeacon';
 import { TelemetryTone } from '../planet/planetWorld';
 
@@ -87,7 +87,9 @@ export class HudUI {
   private readonly toastEl: HTMLDivElement;
   private readonly dialogueBox: HTMLDivElement;
   private readonly dialogueSpeaker: HTMLSpanElement;
+  private readonly dialogueHint: HTMLSpanElement;
   private readonly dialogueText: HTMLDivElement;
+  private readonly dialogueChoices: HTMLDivElement;
   private readonly promptStack: HTMLDivElement;
   private readonly interactPromptEl: HTMLButtonElement;
   private readonly secondaryPromptEl: HTMLButtonElement;
@@ -106,6 +108,8 @@ export class HudUI {
   private activeToastCategory: ToastCategory | null = null;
   private dialogueTimer: number | null = null;
   private dialogueVisible = false;
+  private activeChoices: DialogueChoice[] = [];
+  private choiceButtons: HTMLButtonElement[] = [];
   private modalVisible = false;
   private lastPromptSuppressed: boolean | null = null;
   private onDialogueManualDismiss: (() => void) | null = null;
@@ -383,14 +387,20 @@ export class HudUI {
     const speakerBar = document.createElement('div');
     speakerBar.className = 'dialogue-speaker';
     this.dialogueSpeaker = document.createElement('span');
-    const dismissHint = document.createElement('span');
-    dismissHint.className = 'dialogue-hint';
-    dismissHint.textContent = '点击关闭';
-    speakerBar.append(this.dialogueSpeaker, dismissHint);
+    this.dialogueHint = document.createElement('span');
+    this.dialogueHint.className = 'dialogue-hint';
+    this.dialogueHint.textContent = '点击关闭';
+    speakerBar.append(this.dialogueSpeaker, this.dialogueHint);
     this.dialogueText = document.createElement('div');
     this.dialogueText.className = 'dialogue-text';
-    this.dialogueBox.append(speakerBar, this.dialogueText);
-    this.dialogueBox.addEventListener('click', () => this.hideDialogue(true));
+    this.dialogueChoices = document.createElement('div');
+    this.dialogueChoices.className = 'dialogue-choices';
+    this.dialogueBox.append(speakerBar, this.dialogueText, this.dialogueChoices);
+    this.dialogueBox.addEventListener('click', () => {
+      if (this.activeChoices.length === 0) {
+        this.hideDialogue(true);
+      }
+    });
 
     // Desktop interact prompt stack (primary [E] + optional secondary [C])
     this.promptStack = document.createElement('div');
@@ -812,6 +822,26 @@ export class HudUI {
     }
   }
 
+  public get isChoiceDialogueOpen(): boolean {
+    return this.dialogueVisible && this.activeChoices.length > 0;
+  }
+
+  public selectDialogueChoice(index: number): boolean {
+    if (!this.isChoiceDialogueOpen || index < 0 || index >= this.activeChoices.length) {
+      return false;
+    }
+    const choice = this.activeChoices[index];
+    for (let i = 0; i < this.choiceButtons.length; i++) {
+      this.choiceButtons[i].classList.toggle('active', i === index);
+    }
+    choice.action();
+    return true;
+  }
+
+  public updateDialogueText(text: string): void {
+    this.dialogueText.textContent = text;
+  }
+
   public showDialogue(
     payload: DialoguePayload,
     autoHideMs = 8500,
@@ -819,20 +849,61 @@ export class HudUI {
   ): void {
     this.dialogueSpeaker.textContent = payload.speaker;
     this.dialogueText.textContent = payload.text;
+    const choices = payload.choices && payload.choices.length > 0 ? payload.choices : [];
+    this.activeChoices = choices;
+    this.choiceButtons = [];
+    const hasChoices = choices.length > 0;
+
+    if (hasChoices) {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < choices.length; i++) {
+        const ch = choices[i];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `dialogue-choice-btn${ch.tone && ch.tone !== 'default' ? ` tone-${ch.tone}` : ''}`;
+        const keyBadge = document.createElement('span');
+        keyBadge.className = 'dialogue-choice-key';
+        keyBadge.textContent = i < 4 ? String(i + 1) : 'Esc';
+        const lbl = document.createElement('span');
+        lbl.className = 'dialogue-choice-label';
+        lbl.textContent = ch.label;
+        btn.append(keyBadge, lbl);
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.selectDialogueChoice(i);
+        });
+        this.choiceButtons.push(btn);
+        frag.append(btn);
+      }
+      this.dialogueChoices.replaceChildren(frag);
+    } else {
+      this.dialogueChoices.replaceChildren();
+    }
+
+    this.dialogueHint.textContent = hasChoices ? '1–4 快捷 · Esc 关闭' : '点击关闭';
+    this.dialogueBox.classList.toggle('has-choices', hasChoices);
     this.dialogueVisible = true;
     this.onDialogueManualDismiss = onManualDismiss ?? null;
     this.dialogueBox.classList.add('visible');
     this.syncPromptVisibility();
-    if (this.dialogueTimer !== null) window.clearTimeout(this.dialogueTimer);
-    this.dialogueTimer = window.setTimeout(() => {
-      this.hideDialogue(false);
-    }, autoHideMs);
+    if (this.dialogueTimer !== null) {
+      window.clearTimeout(this.dialogueTimer);
+      this.dialogueTimer = null;
+    }
+    if (!hasChoices && autoHideMs > 0) {
+      this.dialogueTimer = window.setTimeout(() => {
+        this.hideDialogue(false);
+      }, autoHideMs);
+    }
   }
 
   public hideDialogue(manual = false): void {
     const wasVisible = this.dialogueVisible;
     this.dialogueVisible = false;
-    this.dialogueBox.classList.remove('visible');
+    this.activeChoices = [];
+    this.choiceButtons = [];
+    this.dialogueChoices.replaceChildren();
+    this.dialogueBox.classList.remove('visible', 'has-choices');
     this.syncPromptVisibility();
     if (this.dialogueTimer !== null) {
       window.clearTimeout(this.dialogueTimer);

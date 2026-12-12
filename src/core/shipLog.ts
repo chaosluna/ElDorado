@@ -67,7 +67,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '篝火营地',
     lockedTitle: '壁炉星 · 营地',
     description:
-      '你在母星篝火旁醒来。壁炉星地表拥有可呼吸大气；东侧发射台上的探索飞船处于锁定状态，再往东的村庄观测站西门被金沙掩埋，需要用采样枪清理进入。',
+      '壁炉星地表空气充足。东边发射台的飞船还锁着，再往东的观测站西门被滑坡金沙埋住了。',
     links: ['ship_locked', 'launch_code'],
     graphX: 85,
     graphY: 56,
@@ -79,7 +79,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '黄金乡号',
     lockedTitle: '发射台 · 未知飞船',
     description:
-      '飞船舱门由四位数字发射密码锁死。密码记录在东侧村庄观测站终端中；首次启航前还需激活古代记忆雕像同步时间回溯场。一旦记入日志，后续循环可直接登船起飞。',
+      '黄金乡号需要四位发射码，首次升空前还得同步观测站里的古代雕像。记下密码后，以后每次循环都能直接起飞。',
     links: ['launch_code'],
     graphX: 85,
     graphY: 136,
@@ -90,7 +90,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     title: `村庄观测站 · 发射密码 ${LAUNCH_CODE}`,
     shortTitle: `密码 ${LAUNCH_CODE}`,
     lockedTitle: '观测站 · 发射密码',
-    description: `已从观测站终端读取飞船发射密码：${LAUNCH_CODE}。隔间薄冰门后方供奉着古代记忆雕像，融冰激活雕像后即可驾船升空探索太阳系。`,
+    description: `观测站终端留着发射码 ${LAUNCH_CODE}。东侧薄冰门后面供着一尊三眼古代雕像。`,
     links: ['ship_locked', 'memory_statue'],
     keyClue: true,
     graphX: 215,
@@ -103,7 +103,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '记忆雕像',
     lockedTitle: '观测站密室 · 遗物',
     description:
-      '雕像与你的记忆产生共振，恒星赫利俄斯 180 秒时间循环随之启动，观测站东侧光门也同步解封。超新星爆发会重置所有地形与介质，唯有日志知识跨越循环永存。',
+      '雕像把我的记忆锚进了 180 秒时间循环，观测站东门也随之打开。超新星会重置万物，只有日志留得下来。',
     links: ['ruin_chronicle'],
     keyClue: true,
     graphX: 215,
@@ -116,7 +116,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '相变石碑',
     lockedTitle: '溪谷地下 · 石碑',
     description:
-      '先民手记：“薄冰遇热化水，水触熔岩则凝为玄武岩桥，并激起足以托举身躯的炽热蒸汽。我们曾在熔池左上方凿出一间密龛，唯借蒸汽升力方可登临。”',
+      '莱拉手记：融化溪底薄冰让水浇在熔岩上，会结出黑石桥并涌起热雾，足以把人托上左上方隐藏高龛。',
     links: ['homeworld_freq'],
     graphX: 85,
     graphY: 222,
@@ -128,7 +128,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '焰脉 ▲-04',
     lockedTitle: '地热顶室 · 未知频率',
     description:
-      '【古代共鸣频率 I · 焰脉：▲-04】已入库！借水岩凝桥与蒸汽上升气流登临密龛后读取的铭文提示：水与熔岩赋予的玄武岩桥与蒸汽之翼，亦是踏足冰彗星寒核圣殿的唯一阶梯。',
+      '乘热雾登上地热高龛，找到第一段共鸣：焰脉 ▲-04。碑文提醒，水火相生这套办法在冰彗星同样管用。',
     links: ['echo_core'],
     keyClue: true,
     frequencyCode: '▲-04',
@@ -142,7 +142,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '星图残碑',
     lockedTitle: '遗迹高地 · 残碑',
     description:
-      '残碑记载了先民在三处奇观埋下的共鸣频率：壁炉星地热腔「焰脉」、沙漏星流沙神殿「流沙」、冰彗星近星融开的寒核「霜轨」与终局调谐核心。外环碎空星的奇点仍在沉眠。',
+      '索伦星图指向三处共鸣：壁炉地底、沙漏神殿与冰彗星寒核；外环碎空星的地心奇点尚在沉睡。',
     links: ['hourglass_surface', 'comet_surface', 'orbit_hollow'],
     graphX: 345,
     graphY: 146,
@@ -156,7 +156,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '沙漏观测碑',
     lockedTitle: '沙漏星 · 地表遗迹',
     description:
-      '沙漏星无自然大气，须留意氧气表并善用飞船与地下补氧晶簇。天穹裂隙随 180 秒循环持续向三层流沙神殿倾泻金沙：早窗下殿畅通，中窗沙坡可登高，晚窗东侧大沙丘抽空露出逆向漏斗塔。',
+      '沙漏星无大气，沙瀑持续灌满神殿：早窗底层畅通，中窗沙坡可登高，晚窗（1:55 后）东侧沙丘排空露出尖塔。',
     links: ['hourglass_hall', 'hourglass_tower'],
     graphX: 488,
     graphY: 54,
@@ -168,7 +168,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '导沙手记',
     lockedTitle: '神殿下殿 · 未知手记',
     description:
-      '下殿石碑揭示了中殿机关：主沙瀑直落中央分流楔石，默认七成半沙流向右堆成斜坡并最终掩埋下殿。若在楔石右侧喷沙筑堤改道，或将右翼沙搬入左侧压重感应皿（满 420 粒），即可打开上殿古代光门！',
+      '中殿分流石把七成半沙流拨去了右边。在右侧筑沙堤改道或把沙搬进左秤皿，就能打开上殿光门。',
     links: ['hourglass_freq'],
     graphX: 488,
     graphY: 132,
@@ -180,7 +180,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '流沙 ◆-19',
     lockedTitle: '神殿上殿 · 未知频率',
     description:
-      '【古代共鸣频率 II · 流沙：◆-19】已入库！密室星象铭文进一步指向椭圆轨道的冰彗星：每轮 1:05–2:05 掠过恒星近星点时，其北裂隙的万年玄冰将在炽热星光下自行融解。',
+      '上殿密室收录第二段共鸣：流沙 ◆-19。铭文记下冰彗星于每轮 1:05–2:05 贴近太阳融冰。',
     links: ['comet_surface', 'echo_core'],
     keyClue: true,
     frequencyCode: '◆-19',
@@ -194,7 +194,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '漏斗塔残卷',
     lockedTitle: '东侧沙丘 · 埋藏尖塔',
     description:
-      '晚窗沙丘抽空后显露的尖塔内藏有先民残卷：先民构建 180 秒时间回溯场与三段共鸣频率，正是为了在恒星赫利俄斯坍缩前，于冰彗星寒核调谐核心奏响三频齐鸣、定格星云。塔内另有通往上层回廊的近道。',
+      '晚窗漏斗尖塔内的索伦遗卷：三段共鸣用于在太阳坍缩前于冰彗星寒核摁住爆炸。西侧坡道直通上殿回廊。',
     links: ['echo_core'],
     graphX: 632,
     graphY: 54,
@@ -208,7 +208,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '冰彗星观测',
     lockedTitle: '冰彗星 · 椭圆轨道',
     description:
-      '冰彗星无自然大气，沿大偏心率椭圆轨道运行。北裂隙被采样枪无法融化的万年玄冰封死；每轮 1:05–2:05 掠过恒星近星点时，炽热辐射将自动融穿玄冰并向中层灌注融水（可在飞船舱内按 C 打盹快进等待窗口）。',
+      '冰彗星无大气，北裂隙被采样枪融不动的万年玄冰封死；每轮 1:05–2:05 掠过近星点时冰壳会自行融穿。',
     links: ['comet_core_freq'],
     graphX: 488,
     graphY: 218,
@@ -220,7 +220,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '霜轨 ✦-82',
     lockedTitle: '寒核圣殿 · 未知频率',
     description:
-      '【古代共鸣频率 III · 霜轨：✦-82】已入库！在近星点融通北裂隙、融开中层薄冰栓引水浇灭地核熔岩凝出玄武岩桥，并乘零燃料高压蒸汽柱直抵圣殿后收录。圣殿核心即终局调谐台，东侧单向光门已解封返船。',
+      '趁近星点融通裂隙，引水浇灭熔岩海凝出玄武岩桥并乘蒸汽登顶，收录第三段共鸣：霜轨 ✦-82。',
     links: ['echo_core'],
     keyClue: true,
     frequencyCode: '✦-82',
@@ -234,7 +234,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '回响核心',
     lockedTitle: '太阳系终局 · 未知核心',
     description:
-      '位于冰彗星寒核圣殿的终极谐振控制台。依次调谐「焰脉 ▲-04」「流沙 ◆-19」「霜轨 ✦-82」三段古代共鸣频率，即可在超新星坍缩前定格赫利俄斯、奏响恒星回响！',
+      '寒核圣殿中央的终局调谐台。输入前三频可暂定星云，展开第四槽接入碎空频率则可触发彻底平息坍缩的真终局。',
     links: [],
     keyClue: true,
     graphX: 632,
@@ -249,7 +249,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '奇点休眠录',
     lockedTitle: '壁炉星地下 · 水感密室',
     description:
-      '【碎空星伏笔 I】在壁炉星地热腔东侧冰封密室，借喷沙沉水置换抬升水位激活水感皿后觅得先民残碑：“我们在外环碎空星的地核监测到一颗正在休眠的微型引力奇点。它与赫利俄斯的 180 秒脉动同频呼吸，唯有当恒星逼近红巨星极值时，奇点潮汐才会震松碎空星表层的古石桥。”',
+      '沉沙密室的索伦残碑：碎空星地心奇点与太阳 180 秒脉动同拍，太阳发红时表层旧石桥恐难撑住潮汐。',
     links: ['orbit_hollow'],
     graphX: 96,
     graphY: 372,
@@ -261,7 +261,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '碎空星扫描',
     lockedTitle: '外环轨道 · 裂壳行星',
     description:
-      '地壳内部监测到强引力奇点与灼热岩浆流，悬空古石桥正在随循环时间蚀断。轨道遥测已标定西侧着陆台，可驾船着陆探访熔核悬桥与奇点圣殿。',
+      '碎空星地壳布满熔岩悬桥与引力奇点，西侧平台可安全着陆。三颗旧星的暗室里亦留有关于它的先民档案。',
     links: ['hollow_surface', 'hollow_dormancy_log', 'hollow_gravity_seal', 'hollow_tidal_archive'],
     graphX: 266,
     graphY: 372,
@@ -273,7 +273,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '碎空引力碑',
     lockedTitle: '沙漏星下殿 · 沙下秘室',
     description:
-      '【碎空星伏笔 II】在沙漏星早窗下殿东壁融开封冰、引冰水注满水感皿后开启的先民秘室中刻有重力测绘铭文：“碎空星深层遗迹的奇点场可局部反转重力，令砂石与行者倒悬于穹顶。先民曾预留第四枚圆环符文（●），待奇点苏醒之日再启外环航路。”',
+      '沙下秘室的莱拉碑文：碎空星深层奇点会令沙石与人倒悬上浮，先民在调谐台预留了第四枚圆环符文（●）。',
     links: ['orbit_hollow'],
     graphX: 436,
     graphY: 372,
@@ -285,7 +285,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '潮汐档案碑',
     lockedTitle: '冰彗星地核 · 水汽分流室',
     description:
-      '【碎空星伏笔 III】在冰彗星地核西壁融冰潜入双薄冰栓分流室，同步引冰水触发水感皿与熔池汽压皿后开启的档案室记载：“奇点休眠并非终结，而是先民用冰彗星寒核回响场为外环争取的最后缓冲。一旦星系潮汐临界，熔蚀古桥将崩塌并敞开直抵奇点圣殿的裂隙。”',
+      '寒核暗室的索伦档案：寒核回响仅能暂缓外环潮汐，潮汐临界时碎空星旧桥崩塌，将砸开通往奇点圣殿的裂隙。',
     links: ['orbit_hollow'],
     graphX: 612,
     graphY: 372,
@@ -299,7 +299,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '熔核悬桥',
     lockedTitle: '碎空星 · 熔核悬桥',
     description:
-      '碎空星无自然大气、低重力（0.72×），须留意氧气并善用飞船与补氧晶簇。东侧三跨脆蚀古岩悬桥正受上方熔岩持续滴蚀，将于 1:45 彻底崩塌；在桥面喷沙隔热（或融冰凝结玄武岩盾）可延缓蚀穿、抢先冲抵东侧熔核天文台。',
+      '碎空星低重力无大气，三座脆岩悬桥遭熔岩滴蚀并于 1:45 崩塌。桥面铺沙隔热或凝玄武岩盾可抢进东侧天文台。',
     links: ['hollow_observatory', 'hollow_freq'],
     graphX: 100,
     graphY: 432,
@@ -311,7 +311,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '熔核天文台',
     lockedTitle: '碎空星 · 熔核天文台',
     description:
-      '护桥过渊抵达东侧天文台。地板东端开有一道 6px 窄缝（宇航员走过不掉坑，可投入探测信标照亮下方漆黑暗腔），隔缝融开暗腔薄冰水袋浇向熔岩铁栅起汽触发汽压皿，即可提前打开西下方维护光门直抵奇点圣殿；档案亦记述 1:45 悬桥崩塌时中跨封匣将坠入奇点，于 1:52 从外环白洞抛射现身。',
+      '天文台东角地板有道窄缝，投入信标照亮暗腔并隔缝融冰起汽，可提前打开捷径下圣殿；1:45 断桥时中跨石匣将坠入奇点。',
     links: ['hollow_freq', 'hollow_debris'],
     graphX: 274,
     graphY: 432,
@@ -323,7 +323,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '碎空 ●-61',
     lockedTitle: '奇点圣殿 · 未知频率',
     description:
-      '【古代共鸣频率 IV · 碎空：●-61】已入库！经天文台蒸汽捷径或 1:45 断桥砸开的顶盖裂隙潜入奇点圣殿，借中央奇点反重力升流区无耗燃料飘上西高台收录。东侧维护通道可安全返船，或直落奇点底心借白洞跃迁至外环残骸带。',
+      '借捷径或 1:45 裂隙下潜奇点圣殿，乘反重力升流登西台收录第四段共鸣：碎空 ●-61。跌落奇点底心会跃迁至外环。',
     links: ['echo_core'],
     keyClue: true,
     frequencyCode: '●-61',
@@ -337,7 +337,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '白洞残骸',
     lockedTitle: '外环轨道 · 白洞残骸',
     description:
-      '【先民真钥 · 碎空频率备份 ●-61】1:52 后于外环白洞残骸带对接摔裂封匣所得！三枚旧星碎空残碑至此收束：先民预留第四频率「●-61」接入冰彗星寒核调谐台，借碎空奇点至赫利俄斯的引力虹吸桥彻底平息坍缩、重塑黄金乡新生星环。',
+      '1:52 后于外环白洞残骸带找到摔裂石匣，收录索伦终卷与 ●-61 备份：四频齐鸣可将余焰导入奇点，彻底终结循环。',
     links: ['echo_core', 'hollow_freq'],
     keyClue: true,
     frequencyCode: '●-61',
