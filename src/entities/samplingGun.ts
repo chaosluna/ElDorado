@@ -407,7 +407,7 @@ export class SamplingGun {
             centerBlockedBySolid = true;
             this.beamEndX = cx;
             this.beamEndY = cy;
-            if (isAncientProtected(mat)) {
+            if (isAncientProtected(mat) || mat === Material.CRUMBLING_STONE) {
               this.beamHitAncient = true;
               if (Math.random() < 0.35) {
                 this.sparks.push({
@@ -416,7 +416,7 @@ export class SamplingGun {
                   vx: -dirX * 26 + (Math.random() - 0.5) * 32,
                   vy: -dirY * 26 - Math.random() * 22,
                   life: 0.2,
-                  color: '#ffd573',
+                  color: mat === Material.CRUMBLING_STONE ? '#a86cff' : '#ffd573',
                 });
               }
             }

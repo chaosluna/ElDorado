@@ -28,6 +28,7 @@ export interface HudUpdateData {
   oxygen: number;
   oxygenStatus: OxygenStatus;
   inSteamUpdraft: boolean;
+  inAntigravity: boolean;
   fuel: number;
   sand: number;
   maxSand: number;
@@ -40,6 +41,7 @@ export interface HudUpdateData {
   loopCount: number;
   timelineHourglass: boolean;
   timelineComet: boolean;
+  timelineHollow: boolean;
   orreryScrubSec: number | null;
   hasUnreadLog: boolean;
   interactPrompt: string | null;
@@ -113,6 +115,7 @@ export class HudUI {
   private lastAtmoStatus: OxygenStatus | null = null;
   private lastAtmoLow: boolean | null = null;
   private lastAtmoSteam: boolean | null = null;
+  private lastAtmoAntigrav: boolean | null = null;
   private lastFuelPct = -1;
   private lastFuelLow: boolean | null = null;
   private lastInSpace: boolean | null = null;
@@ -246,6 +249,8 @@ export class HudUI {
     tlHgMid.style.left = pct(TIMELINE_WINDOWS.hourglassMidSec);
     const tlHgLate = mk('div', 'tl-mark tl-hg-late', '1:55 沙漏星晚窗 · 漏斗塔显露');
     tlHgLate.style.left = pct(TIMELINE_WINDOWS.hourglassLateSec);
+    const tlHollow = mk('div', 'tl-mark tl-hollow', '1:45 碎空星悬桥崩塌 · 圣殿裂隙敞开');
+    tlHollow.style.left = pct(TIMELINE_WINDOWS.hollowBridgeCollapseSec);
 
     this.timelineNeedleRail = mk('div', 'tl-needle-rail') as HTMLDivElement;
     this.timelineNeedle = mk('div', 'tl-needle') as HTMLDivElement;
@@ -259,6 +264,7 @@ export class HudUI {
       tlDanger,
       tlHgMid,
       tlHgLate,
+      tlHollow,
       this.timelineNeedleRail,
       this.timelineScrubRail
     );
@@ -507,12 +513,14 @@ export class HudUI {
     if (
       data.oxygenStatus !== this.lastAtmoStatus ||
       o2Low !== this.lastAtmoLow ||
-      data.inSteamUpdraft !== this.lastAtmoSteam
+      data.inSteamUpdraft !== this.lastAtmoSteam ||
+      data.inAntigravity !== this.lastAtmoAntigrav
     ) {
       this.lastAtmoStatus = data.oxygenStatus;
       this.lastAtmoLow = o2Low;
       this.lastAtmoSteam = data.inSteamUpdraft;
-      this.applyAtmoBadge(data.oxygenStatus, o2Low, data.inSteamUpdraft);
+      this.lastAtmoAntigrav = data.inAntigravity;
+      this.applyAtmoBadge(data.oxygenStatus, o2Low, data.inSteamUpdraft, data.inAntigravity);
     }
 
     const safeO2Now =
@@ -611,12 +619,14 @@ export class HudUI {
       (data.timelineComet ? 4 : 0) |
       (data.loopCritical ? 8 : 0) |
       (scrubbable ? 16 : 0) |
-      (isScrubbing ? 32 : 0);
+      (isScrubbing ? 32 : 0) |
+      (data.timelineHollow ? 64 : 0);
     if (timelineMask !== this.lastTimelineMask) {
       this.lastTimelineMask = timelineMask;
       this.timelineEl.classList.toggle('visible', timelineActive);
       this.timelineEl.classList.toggle('has-hourglass', data.timelineHourglass);
       this.timelineEl.classList.toggle('has-comet', data.timelineComet);
+      this.timelineEl.classList.toggle('has-hollow', data.timelineHollow);
       this.timelineEl.classList.toggle('critical', data.loopCritical);
       this.timelineEl.classList.toggle('scrubbable', scrubbable);
       this.timelineEl.classList.toggle('scrubbing', isScrubbing);
@@ -732,7 +742,12 @@ export class HudUI {
     }
   }
 
-  private applyAtmoBadge(status: OxygenStatus, isLow: boolean, inSteam: boolean): void {
+  private applyAtmoBadge(status: OxygenStatus, isLow: boolean, inSteam: boolean, inAntigrav: boolean): void {
+    if (inAntigrav && !isLow) {
+      this.atmoBadge.className = 'atmo-badge antigrav';
+      this.atmoBadge.textContent = '↑ 奇点反重力升流（不耗燃料）';
+      return;
+    }
     if (inSteam && !isLow) {
       this.atmoBadge.className = 'atmo-badge steam';
       this.atmoBadge.textContent = '↑ 蒸汽气流托举中（不耗燃料）';

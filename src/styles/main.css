@@ -127,6 +127,12 @@ body.space-mode #game-canvas {
   color: #e6ffff;
 }
 
+.atmo-badge.antigrav {
+  background: rgba(168, 118, 255, 0.26);
+  border: 1px solid rgba(212, 168, 255, 0.78);
+  color: #f3e4ff;
+}
+
 .atmo-badge.draining {
   background: rgba(245, 168, 66, 0.18);
   border: 1px solid rgba(245, 180, 84, 0.45);
@@ -341,7 +347,9 @@ body.space-mode #game-canvas {
   background: linear-gradient(90deg, #ff9e42eb, #6ef4fff5, #ff9e42eb);
 }
 .hud-timeline.has-comet .tl-comet,
-.hud-timeline.has-hourglass .tl-mark { display: block; }
+.hud-timeline.has-hourglass .tl-hg-mid,
+.hud-timeline.has-hourglass .tl-hg-late,
+.hud-timeline.has-hollow .tl-hollow { display: block; }
 .tl-danger { background: rgba(255, 82, 104, 0.8); }
 .tl-needle-rail,
 .tl-scrub-rail {
@@ -373,6 +381,13 @@ body.space-mode #game-canvas {
   transform: translate(-50%, -50%) rotate(45deg);
   background: #ffe99e;
   border: 1px solid #d48cff;
+}
+.tl-hollow {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #c896ff;
+  border: 1px solid #ffd87a;
 }
 .tl-needle {
   left: 0%;
@@ -876,7 +891,7 @@ body.space-mode #game-canvas {
 
 .freq-bar {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
   margin-bottom: 10px;
 }
@@ -2610,6 +2625,7 @@ body.is-portrait .touch-portrait-space-col .touch-action-btn.brake {
     padding: 2px 7px;
   }
   .freq-bar {
+    grid-template-columns: repeat(2, 1fr);
     gap: 6px;
   }
   .freq-slot {

@@ -297,7 +297,7 @@ export class SolarSystem {
         id: 'hollow',
         name: '碎空星',
         shortName: '碎空星',
-        subtitle: '熔岩侵蚀与引力奇点',
+        subtitle: '熔核悬桥与奇点圣殿 · 可着陆',
         orbitRx: 222,
         orbitRy: 222,
         orbitTilt: 0,
@@ -307,7 +307,7 @@ export class SolarSystem {
         interactRadius: 38,
         colorCore: '#6b4d96',
         colorAccent: '#ff6f3d',
-        landable: false,
+        landable: true,
         scanClue: 'orbit_hollow',
         x: 0,
         y: 0,
@@ -812,9 +812,13 @@ export class SolarSystem {
       return { label: '❄ 远星冰封', beaconExpected: '📡 预期：万年玄冰封锁', hot: false };
     }
     if (planetId === 'hollow') {
-      return t >= TIMELINE_WINDOWS.redGiantStartSec
-        ? { label: '红巨星潮汐扰动', beaconExpected: '📡 预期：奇点潮汐增强', hot: true }
-        : { label: '奇点休眠', beaconExpected: '📡 预期：外环奇点休眠', hot: false };
+      if (t >= TIMELINE_WINDOWS.hollowBridgeCollapseSec) {
+        return { label: '1:45 悬桥崩塌 · 裂隙敞开', beaconExpected: '📡 预期：悬桥已崩 · 裂隙敞开', hot: true };
+      }
+      if (t >= 75) {
+        return { label: '中窗 · 悬桥蚀裂中', beaconExpected: '📡 预期：熔岩持续蚀裂悬桥', hot: false };
+      }
+      return { label: '早窗 · 悬桥可通行', beaconExpected: '📡 预期：悬桥尚可护桥通行', hot: false };
     }
     return t >= TIMELINE_WINDOWS.redGiantStartSec
       ? { label: '红巨星警戒期', beaconExpected: '📡 预期：恒星坍缩预警', hot: true }
@@ -1151,7 +1155,9 @@ export class SolarSystem {
               ? 'rgba(255, 214, 118, 0.68)'
               : p.id === 'comet'
                 ? 'rgba(126, 246, 255, 0.78)'
-                : 'rgba(130, 238, 255, 0.55)';
+                : p.id === 'hollow'
+                  ? 'rgba(184, 138, 255, 0.78)'
+                  : 'rgba(130, 238, 255, 0.55)';
           ctx.lineWidth = 2;
           drawCircle(ctx, px, py, p.radius + 2.5, false);
         }

@@ -1,3 +1,4 @@
+import { TIMELINE_WINDOWS } from '../core/types';
 import { CellularGrid, PlanetRenderTheme } from '../planet/cellularGrid';
 import type { SkyAtmosphereState } from '../planet/lighting';
 import { isSolidForActor, Material, packABGR } from '../planet/materials';
@@ -227,6 +228,13 @@ export class ScoutBeacon {
       if (this.nearMat(grid, ix, iy, Material.THICK_ICE, 14)) return out('玄冰封锁中');
     }
 
+    if (meta.planetId === 'hollow') {
+      if (meta.extras.bridgeCollapsed) return out('悬桥已崩 · 裂隙敞开', '✦ 悬桥已崩塌 · 圣殿裂隙敞开', true);
+      if (ix >= 190 && ix <= 450 && iy <= 115) return out(elapsed >= 75 ? '悬桥蚀裂中' : '悬桥尚稳');
+      if (ix >= 510 && ix <= 580 && iy >= 104 && iy <= 148) return out('暗腔已照亮', '✦ 暗腔视野已照亮');
+      if (iy >= 150) return out('奇点圣殿在线');
+    }
+
     if (this.state === 'buried') return out('已埋没', '⚠ 已被流沙掩埋', true);
     if (this.state === 'floating') return out('水面漂浮');
     const d = PlanetWorld.findNearestBox(grid, meta.doors, this.x, this.y, 26);
@@ -313,6 +321,13 @@ export class ScoutBeacon {
       if (meta.extras.fissureMelted || elapsed >= 79.3) return out('北裂隙已融通');
       if (heat >= 0.65) return out('玄冰融化中');
       if (this.nearMat(grid, ix, iy, Material.THICK_ICE, 14)) return out('玄冰封锁中');
+    }
+
+    if (meta.planetId === 'hollow') {
+      if (meta.extras.bridgeCollapsed || elapsed >= TIMELINE_WINDOWS.hollowBridgeCollapseSec) {
+        return out('悬桥已崩 · 裂隙敞开', '✦ 1:45 悬桥已崩 · 圣殿裂隙敞开', true);
+      }
+      if (ix >= 190 && ix <= 450 && iy <= 115) return out(elapsed >= 75 ? '悬桥蚀裂中' : '悬桥尚稳');
     }
 
     if (this.state === 'buried') return out('已埋没', '⚠ 已被流沙掩埋', true);

@@ -1,6 +1,7 @@
 import { OxygenStatus } from '../core/types';
 import { CellularGrid } from '../planet/cellularGrid';
 import { Material } from '../planet/materials';
+import { AntigravityZone } from '../planet/planetTypes';
 
 export interface JetpackParticle {
   x: number;
@@ -26,6 +27,7 @@ export interface AstronautEnvironment {
   nearOxygenVent: boolean;
   nearFuelSource: boolean;
   gravityScale: number;
+  antigravityZone?: AntigravityZone | null;
 }
 
 export class Astronaut {
@@ -39,6 +41,7 @@ export class Astronaut {
   public grounded = false;
   public inWater = false;
   public inSteamUpdraft = false;
+  public inAntigravity = false;
   public steamDensity = 0;
   public jetpacking = false;
 
@@ -85,6 +88,7 @@ export class Astronaut {
     this.grounded = false;
     this.inWater = false;
     this.inSteamUpdraft = false;
+    this.inAntigravity = false;
     this.steamDensity = 0;
     this.jetpacking = false;
     this.oxygen = 100;
@@ -263,6 +267,31 @@ export class Astronaut {
           life: 0.22 + Math.random() * 0.16,
           maxLife: 0.38,
           color: Math.random() < 0.5 ? '#e8ffff' : '#a8eeff',
+        });
+      }
+    }
+
+    // Apply Singularity Antigravity Zone buoyancy (zero fuel cost, reuses steam updraft lift curve!)
+    const ag = env.antigravityZone ?? null;
+    this.inAntigravity = ag !== null;
+    if (ag) {
+      if (this.vy > 0) {
+        this.vy *= Math.exp(-2.4 * dt);
+      }
+      if (this.vy > ag.maxUpVy) {
+        this.vy = Math.max(ag.maxUpVy, this.vy + ag.accelY * dt);
+      }
+      this.grounded = false;
+
+      if (Math.random() < 0.65) {
+        this.particles.push({
+          x: grid.wrapX(this.x + (Math.random() - 0.5) * 8),
+          y: this.y - 2 - Math.random() * 8,
+          vx: (Math.random() - 0.5) * 8,
+          vy: -40 - Math.random() * 28,
+          life: 0.24 + Math.random() * 0.16,
+          maxLife: 0.4,
+          color: Math.random() < 0.45 ? '#ffd98a' : '#c898ff',
         });
       }
     }
@@ -681,9 +710,9 @@ export class Astronaut {
     const px = pos.sx;
     const py = pos.sy;
 
-    // Subtle upward airflow chevrons around astronaut when lifted by steam
-    if (this.inSteamUpdraft) {
-      ctx.fillStyle = 'rgba(204, 250, 255, 0.72)';
+    // Subtle upward airflow chevrons around astronaut when lifted by steam or antigravity
+    if (this.inSteamUpdraft || this.inAntigravity) {
+      ctx.fillStyle = this.inAntigravity ? 'rgba(210, 168, 255, 0.78)' : 'rgba(204, 250, 255, 0.72)';
       ctx.fillRect(px - 6, py - 9, 1, 4);
       ctx.fillRect(px + 6, py - 11, 1, 4);
     }

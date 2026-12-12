@@ -86,7 +86,7 @@ const BEACON_WALL_PENETRATION = 2.5;
  * Branchless O(1) opacity table for skylight occlusion.
  * Non-opaque: EMPTY, GLASS, STEAM, WATER, FIRE, LAVA.
  */
-const OPAQUE_TABLE = new Uint8Array(16);
+const OPAQUE_TABLE = new Uint8Array(24);
 OPAQUE_TABLE[Material.BEDROCK] = 1;
 OPAQUE_TABLE[Material.RUIN_STONE] = 1;
 OPAQUE_TABLE[Material.SOIL] = 1;
@@ -97,13 +97,14 @@ OPAQUE_TABLE[Material.GRASS] = 1;
 OPAQUE_TABLE[Material.BASALT] = 1;
 OPAQUE_TABLE[Material.ANCIENT_GATE] = 1;
 OPAQUE_TABLE[Material.THICK_ICE] = 1;
+OPAQUE_TABLE[Material.CRUMBLING_STONE] = 1;
 
 /**
  * Branchless O(1) opacity table for Scout Beacon 2D visibility raycasting.
  * Transparent (0): EMPTY, GLASS, WATER, STEAM, FIRE.
- * Opaque (1): all solid walls, sand, ice, lava, and ancient gates.
+ * Opaque (1): all solid walls, sand, ice, lava, crumbling stone, and ancient gates.
  */
-const BEACON_OPAQUE_TABLE = new Uint8Array(16);
+const BEACON_OPAQUE_TABLE = new Uint8Array(24);
 BEACON_OPAQUE_TABLE[Material.BEDROCK] = 1;
 BEACON_OPAQUE_TABLE[Material.RUIN_STONE] = 1;
 BEACON_OPAQUE_TABLE[Material.SOIL] = 1;
@@ -115,6 +116,7 @@ BEACON_OPAQUE_TABLE[Material.GRASS] = 1;
 BEACON_OPAQUE_TABLE[Material.BASALT] = 1;
 BEACON_OPAQUE_TABLE[Material.ANCIENT_GATE] = 1;
 BEACON_OPAQUE_TABLE[Material.THICK_ICE] = 1;
+BEACON_OPAQUE_TABLE[Material.CRUMBLING_STONE] = 1;
 
 // Homeworld (壁炉星) 180s loop: Clear Day -> Golden-Orange Dusk -> Deep Starry Night -> Red-Giant Crimson
 const HOMEWORLD_KEYS: readonly AtmoKeyframe[] = [
@@ -262,6 +264,27 @@ export function computePlanetAtmosphere(
     out.caveShadowG = 9;
     out.caveShadowB = 14;
     sampleKeyframes(out, HOURGLASS_KEYS, loopPhase === 'PRELUDE' ? 0 : loopElapsed);
+    return out;
+  }
+
+  if (planetId === 'hollow') {
+    out.caveMaxDarkness = 0.94;
+    out.caveShadowR = 7;
+    out.caveShadowG = 4;
+    out.caveShadowB = 16;
+    const redT = loopPhase === 'ACTIVE' && loopElapsed > 144 ? smoothstep01((loopElapsed - 144) / 36) : 0;
+    const tidalT = loopPhase === 'ACTIVE' && loopElapsed >= 105 ? 0.25 : 0;
+    out.skyTopR = lerp(8, 54, redT);
+    out.skyTopG = lerp(5, 14, redT);
+    out.skyTopB = lerp(22, 34, redT);
+    out.skyBotR = lerp(30 + tidalT * 28, 146, redT);
+    out.skyBotG = lerp(16, 36, redT);
+    out.skyBotB = lerp(52 + tidalT * 18, 44, redT);
+    out.starVisibility = lerp(0.92, 0.52, redT);
+    out.ambientDarkness = lerp(0.32, 0.44, redT);
+    out.ambientShadowR = lerp(12, 32, redT);
+    out.ambientShadowG = lerp(7, 10, redT);
+    out.ambientShadowB = lerp(24, 22, redT);
     return out;
   }
 
@@ -1231,6 +1254,21 @@ export class PlanetLightingSystem {
             true
           );
           break;
+        case 'hollow_freq_stele':
+          this.pushWorldLight(
+            grid,
+            baseCamX,
+            baseCamY,
+            item.x,
+            item.y - 10,
+            34 + Math.sin(animTick * 0.12) * 2,
+            0.9,
+            'violet',
+            0.28,
+            0.86,
+            true
+          );
+          break;
         case 'hw_hollow_tablet':
         case 'hg_hollow_seal':
         case 'comet_hollow_archive':
@@ -1310,6 +1348,10 @@ export class PlanetLightingSystem {
       );
     } else if (meta.planetId === 'hourglass' && dyn.loopElapsed >= 112) {
       this.pushWorldLight(grid, baseCamX, baseCamY, 595, 58, 24, 0.68, 'gold', 0.18, 0.82);
+    } else if (meta.planetId === 'hollow') {
+      const pulse = Math.sin(animTick * 0.1) * 3;
+      this.pushWorldLight(grid, baseCamX, baseCamY, 320, 230, 44 + pulse, 0.84, 'violet', 0.28, 0.92, true);
+      this.pushWorldLight(grid, baseCamX, baseCamY, 320, 192, 34, 0.62, 'violet', 0.18, 0.85, true);
     }
 
     // 11. Activated / charging Ancient Sensors, Energy Conduits & Light Gates

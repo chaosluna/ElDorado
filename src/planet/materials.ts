@@ -15,6 +15,7 @@ export const enum Material {
   BASALT = 13,
   ANCIENT_GATE = 14,
   THICK_ICE = 15,
+  CRUMBLING_STONE = 16,
 }
 
 export function isSolidForActor(m: Material): boolean {
@@ -29,7 +30,8 @@ export function isSolidForActor(m: Material): boolean {
     m === Material.GRASS ||
     m === Material.GLASS ||
     m === Material.BASALT ||
-    m === Material.ANCIENT_GATE
+    m === Material.ANCIENT_GATE ||
+    m === Material.CRUMBLING_STONE
   );
 }
 
@@ -129,10 +131,11 @@ export function getMaterialColor(
     }
     case Material.SAND: {
       const sparkle = v > 242 ? 22 : 0;
+      const char = life > 0 ? life >> 1 : 0;
       return packABGR(
-        clampByte(222 + n + sparkle),
-        clampByte(184 + n + sparkle),
-        clampByte(104 + (n >> 1))
+        clampByte(222 + n + sparkle - (char >> 1)),
+        clampByte(184 + n + sparkle - char),
+        clampByte(104 + (n >> 1) - char)
       );
     }
     case Material.WATER: {
@@ -224,6 +227,25 @@ export function getMaterialColor(
         clampByte(48 + (wave >> 2)),
         clampByte(138 + (wave >> 1)),
         clampByte(178 + (wave >> 2))
+      );
+    }
+    case Material.CRUMBLING_STONE: {
+      // Deep violet ancient stone with orange-white glowing lava-erosion fractures as `life` rises 0..100
+      const heat = life > 100 ? 100 : life;
+      const crack = ((wx * 3 + wy * 5 + (v & 7)) & 15) < (heat > 45 ? 4 : 2);
+      if (crack && (heat > 4 || ((wx + wy) & 3) === 0)) {
+        const flash = heat >= 78 && ((tick + wx) & 3) === 0 ? 58 : 0;
+        return packABGR(
+          clampByte(168 + heat * 0.85 + flash),
+          clampByte(66 + heat * 1.45 + flash),
+          clampByte(30 + (heat > 72 ? (heat - 72) * 6 : 0) + flash)
+        );
+      }
+      const h = heat * 0.01;
+      return packABGR(
+        clampByte(72 + (n >> 1) + h * 116),
+        clampByte(48 + (n >> 2) + h * 48),
+        clampByte(100 + (n >> 1) - h * 56)
       );
     }
     default:

@@ -138,6 +138,7 @@ class ElDoradoGame {
     oxygen: 100,
     oxygenStatus: 'surface',
     inSteamUpdraft: false,
+    inAntigravity: false,
     fuel: 100,
     sand: 0,
     maxSand: 100,
@@ -150,6 +151,7 @@ class ElDoradoGame {
     loopCount: 1,
     timelineHourglass: false,
     timelineComet: false,
+    timelineHollow: false,
     orreryScrubSec: null,
     hasUnreadLog: false,
     interactPrompt: null,
@@ -449,6 +451,7 @@ class ElDoradoGame {
       homeworld: this.log.getRegionExplorationStatus('homeworld'),
       hourglass: this.log.getRegionExplorationStatus('hourglass'),
       comet: this.log.getRegionExplorationStatus('comet'),
+      hollow: this.log.getRegionExplorationStatus('hollow'),
     };
   }
 
@@ -756,8 +759,19 @@ class ElDoradoGame {
         this.hud.showToast(
           `✦ 已着陆冰彗星（${cometLabel}）· 低重力无大气，飞船与晶簇可补氧`
         );
+      } else if (destId === 'hollow') {
+        this.hud.showToast(
+          `✦ 已着陆碎空星（${this.getHollowWindowLabel()}）· 低重力无大气，喷沙可护桥隔热`
+        );
       }
     }
+  }
+
+  private getHollowWindowLabel(): string {
+    const t = this.state.loop.elapsed;
+    if (t >= 105) return '1:45 悬桥已崩 · 圣殿裂隙敞开';
+    if (t >= 75) return '中窗 · 熔岩蚀裂悬桥中';
+    return '早窗 · 悬桥可通行（1:45 崩塌）';
   }
 
   private getHourglassWindowLabel(): string {
@@ -962,6 +976,7 @@ class ElDoradoGame {
       this.lastVentId = null;
     }
 
+    const antigravityZone = this.planet.findAntigravityZone(this.astronaut.x, this.astronaut.y);
     const deathReason = this.astronaut.update(
       dt,
       grid,
@@ -978,11 +993,12 @@ class ElDoradoGame {
         nearOxygenVent: nearOxygenSupply,
         nearFuelSource: nearShipOrCamp,
         gravityScale: def.gravityScale,
+        antigravityZone,
       }
     );
 
-    // Continuous steam updraft wind SFX
-    this.sound.setSteamUpdraftActive(this.astronaut.inSteamUpdraft);
+    // Continuous steam / antigravity updraft wind SFX
+    this.sound.setSteamUpdraftActive(this.astronaut.inSteamUpdraft || this.astronaut.inAntigravity);
 
     if (deathReason) {
       this.hud.clearOxygenWarningToast();
@@ -991,6 +1007,13 @@ class ElDoradoGame {
       this.planet.syncRenderCameraToCurrent();
       this.astronaut.syncPrev();
       this.state.triggerSupernova(deathReason);
+      return;
+    }
+
+    // Singularity bottom core contact (Phase 4A: safe memory rewind; Phase 4B upgrades to white-hole warp!)
+    const sz = meta.singularityZone;
+    if (sz && this.astronaut.y >= sz.y && this.astronaut.x >= sz.x0 && this.astronaut.x <= sz.x1) {
+      this.handleSingularityContact();
       return;
     }
 
@@ -1098,6 +1121,29 @@ class ElDoradoGame {
           this.hud.showToast('✦ 已抵达寒核圣殿！东侧返程光门已从内侧解封');
         }
       }
+    } else if (def.id === 'hollow') {
+      if (meta.extras.bridgeCollapsed && !meta.extras.collapseAnnounced) {
+        meta.extras.collapseAnnounced = true;
+        this.sound.playGateToggle(false);
+        this.hud.showToast('✦ 1:45 奇点潮汐脉冲！熔核悬桥崩塌，奇点圣殿顶盖裂隙已敞开！');
+      }
+      // Late-window inner-side safety unlock so players descending through 1:45 roof chasm can return via Observatory stairs
+      if (
+        this.astronaut.x >= 434 &&
+        this.astronaut.x <= 459 &&
+        this.astronaut.y >= 106 &&
+        this.astronaut.y <= 148
+      ) {
+        const scSensor = meta.sensors.find((s) => s.id === 'hollow_steam_sensor');
+        if (scSensor && !scSensor.active) {
+          scSensor.active = true;
+          scSensor.ratio = 1;
+        }
+        if (this.planet.openDoorById('hollow_shortcut_gate')) {
+          this.sound.playGateToggle(true);
+          this.hud.showToast('✦ 维护光门已从圣殿内侧解封，可沿阶返回天文台与飞船！');
+        }
+      }
     }
 
     // Sync strong-light state before 10Hz mechanism evaluation so LightSensors see live beacon & skylight
@@ -1148,6 +1194,8 @@ class ElDoradoGame {
           this.hud.showToast('✦ 沙下水感皿蓄水达标！沙下秘室光门已开启！');
         } else if (s.id === 'hw_sunwell_light') {
           this.hud.showToast('✦ 日晷光敏晶皿充能满格！地下日晷密室光门已开启！');
+        } else if (s.id === 'hollow_steam_sensor') {
+          this.hud.showToast('✦ 暗腔汽压皿稳压达标！天文台西下方维护光门已开启！');
         }
       }
       for (const d of mechEvents.doorsToggled) {
@@ -1439,7 +1487,9 @@ class ElDoradoGame {
         ? ` · ${this.getHourglassWindowLabel()}`
         : this.planet.planetId === 'comet'
           ? ` · ${this.getCometWindowLabel()}`
-          : ' · 太阳系轨道同步推进';
+          : this.planet.planetId === 'hollow'
+            ? ` · ${this.getHollowWindowLabel()}`
+            : ' · 太阳系轨道同步推进';
     this.hud.showToast(
       `✦ 已快进 +${secs} 秒（剩余 ${this.state.loop.formatRemaining()}）${extra}`
     );
@@ -1651,7 +1701,41 @@ class ElDoradoGame {
           text: '“白昼拨去天窗金沙可引恒星直射，入夜则唯借探测信标强光替日开闸。若密室光门闭合，向门楣水晶窗内侧抛射信标即可重开。”——附注：地热腔东壁薄冰后方沉睡着一尊磷光残碑，唯有强光照射方显真容！',
         });
         break;
+
+      // ===== Hollow Planet Interactables =====
+      case 'hollow_surface_stele':
+        this.log.discover('hollow_surface');
+        this.hud.showDialogue({
+          speaker: '碎空星 · 熔核悬桥观测碑',
+          text: '“无氧碎壳之上，三跨脆蚀古岩悬桥正遭上方熔岩持续滴蚀，且将于每轮 1:45 潮汐脉冲中彻底崩落奇点、砸穿下方圣殿顶盖。若在桥面喷覆厚沙隔热（或融开桥头薄冰水囊凝出玄武岩盾），便可抢在崩塌前驰抵东侧熔核天文台！”',
+        });
+        break;
+
+      case 'hollow_obs_stele':
+        this.log.discover('hollow_observatory');
+        this.hud.showDialogue({
+          speaker: '熔核天文台 · 奇点抛射录',
+          text: '“天文台东端地板留有一道 6px 窄缝（足下安稳，唯探测信标可直落下方暗腔）。投入信标照亮暗腔薄冰水袋与熔岩铁栅，隔缝融冰起汽触发汽压皿，即可提前敞开西下方维护光门直抵奇点圣殿！另记：1:45 断桥时中跨焊死的奇点封匣将被黑洞吞噬并抛射向外环。”',
+        });
+        break;
+
+      case 'hollow_freq_stele':
+        this.log.discover('hollow_freq');
+        this.hud.showDialogue({
+          speaker: '碎空频率碑 · 共鸣符文 IV',
+          text: '【古代共鸣频率 IV · 碎空：●-61】已记入飞船日志！你已借奇点中央反重力升流区无耗燃料登临圣殿西台。沿东侧阶梯可直通维护光门安全返回天文台与飞船。',
+        });
+        break;
     }
+  }
+
+  private handleSingularityContact(): void {
+    this.hud.clearOxygenWarningToast();
+    this.resetInputAndTouches();
+    this.planet.capturePrevCamera();
+    this.planet.syncRenderCameraToCurrent();
+    this.astronaut.syncPrev();
+    this.state.triggerSupernova('坠入碎空奇点 — 引力潮汐触发记忆回溯');
   }
 
   private activateMemoryStatue(): void {
@@ -1780,6 +1864,9 @@ class ElDoradoGame {
       case 'comet_hollow_archive': desktop = '扫描 碎空潮汐档案碑'; touch = '扫描'; break;
       case 'hg_hollow_seal': desktop = '扫描 碎空引力碑文'; touch = '扫描'; break;
       case 'hw_sunwell_stele': desktop = '阅读 星光刻铭碑'; touch = '阅读'; break;
+      case 'hollow_surface_stele': desktop = '扫描 熔核悬桥观测碑'; touch = '扫描'; break;
+      case 'hollow_obs_stele': desktop = '扫描 熔核天文台档案碑'; touch = '扫描'; break;
+      case 'hollow_freq_stele': desktop = '扫描 碎空频率碑（●-61）'; touch = '收录频率'; break;
     }
     return this.setInteractLabels(desktop, secondary, touch, touchDoze);
   }
@@ -2003,7 +2090,9 @@ class ElDoradoGame {
         ? this.getHourglassWindowLabel()
         : this.planet.planetId === 'comet'
           ? this.getCometWindowLabel()
-          : null
+          : this.planet.planetId === 'hollow'
+            ? this.getHollowWindowLabel()
+            : null
       : null;
 
     const timelineKnowledge = this.log.getTimelineKnowledge();
@@ -2038,6 +2127,7 @@ class ElDoradoGame {
     hd.oxygen = inSpace ? this.ship.oxygen : this.astronaut.oxygen;
     hd.oxygenStatus = oxygenStatus;
     hd.inSteamUpdraft = !inSpace && this.astronaut.inSteamUpdraft;
+    hd.inAntigravity = !inSpace && this.astronaut.inAntigravity;
     hd.fuel = inSpace ? this.ship.fuel : this.astronaut.fuel;
     hd.sand = this.gun.sandStored;
     hd.maxSand = this.gun.maxSand;
@@ -2050,6 +2140,7 @@ class ElDoradoGame {
     hd.loopCount = this.log.loopCount;
     hd.timelineHourglass = timelineKnowledge.hourglass;
     hd.timelineComet = timelineKnowledge.comet;
+    hd.timelineHollow = timelineKnowledge.hollow;
     hd.orreryScrubSec = inSpace && this.state.loop.phase === 'ACTIVE' ? this.orreryScrubSec : null;
     hd.hasUnreadLog = this.log.hasUnread;
     hd.interactPrompt = labels.desktop;

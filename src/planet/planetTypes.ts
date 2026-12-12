@@ -24,7 +24,10 @@ export type InteractableKind =
   | 'hw_hollow_tablet'
   | 'comet_hollow_archive'
   | 'hg_hollow_seal'
-  | 'hw_sunwell_stele';
+  | 'hw_sunwell_stele'
+  | 'hollow_surface_stele'
+  | 'hollow_obs_stele'
+  | 'hollow_freq_stele';
 
 export function isHiddenHollowInteractable(kind: InteractableKind): boolean {
   return (
@@ -103,6 +106,21 @@ export interface GridDoor {
   open: boolean;
 }
 
+export interface AntigravityZone {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  accelY: number;
+  maxUpVy: number;
+}
+
+export interface SingularityZone {
+  x0: number;
+  x1: number;
+  y: number;
+}
+
 export interface PlanetInstanceMeta {
   planetId: PlanetId;
   width: number;
@@ -117,6 +135,8 @@ export interface PlanetInstanceMeta {
   interactables: PlanetInteractable[];
   sensors: PixelSensorRegion[];
   doors: GridDoor[];
+  antigravityZones?: AntigravityZone[];
+  singularityZone?: SingularityZone;
   /** Planet-specific auxiliary data (trees, lanterns, fissure coords, etc.) */
   extras: Record<string, unknown>;
 }

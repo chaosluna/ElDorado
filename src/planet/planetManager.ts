@@ -1,5 +1,6 @@
 import { CellularGrid, GridSnapshot } from './cellularGrid';
 import { COMET_DEF } from './cometBuilder';
+import { HOLLOW_DEF } from './hollowBuilder';
 import { HOMEWORLD_DEF } from './homeworldBuilder';
 import { HOURGLASS_DEF } from './hourglassBuilder';
 import { evaluateMechanisms, syncAllDoorsToGrid } from './mechanisms';
@@ -31,7 +32,7 @@ export class PlanetManager {
   private readonly cache = new Map<PlanetId, CachedPlanetEntry>();
   private currentId: PlanetId = 'homeworld';
 
-  constructor(definitions: PlanetDefinition[] = [HOMEWORLD_DEF, HOURGLASS_DEF, COMET_DEF]) {
+  constructor(definitions: PlanetDefinition[] = [HOMEWORLD_DEF, HOURGLASS_DEF, COMET_DEF, HOLLOW_DEF]) {
     for (const def of definitions) {
       this.register(def);
     }

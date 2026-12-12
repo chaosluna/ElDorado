@@ -519,6 +519,7 @@ export class SoundEngine {
       '▲-04': { notes: [220.0, 277.18, 329.63], wave: 'triangle' }, // Flame Vein: warm A-major triad
       '◆-19': { notes: [293.66, 392.0, 440.0], wave: 'triangle' }, // Quicksand: golden D-sus4 triad
       '✦-82': { notes: [523.25, 659.25, 783.99], wave: 'sine' }, // Frost Orbit: crystalline C5 triad
+      '●-61': { notes: [196.0, 293.66, 369.99], wave: 'sine' }, // Hollow Singularity: deep G-major9 resonance
     };
     const spec = chordMap[code];
     const t0 = ctx.currentTime;
