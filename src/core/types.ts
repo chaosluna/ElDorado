@@ -8,6 +8,8 @@ export type ClueRegion = 'homeworld' | 'hourglass' | 'comet' | 'hollow';
 
 export type ResonanceCode = '▲-04' | '◆-19' | '✦-82' | '●-61';
 
+export type EndingKind = 'triad' | 'tetrad';
+
 export type ClueId =
   | 'campfire_wake'
   | 'ship_locked'
@@ -29,7 +31,8 @@ export type ClueId =
   | 'hollow_gravity_seal'
   | 'hollow_surface'
   | 'hollow_observatory'
-  | 'hollow_freq';
+  | 'hollow_freq'
+  | 'hollow_debris';
 
 export interface ClueDefinition {
   id: ClueId;
@@ -62,6 +65,7 @@ export interface TransitionState {
   from: 'PLANET' | 'SPACE';
   to: 'PLANET' | 'SPACE';
   targetPlanetId?: 'homeworld' | 'hourglass' | 'comet' | 'hollow';
+  whiteHole?: boolean;
   progress: number; // 0..1
   duration: number;
   label: string;

@@ -1,4 +1,4 @@
-import { ResonanceCode } from '../core/types';
+import { EndingKind, ResonanceCode } from '../core/types';
 
 const MUTE_STORAGE_KEY = 'eldorado_audio_muted';
 
@@ -515,21 +515,32 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
-    const chordMap: Record<ResonanceCode, { notes: [number, number, number]; wave: OscillatorType }> = {
+    const chordMap: Record<ResonanceCode, { notes: number[]; wave: OscillatorType }> = {
       '▲-04': { notes: [220.0, 277.18, 329.63], wave: 'triangle' }, // Flame Vein: warm A-major triad
       '◆-19': { notes: [293.66, 392.0, 440.0], wave: 'triangle' }, // Quicksand: golden D-sus4 triad
       '✦-82': { notes: [523.25, 659.25, 783.99], wave: 'sine' }, // Frost Orbit: crystalline C5 triad
-      '●-61': { notes: [196.0, 293.66, 369.99], wave: 'sine' }, // Hollow Singularity: deep G-major9 resonance
+      '●-61': { notes: [196.0, 293.66, 369.99, 440.0], wave: 'sine' }, // Hollow Singularity: deep violet-gold Gmaj9
     };
     const spec = chordMap[code];
     const t0 = ctx.currentTime;
     const peak = isHover ? 0.075 : 0.13;
-    const dur = isHover ? 0.36 : 0.56;
+    const dur = isHover ? 0.36 : 0.62;
 
     spec.notes.forEach((freq, idx) => {
       const start = t0 + idx * (isHover ? 0.032 : 0.045);
-      this.playTone(ctx, idx === 2 ? 'sine' : spec.wave, freq, null, peak * (1 - idx * 0.12), 0.02, dur, start);
+      this.playTone(ctx, idx >= 2 ? 'sine' : spec.wave, freq, null, peak * (1 - idx * 0.12), 0.02, dur, start);
     });
+  }
+
+  /** Violet-white spatial warp sweep when ejected from The Hollow singularity to the outer white hole */
+  public playWhiteHoleWarp(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    this.playTone(ctx, 'sine', 165, 58, 0.24, 0.03, 0.38, t);
+    this.playTone(ctx, 'triangle', 196, 784, 0.14, 0.06, 0.72, t + 0.06);
+    this.playTone(ctx, 'sine', 293.66, 1174.66, 0.12, 0.08, 0.78, t + 0.14);
+    this.playNoiseBurst(1200, 1.4, 0.14, 0.06, 0.55);
   }
 
   /** Stepped pentatonic chime as a PixelSensorRegion charges up (ratio 0..1) */
@@ -644,43 +655,47 @@ export class SoundEngine {
 
   /**
    * Lush procedural Stellar Echo Ending Symphony:
-   * 3-planet resonance triad -> warm golden Cmaj9 nebula pad -> crystalline starlight arpeggio.
-   * Strictly obeys mute state and cleans up cleanly on stopEndingSymphony().
+   * - 'triad': 3-planet resonance triad -> warm golden Cmaj9 nebula pad -> crystalline starlight arpeggio.
+   * - 'tetrad': 4-planet violet-gold Lydian maj9 harmony with deep sub-foundation & soaring dual overtone arpeggio.
    */
-  public playEndingSymphony(): void {
+  public playEndingSymphony(kind: EndingKind = 'triad'): void {
     this.stopEndingSymphony();
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
+    const isTetrad = kind === 'tetrad';
     const t0 = ctx.currentTime + 0.04;
     const bus = ctx.createGain();
     bus.gain.setValueAtTime(0.001, t0);
-    bus.gain.linearRampToValueAtTime(0.75, t0 + 0.35);
+    bus.gain.linearRampToValueAtTime(isTetrad ? 0.84 : 0.75, t0 + 0.35);
     bus.connect(this.masterGain);
     this.endingGain = bus;
 
     const tracked: AudioNode[] = [bus];
 
-    // 1. Three planetary resonance chimes (Homeworld ▲, Hourglass ◆, Ice Comet ✦)
-    [261.63, 392.0, 587.33].forEach((freq, idx) => {
-      const start = t0 + idx * 0.42;
+    // 1. Planetary resonance chimes (3-planet triad or 4-planet violet-gold Lydian tetrad)
+    const chimes = isTetrad ? [261.63, 392.0, 587.33, 739.99] : [261.63, 392.0, 587.33];
+    chimes.forEach((freq, idx) => {
+      const start = t0 + idx * (isTetrad ? 0.34 : 0.42);
       const osc = ctx.createOscillator();
-      osc.type = 'triangle';
+      osc.type = idx === 3 ? 'sine' : 'triangle';
       osc.frequency.setValueAtTime(freq, start);
-      const g = this.envGain(ctx, start, 0.18, 0.08, 2.4, bus);
+      const g = this.envGain(ctx, start, idx === 3 ? 0.2 : 0.18, 0.08, isTetrad ? 2.8 : 2.4, bus);
       osc.connect(g);
       osc.start(start);
-      osc.stop(start + 2.45);
+      osc.stop(start + (isTetrad ? 2.85 : 2.45));
       tracked.push(osc, g);
     });
 
-    // 2. Blooming golden cosmic nebula pad (Cmaj9: C3, G3, B3, D4, E4, G4)
-    const padNotes = [130.81, 196.0, 246.94, 293.66, 329.63, 392.0];
+    // 2. Blooming golden/violet-gold cosmic nebula pad
+    const padNotes = isTetrad
+      ? [65.41, 130.81, 196.0, 246.94, 293.66, 369.99, 493.88]
+      : [130.81, 196.0, 246.94, 293.66, 329.63, 392.0];
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(420, t0 + 1.2);
-    lp.frequency.exponentialRampToValueAtTime(2200, t0 + 4.4);
-    lp.frequency.exponentialRampToValueAtTime(980, t0 + 12.5);
+    lp.frequency.exponentialRampToValueAtTime(isTetrad ? 2800 : 2200, t0 + 4.4);
+    lp.frequency.exponentialRampToValueAtTime(isTetrad ? 1280 : 980, t0 + 13.5);
     lp.connect(bus);
     tracked.push(lp);
 
@@ -693,29 +708,29 @@ export class SoundEngine {
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.001, t0 + 1.2);
       g.gain.linearRampToValueAtTime(i < 2 ? 0.14 : 0.075, t0 + 3.2);
-      g.gain.setValueAtTime(i < 2 ? 0.12 : 0.065, t0 + 8.5);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + 14.0);
+      g.gain.setValueAtTime(i < 2 ? 0.12 : 0.065, t0 + (isTetrad ? 9.5 : 8.5));
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + (isTetrad ? 15.5 : 14.0));
 
       osc.connect(g);
       g.connect(lp);
       osc.start(t0 + 1.2);
-      osc.stop(t0 + 14.2);
+      osc.stop(t0 + (isTetrad ? 15.7 : 14.2));
       tracked.push(osc, g);
     });
 
-    // 3. Delicate crystalline nebula starlight arpeggio
-    const arpNotes = [
-      523.25, 659.25, 783.99, 987.77, 1174.66, 1046.5, 987.77, 783.99, 1318.51, 1174.66, 1567.98,
-    ];
+    // 3. Delicate crystalline nebula starlight arpeggio (soaring Lydian shimmer for tetrad)
+    const arpNotes = isTetrad
+      ? [523.25, 659.25, 739.99, 987.77, 1174.66, 1479.98, 1318.51, 1174.66, 1567.98, 1479.98, 1975.53]
+      : [523.25, 659.25, 783.99, 987.77, 1174.66, 1046.5, 987.77, 783.99, 1318.51, 1174.66, 1567.98];
     arpNotes.forEach((freq, i) => {
-      const start = t0 + 2.5 + i * 0.62;
+      const start = t0 + 2.4 + i * (isTetrad ? 0.56 : 0.62);
       const osc = ctx.createOscillator();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, start);
-      const g = this.envGain(ctx, start, 0.085, 0.04, 1.45, bus);
+      const g = this.envGain(ctx, start, isTetrad ? 0.095 : 0.085, 0.04, 1.55, bus);
       osc.connect(g);
       osc.start(start);
-      osc.stop(start + 1.5);
+      osc.stop(start + 1.6);
       tracked.push(osc, g);
     });
 
