@@ -5,9 +5,16 @@ import path from 'node:path';
 
 const root = process.cwd();
 
-test('LOOP_DURATION_SECONDS is 180s in src/core/types.ts', () => {
+test('LOOP_DURATION_SECONDS is 210s in src/core/types.ts', () => {
   const typesSrc = fs.readFileSync(path.join(root, 'src/core/types.ts'), 'utf8');
-  assert.match(typesSrc, /LOOP_DURATION_SECONDS\s*=\s*180/);
+  assert.match(typesSrc, /LOOP_DURATION_SECONDS\s*=\s*210/);
+});
+
+test('LoopInventory 3-core relic IDs exist in src/core/types.ts', () => {
+  const typesSrc = fs.readFileSync(path.join(root, 'src/core/types.ts'), 'utf8');
+  assert.match(typesSrc, /memory_core/);
+  assert.match(typesSrc, /sand_prism/);
+  assert.match(typesSrc, /singularity_core/);
 });
 
 test('Hysteresis sensor logic: open >= high, close < low, hold in between', () => {
