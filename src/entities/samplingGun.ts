@@ -60,6 +60,18 @@ export class SamplingGun {
   private thickIceWarnCooldown = 0;
   private microSteamCooldown = 0;
 
+  public get currentBeamEndX(): number {
+    return this.beamEndX;
+  }
+
+  public get currentBeamEndY(): number {
+    return this.beamEndY;
+  }
+
+  public get isBeamHittingAncient(): boolean {
+    return this.beamHitAncient;
+  }
+
   public reset(): void {
     this.sandStored = 60;
     this.grains = [];

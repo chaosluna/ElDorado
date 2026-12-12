@@ -1,4 +1,6 @@
+import { LoopPhase } from '../core/types';
 import { CellularGrid, StarDot } from './cellularGrid';
+import { DynamicLightContext, PlanetLightingSystem, SkyAtmosphereState } from './lighting';
 import { Material } from './materials';
 import {
   applyDoorToGrid,
@@ -76,6 +78,7 @@ export class PlanetWorld {
   private readonly stars: StarDot[];
   private readonly offCanvas: HTMLCanvasElement;
   private readonly offCtx: CanvasRenderingContext2D;
+  private readonly lighting: PlanetLightingSystem;
   private offW = OFF_W;
   private offH = OFF_H;
   private imageData: ImageData;
@@ -93,9 +96,14 @@ export class PlanetWorld {
     this.offCtx = ctx;
     this.imageData = ctx.createImageData(OFF_W, OFF_H);
     this.buf32 = new Uint32Array(this.imageData.data.buffer);
+    this.lighting = new PlanetLightingSystem(OFF_W, OFF_H, this.grid.width);
 
     this.stars = this.createStars(95);
     this.snapCameraTo(this.meta.spawnX, this.meta.spawnY);
+  }
+
+  public get atmosphere(): SkyAtmosphereState {
+    return this.lighting.atmosphere;
   }
 
   public get planetId(): PlanetId {
@@ -193,6 +201,7 @@ export class PlanetWorld {
       this.offCtx.imageSmoothingEnabled = false;
       this.imageData = this.offCtx.createImageData(nextOffW, nextOffH);
       this.buf32 = new Uint32Array(this.imageData.data.buffer);
+      this.lighting.resize(nextOffW, nextOffH);
     }
 
     const maxCamY = Math.max(0, grid.height - this.viewH);
@@ -359,7 +368,9 @@ export class PlanetWorld {
     loopElapsed: number,
     shipUnlocked: boolean,
     statueLinked: boolean,
-    memoryPulse: number
+    memoryPulse: number,
+    loopPhase: LoopPhase = 'ACTIVE',
+    ambientHeat = 0
   ): PlanetOffscreenFrame {
     const active = this.manager.getActive();
     const { def, grid, meta } = active;
@@ -369,7 +380,15 @@ export class PlanetWorld {
     const fracX = this.renderCamX - baseCamX;
     const fracY = this.renderCamY - baseCamY;
 
-    // 1. Direct Uint32Array overscanned pixel terrain + sky + stars (locked to baseCamX/baseCamY)
+    const atmosphere = this.lighting.updateAtmosphere(
+      def.id,
+      loopPhase,
+      loopElapsed,
+      loopProgress,
+      ambientHeat
+    );
+
+    // 1. Direct Uint32Array overscanned pixel terrain + day/night sky + stars (locked to baseCamX/baseCamY)
     grid.renderViewport(
       this.buf32,
       this.offW,
@@ -379,7 +398,8 @@ export class PlanetWorld {
       this.animTick,
       loopProgress,
       this.stars,
-      def.theme
+      def.theme,
+      atmosphere
     );
     this.offCtx.putImageData(this.imageData, 0, 0);
 
@@ -411,6 +431,30 @@ export class PlanetWorld {
       fracX,
       fracY,
     };
+  }
+
+  public renderLightingToViewport(
+    ctx: CanvasRenderingContext2D,
+    offsetX: number,
+    offsetY: number,
+    scale: number,
+    fracX: number,
+    fracY: number,
+    dyn: DynamicLightContext
+  ): void {
+    const active = this.manager.getActive();
+    const baseCamX = Math.floor(this.renderCamX);
+    const baseCamY = Math.floor(this.renderCamY);
+    this.lighting.prepareFrame(
+      active.grid,
+      active.meta,
+      active.def,
+      baseCamX,
+      baseCamY,
+      this.animTick,
+      dyn
+    );
+    this.lighting.compositeToViewport(ctx, offsetX, offsetY, scale, fracX, fracY);
   }
 
   private drawParkedShip(

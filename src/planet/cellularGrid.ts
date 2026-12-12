@@ -1,3 +1,4 @@
+import type { SkyAtmosphereState } from './lighting';
 import { getMaterialColor, isSolidForActor, Material, packABGR } from './materials';
 
 export const CHUNK_SIZE = 32;
@@ -842,20 +843,38 @@ export class CellularGrid {
     animTick: number,
     loopProgress: number,
     stars: StarDot[],
-    theme: PlanetRenderTheme = DEFAULT_PLANET_THEME
+    theme: PlanetRenderTheme = DEFAULT_PLANET_THEME,
+    atmosphere?: SkyAtmosphereState
   ): void {
     const w = this.width;
     const h = this.height;
 
-    // Sky shifts toward warm amber -> crimson glow near supernova
-    const danger = Math.max(0, (loopProgress - 0.65) / 0.35);
-    const topR = theme.skyTopRGB[0] + danger * theme.skyDangerTopDeltaRGB[0];
-    const topG = theme.skyTopRGB[1] + danger * theme.skyDangerTopDeltaRGB[1];
-    const topB = theme.skyTopRGB[2] + danger * theme.skyDangerTopDeltaRGB[2];
-
-    const botR = theme.skyBotRGB[0] + danger * theme.skyDangerBotDeltaRGB[0];
-    const botG = theme.skyBotRGB[1] + danger * theme.skyDangerBotDeltaRGB[1];
-    const botB = theme.skyBotRGB[2] + danger * theme.skyDangerBotDeltaRGB[2];
+    // Sky shifts smoothly across day/dusk/night/perihelion/red-giant when atmosphere is provided
+    let topR: number;
+    let topG: number;
+    let topB: number;
+    let botR: number;
+    let botG: number;
+    let botB: number;
+    let starVis: number;
+    if (atmosphere) {
+      topR = atmosphere.skyTopR;
+      topG = atmosphere.skyTopG;
+      topB = atmosphere.skyTopB;
+      botR = atmosphere.skyBotR;
+      botG = atmosphere.skyBotG;
+      botB = atmosphere.skyBotB;
+      starVis = atmosphere.starVisibility;
+    } else {
+      const danger = Math.max(0, (loopProgress - 0.65) / 0.35);
+      topR = theme.skyTopRGB[0] + danger * theme.skyDangerTopDeltaRGB[0];
+      topG = theme.skyTopRGB[1] + danger * theme.skyDangerTopDeltaRGB[1];
+      topB = theme.skyTopRGB[2] + danger * theme.skyDangerTopDeltaRGB[2];
+      botR = theme.skyBotRGB[0] + danger * theme.skyDangerBotDeltaRGB[0];
+      botG = theme.skyBotRGB[1] + danger * theme.skyDangerBotDeltaRGB[1];
+      botB = theme.skyBotRGB[2] + danger * theme.skyDangerBotDeltaRGB[2];
+      starVis = 1;
+    }
 
     if (!this.skyRowBuf || this.skyRowBuf.length < viewH) {
       this.skyRowBuf = new Uint32Array(viewH);
@@ -928,28 +947,33 @@ export class CellularGrid {
       }
     }
 
-    // Draw twinkling stars only on empty open sky pixels (with slow wrap parallax)
-    const stR = theme.starTintRGB[0];
-    const stG = theme.starTintRGB[1];
-    const stB = theme.starTintRGB[2];
-    for (let i = 0; i < stars.length; i++) {
-      const s = stars[i];
-      const sx = (((Math.floor(s.x - baseCamX * 0.35) % viewW) + viewW) % viewW);
-      const sy = Math.floor(s.y - baseCamY * 0.15);
-      if (sy < 0 || sy >= viewH) continue;
-      const wy = baseCamY + sy;
-      if (wy >= 0 && wy < h) {
-        let wx = (baseCamX + sx) % w;
-        if (wx < 0) wx += w;
-        if (this.cells[wy * w + wx] !== Material.EMPTY || wy > theme.starsMaxY) continue;
+    // Draw twinkling stars only on empty open sky pixels (fades seamlessly with day/night sky brightness)
+    if (starVis > 0.02 && stars.length > 0) {
+      const stR = theme.starTintRGB[0];
+      const stG = theme.starTintRGB[1];
+      const stB = theme.starTintRGB[2];
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i];
+        const sx = (((Math.floor(s.x - baseCamX * 0.35) % viewW) + viewW) % viewW);
+        const sy = Math.floor(s.y - baseCamY * 0.15);
+        if (sy < 0 || sy >= viewH) continue;
+        const wy = baseCamY + sy;
+        if (wy >= 0 && wy < h) {
+          let wx = (baseCamX + sx) % w;
+          if (wx < 0) wx += w;
+          if (this.cells[wy * w + wx] !== Material.EMPTY || wy > theme.starsMaxY) continue;
+        }
+        const tw = 0.55 + 0.45 * Math.sin(animTick * s.twinkleSpeed + s.phase);
+        const lum = s.brightness * tw * starVis;
+        const skyPx = skyRow[sy];
+        const baseR = skyPx & 0xff;
+        const baseG = (skyPx >> 8) & 0xff;
+        const baseB = (skyPx >> 16) & 0xff;
+        const outR = Math.min(255, Math.max(0, (baseR + lum + stR * starVis) | 0));
+        const outG = Math.min(255, Math.max(0, (baseG + lum + stG * starVis) | 0));
+        const outB = Math.min(255, Math.max(0, (baseB + lum + stB * starVis) | 0));
+        buf32[sy * viewW + sx] = packABGR(outR, outG, outB);
       }
-      const tw = 0.55 + 0.45 * Math.sin(animTick * s.twinkleSpeed + s.phase);
-      const lum = Math.min(255, (s.brightness * tw) | 0);
-      buf32[sy * viewW + sx] = packABGR(
-        Math.min(255, lum + stR),
-        Math.min(255, lum + stG),
-        Math.min(255, lum + stB)
-      );
     }
   }
 }
