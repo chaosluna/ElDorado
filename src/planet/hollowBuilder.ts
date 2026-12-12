@@ -1,14 +1,14 @@
-import { TIMELINE_WINDOWS } from '../core/types';
+import { LOOP_DURATION_SECONDS, TIMELINE_WINDOWS } from '../core/types';
 import { CellularGrid, PlanetRenderTheme } from './cellularGrid';
 import { Material } from './materials';
-import { drawRadialGlow, evaluateMechanisms, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
+import { drawRadialGlow, drawRelicPedestal, evaluateMechanisms, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
 import {
-  GridDoor,
-  OxygenVent,
+  mkDoor,
+  mkInteract,
+  mkVent,
   PixelSensorRegion,
   PlanetDefinition,
   PlanetInstanceMeta,
-  PlanetInteractable,
   PlanetRenderState,
   WorldToScreenFn,
 } from './planetTypes';
@@ -44,31 +44,10 @@ function computeHollowSurfaceY(w: number): Int16Array {
 }
 
 function createHollowMeta(): PlanetInstanceMeta {
-  const oxygenVents: OxygenVent[] = [
-    {
-      id: 'vent_hollow_pier',
-      x: 275,
-      y: 96,
-      radius: 24,
-      label: '古代补氧晶簇 · 西中桥墩',
-      canDoze: true,
-    },
-    {
-      id: 'vent_hollow_obs',
-      x: 478,
-      y: 96,
-      radius: 24,
-      label: '古代补氧晶簇 · 熔核天文台',
-      canDoze: true,
-    },
-    {
-      id: 'vent_hollow_sanctum',
-      x: 256,
-      y: 178,
-      radius: 24,
-      label: '古代补氧晶簇 · 奇点圣殿西台',
-      canDoze: false,
-    },
+  const oxygenVents = [
+    mkVent('vent_hollow_pier', 275, 96, 24, '古代补氧晶簇 · 西中桥墩'),
+    mkVent('vent_hollow_obs', 478, 96, 24, '古代补氧晶簇 · 熔核天文台'),
+    mkVent('vent_hollow_sanctum', 256, 178, 24, '古代补氧晶簇 · 奇点圣殿西台', false),
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -97,46 +76,14 @@ function createHollowMeta(): PlanetInstanceMeta {
     },
   ];
 
-  const doors: GridDoor[] = [
-    {
-      id: 'hollow_shortcut_gate',
-      x: 460,
-      y: 106,
-      w: 4,
-      h: 24,
-      sensorIds: ['hollow_steam_sensor'],
-      logic: 'OR',
-      initialOpen: false,
-      open: false,
-    },
-  ];
+  const doors = [mkDoor('hollow_shortcut_gate', 460, 106, 4, 24, ['hollow_steam_sensor'], 'OR')];
 
-  const interactables: PlanetInteractable[] = [
-    { id: 'ship', kind: 'ship', x: 76, y: 96, radius: 30, title: '黄金乡号飞船' },
-    {
-      id: 'hollow_surface_stele',
-      kind: 'hollow_surface_stele',
-      x: 126,
-      y: 96,
-      radius: 24,
-      title: '熔核悬桥观测碑',
-    },
-    {
-      id: 'hollow_obs_stele',
-      kind: 'hollow_obs_stele',
-      x: 526,
-      y: 96,
-      radius: 24,
-      title: '熔核天文台档案碑',
-    },
-    {
-      id: 'hollow_freq_stele',
-      kind: 'hollow_freq_stele',
-      x: 268,
-      y: 178,
-      radius: 24,
-      title: '碎空频率碑（●-61）',
-    },
+  const interactables = [
+    mkInteract('ship', 76, 96, 30, '黄金乡号飞船'),
+    mkInteract('hollow_surface_stele', 126, 96, 24, '熔核悬桥观测碑'),
+    mkInteract('hollow_obs_stele', 526, 96, 24, '熔核天文台档案碑'),
+    mkInteract('hollow_freq_stele', 268, 178, 24, '碎空频率碑（●-61）'),
+    mkInteract('relic_singularity_core', 246, 178, 18, '奇点星核台座'),
   ];
 
   return {
@@ -157,6 +104,7 @@ function createHollowMeta(): PlanetInstanceMeta {
       lastElapsedSec: 0,
       bridgeCollapsed: false,
       collapseAnnounced: false,
+      singularitySurge: false,
     },
   };
 }
@@ -194,6 +142,7 @@ export function collapseHollowBridge(grid: CellularGrid, meta: PlanetInstanceMet
  * Strictly obeys geometry redlines: horizontal headroom >= 20px, vertical >= 18px, sloped >= 24px.
  */
 export function buildHollow(grid: CellularGrid): PlanetInstanceMeta {
+  const fr = (x: number, y: number, rw: number, rh: number, m: Material) => fillRect(grid, x, y, rw, rh, m);
   grid.clear();
   const w = grid.width;
   const h = grid.height;
@@ -208,8 +157,8 @@ export function buildHollow(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   // 2. West Landing Pad & Observation Terrace (x = 24..191, y = 96)
-  fillRect(grid, 24, 96, 168, 8, Material.RUIN_STONE);
-  fillRect(grid, 58, 95, 36, 1, Material.WOOD);
+  fr(24, 96, 168, 8, Material.RUIN_STONE);
+  fr(58, 95, 36, 1, Material.WOOD);
   // Vacuumable golden sand heap (~260 grains at x = 148..178) for early-window bridge heat shielding
   for (let x = 148; x <= 178; x++) {
     const dist = Math.abs(x - 163) / 15.5;
@@ -230,94 +179,94 @@ export function buildHollow(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   // 4. Three-Span Crumbling Bridge (x = 192..448, y = 96..101) + Two Indestructible Piers
-  fillRect(grid, 192, 96, 77, 6, Material.CRUMBLING_STONE); // West span (192..268)
-  fillRect(grid, 269, 96, 13, 12, Material.RUIN_STONE); // West-Mid pier (269..281)
-  fillRect(grid, 282, 96, 77, 6, Material.CRUMBLING_STONE); // Mid span (282..358)
-  fillRect(grid, 359, 96, 13, 12, Material.RUIN_STONE); // Mid-East pier (359..371)
-  fillRect(grid, 372, 96, 77, 6, Material.CRUMBLING_STONE); // East span (372..448)
+  fr(192, 96, 77, 6, Material.CRUMBLING_STONE); // West span (192..268)
+  fr(269, 96, 13, 12, Material.RUIN_STONE); // West-Mid pier (269..281)
+  fr(282, 96, 77, 6, Material.CRUMBLING_STONE); // Mid span (282..358)
+  fr(359, 96, 13, 12, Material.RUIN_STONE); // Mid-East pier (359..371)
+  fr(372, 96, 77, 6, Material.CRUMBLING_STONE); // East span (372..448)
 
   // Mid-chasm thin rescue stepping piers (20px headroom above and below) so falling onto sealed roof never softlocks
-  fillRect(grid, 244, 122, 14, 2, Material.RUIN_STONE);
-  fillRect(grid, 382, 122, 14, 2, Material.RUIN_STONE);
+  fr(244, 122, 14, 2, Material.RUIN_STONE);
+  fr(382, 122, 14, 2, Material.RUIN_STONE);
 
   // 5. Overhead Dripping Overhang Roof (y = 48..62 -> 34px headroom >= 20px!)
-  fillRect(grid, 196, 48, 248, 15, Material.RUIN_STONE);
+  fr(196, 48, 248, 15, Material.RUIN_STONE);
   // Three sealed glowing magma reservoirs inside overhang directly above drip nozzles (x = 232, 316, 400)
   for (const dx of [232, 316, 400]) {
-    fillRect(grid, dx - 4, 52, 9, 7, Material.LAVA);
-    fillRect(grid, dx - 1, 61, 3, 2, Material.EMPTY);
+    fr(dx - 4, 52, 9, 7, Material.LAVA);
+    fr(dx - 1, 61, 3, 2, Material.EMPTY);
   }
   // West bridgehead overhead THIN_ICE water pocket (x = 200..221, y = 65..73 -> clear of x=232 drip & 22px headroom above y=96)
-  fillRect(grid, 200, 65, 22, 9, Material.RUIN_STONE);
-  fillRect(grid, 202, 66, 18, 6, Material.WATER);
-  fillRect(grid, 206, 72, 10, 2, Material.THIN_ICE);
+  fr(200, 65, 22, 9, Material.RUIN_STONE);
+  fr(202, 66, 18, 6, Material.WATER);
+  fr(206, 72, 10, 2, Material.THIN_ICE);
 
   // 6. East Molten Observatory (x = 460..586, y = 68..96 -> 28px headroom) + 6x8px Floor Slit Dark Chamber
-  fillRect(grid, 449, 96, 142, 8, Material.RUIN_STONE); // Observatory floor & east abutment
-  fillRect(grid, 456, 63, 134, 5, Material.RUIN_STONE); // Observatory roof
-  fillRect(grid, 456, 68, 134, 28, Material.EMPTY); // Open 28px-tall hall with wide west/east arches
+  fr(449, 96, 142, 8, Material.RUIN_STONE); // Observatory floor & east abutment
+  fr(456, 63, 134, 5, Material.RUIN_STONE); // Observatory roof
+  fr(456, 68, 134, 28, Material.EMPTY); // Open 28px-tall hall with wide west/east arches
 
   // Protective indestructible stone shell around maintenance vestibule & pitch-dark chamber (x = 456..584, y = 104..152)
-  fillRect(grid, 456, 104, 128, 49, Material.RUIN_STONE);
+  fr(456, 104, 128, 49, Material.RUIN_STONE);
 
   // Maintenance access shaft (x = 486..509, 24px wide; east wall step at y = 112 leaves 18px clear vertical shaft!)
-  fillRect(grid, 486, 96, 24, 34, Material.EMPTY);
-  fillRect(grid, 504, 112, 6, 3, Material.RUIN_STONE);
-  fillRect(grid, 498, 126, 12, 4, Material.RUIN_STONE);
+  fr(486, 96, 24, 34, Material.EMPTY);
+  fr(504, 112, 6, 3, Material.RUIN_STONE);
+  fr(498, 126, 12, 4, Material.RUIN_STONE);
   // Vestibule facing hollow_shortcut_gate (x = 464..486, y = 106..129 -> 24px headroom)
-  fillRect(grid, 464, 106, 22, 24, Material.EMPTY);
+  fr(464, 106, 22, 24, Material.EMPTY);
   // Shortcut gate doorway (x = 460..463, y = 106..129 -> 24px tall)
-  fillRect(grid, 460, 106, 4, 24, Material.EMPTY);
+  fr(460, 106, 4, 24, Material.EMPTY);
 
   // Pitch-dark lower chamber (x = 514..578, y = 104..147) sealed from vestibule by 4px stone wall (x = 510..513)
-  fillRect(grid, 514, 104, 65, 44, Material.EMPTY);
+  fr(514, 104, 65, 44, Material.EMPTY);
   // 6x8px floor slit (x = 551..556, y = 96..103): strictly narrower than 7px astronaut, admits 3x3px Scout Beacon & gun ray!
-  fillRect(grid, 551, 96, 6, 8, Material.EMPTY);
+  fr(551, 96, 6, 8, Material.EMPTY);
   // Safe beacon landing perch beneath slit + 2px curb keeping beacon dry & away from lava grate
-  fillRect(grid, 550, 136, 29, 12, Material.RUIN_STONE);
-  fillRect(grid, 548, 134, 2, 14, Material.RUIN_STONE);
+  fr(550, 136, 29, 12, Material.RUIN_STONE);
+  fr(548, 134, 2, 14, Material.RUIN_STONE);
 
   // High-level sealed WATER pocket inside dark chamber (x = 518..547, y = 106..117; watertight on all 4 sides!)
-  fillRect(grid, 514, 104, 4, 17, Material.RUIN_STONE); // Watertight west wall flush with chamber wall
-  fillRect(grid, 518, 106, 30, 12, Material.WATER);
-  fillRect(grid, 518, 118, 20, 3, Material.RUIN_STONE); // West bottom support
-  fillRect(grid, 548, 104, 2, 10, Material.GLASS); // Transparent watertight east pane so 64-ray beacon light reveals water tank!
+  fr(514, 104, 4, 17, Material.RUIN_STONE); // Watertight west wall flush with chamber wall
+  fr(518, 106, 30, 12, Material.WATER);
+  fr(518, 118, 20, 3, Material.RUIN_STONE); // West bottom support
+  fr(548, 104, 2, 10, Material.GLASS); // Transparent watertight east pane so 64-ray beacon light reveals water tank!
   // Slit-meltable THIN_ICE drain plug (x = 538..549, y = 114..120; ~30px straight/diagonal through 6x8px slit!)
-  fillRect(grid, 538, 118, 10, 3, Material.THIN_ICE);
-  fillRect(grid, 548, 114, 2, 7, Material.THIN_ICE);
+  fr(538, 118, 10, 3, Material.THIN_ICE);
+  fr(548, 114, 2, 7, Material.THIN_ICE);
 
   // Grated Molten Lava Reaction Pit directly beneath water spill (x = 518..547, y = 138..147)
-  fillRect(grid, 518, 142, 30, 6, Material.LAVA);
-  fillRect(grid, 518, 138, 30, 2, Material.RUIN_STONE);
+  fr(518, 142, 30, 6, Material.LAVA);
+  fr(518, 138, 30, 2, Material.RUIN_STONE);
   for (let gx = 521; gx <= 545; gx += 6) {
-    fillRect(grid, gx, 138, 3, 2, Material.EMPTY);
+    fr(gx, 138, 3, 2, Material.EMPTY);
   }
 
   // 7. Singularity Sanctum (x = 236..428, y = 150..228)
-  fillRect(grid, 230, 144, 204, 96, Material.RUIN_STONE);
-  fillRect(grid, 236, 150, 193, 74, Material.EMPTY); // Main 74px-tall sanctum interior
+  fr(230, 144, 204, 96, Material.RUIN_STONE);
+  fr(236, 150, 193, 74, Material.EMPTY); // Main 74px-tall sanctum interior
   // Sanctum roof center plug (x = 304..336, y = 144..149 -> 33px wide CRUMBLING_STONE, smashed open at 1:45!)
-  fillRect(grid, 304, 144, 33, 6, Material.CRUMBLING_STONE);
+  fr(304, 144, 33, 6, Material.CRUMBLING_STONE);
   // West High Plateau (x = 236..283, floor y = 178 -> 28px headroom) holding ●-61 stele & O2 crystal
-  fillRect(grid, 236, 178, 48, 46, Material.RUIN_STONE);
+  fr(236, 178, 48, 46, Material.RUIN_STONE);
   // East High Terrace (x = 357..428, floor y = 178 -> 28px headroom) connecting to shortcut/return staircase
-  fillRect(grid, 357, 178, 72, 46, Material.RUIN_STONE);
+  fr(357, 178, 72, 46, Material.RUIN_STONE);
   // Bottom Singularity Vortex Core (x = 288..352, y = 224..238 open gravity well)
-  fillRect(grid, 288, 224, 65, 15, Material.EMPTY);
+  fr(288, 224, 65, 15, Material.EMPTY);
 
   // 8. 26px-Clearance Diagonal Shortcut & Safe Return Staircase (x = 416..459, y = 178 -> 130)
   for (let x = 416; x <= 459; x++) {
     const t = (x - 416) / 43;
     const floorY = Math.round(178 - t * 48);
-    fillRect(grid, x, floorY - 26, 1, 26, Material.EMPTY);
-    fillRect(grid, x, floorY, 1, 5, Material.RUIN_STONE);
-    fillRect(grid, x, floorY - 30, 1, 4, Material.RUIN_STONE);
+    fr(x, floorY - 26, 1, 26, Material.EMPTY);
+    fr(x, floorY, 1, 5, Material.RUIN_STONE);
+    fr(x, floorY - 30, 1, 4, Material.RUIN_STONE);
   }
   // Re-ensure shortcut gate frame (x = 460..463, y = 106..129), lintel, and observatory west floor stay crisp
-  fillRect(grid, 449, 96, 15, 8, Material.RUIN_STONE);
-  fillRect(grid, 460, 104, 4, 2, Material.RUIN_STONE);
-  fillRect(grid, 460, 106, 4, 24, Material.EMPTY);
-  fillRect(grid, 460, 130, 4, 4, Material.RUIN_STONE);
+  fr(449, 96, 15, 8, Material.RUIN_STONE);
+  fr(460, 104, 4, 2, Material.RUIN_STONE);
+  fr(460, 106, 4, 24, Material.EMPTY);
+  fr(460, 130, 4, 4, Material.RUIN_STONE);
 
   const meta = createHollowMeta();
   syncAllDoorsToGrid(grid, meta.doors);
@@ -350,7 +299,7 @@ export function injectHollowTimeSlice(
   elapsedSec: number,
   _fromElapsedSec = 0
 ): void {
-  const t = Math.max(0, Math.min(180, elapsedSec));
+  const t = Math.max(0, Math.min(LOOP_DURATION_SECONDS, elapsedSec));
   meta.extras.lastElapsedSec = t;
 
   if (t >= TIMELINE_WINDOWS.hollowBridgeCollapseSec) {
@@ -534,18 +483,42 @@ function renderHollowProps(
     ctx.fillRect(fx - 1, fy - 6, 3, 1);
   }
 
-  // 5. Central Singularity Antigravity Updraft (x = 284..356, y = 164..220) — slow upward violet-gold particles
+  // 4.5 Singularity Core Relic Pedestal on West High Plateau (246, 178)
+  const sCore = worldToScreen(246, 178);
+  if (sCore.visible) {
+    drawRelicPedestal(
+      ctx,
+      Math.round(sCore.sx),
+      Math.round(sCore.sy),
+      animTick,
+      (state.relicMask & 4) !== 0,
+      '#f6e4ff',
+      '#b87cff',
+      'rgba(202,148,255,.5)',
+      'rgba(120,66,220,0)'
+    );
+  }
+
+  // 5. Central Singularity Antigravity Updraft (x = 284..356, y = 164..220) — surges when singularity_core is extracted!
+  const surge = meta.extras.singularitySurge === true;
   const agCenter = worldToScreen(320, 194);
   if (agCenter.visible) {
     const cx = Math.round(agCenter.sx);
     const cy = Math.round(agCenter.sy);
-    for (let i = 0; i < 14; i++) {
+    const count = surge ? 22 : 14;
+    const speed = surge ? 1.15 : 0.42;
+    for (let i = 0; i < count; i++) {
       const lane = ((i * 19 + 7) % 64) - 32;
-      const phase = (animTick * 0.42 + i * 9) % 54;
+      const phase = (animTick * speed + i * 9) % 54;
       const px = cx + lane + Math.round(Math.sin(phase * 0.14 + i) * 1.6);
       const py = cy + 26 - Math.floor(phase);
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 218, 128, 0.72)' : 'rgba(192, 142, 255, 0.68)';
-      ctx.fillRect(px, py, 1, phase > 42 ? 2 : 3);
+      ctx.fillStyle =
+        surge && (i & 1) === 0
+          ? 'rgba(255, 224, 138, 0.9)'
+          : i % 3 === 0
+            ? 'rgba(255, 218, 128, 0.72)'
+            : 'rgba(192, 142, 255, 0.72)';
+      ctx.fillRect(px, py, 1, surge ? 4 : phase > 42 ? 2 : 3);
     }
   }
 
@@ -559,13 +532,13 @@ function renderHollowProps(
       vx,
       vy,
       2,
-      28 + Math.sin(animTick * 0.1) * 3,
-      'rgba(176, 114, 255, 0.52)',
+      (surge ? 34 : 28) + Math.sin(animTick * (surge ? 0.28 : 0.1)) * (surge ? 5 : 3),
+      surge ? 'rgba(224, 168, 255, 0.68)' : 'rgba(176, 114, 255, 0.52)',
       'rgba(48, 18, 92, 0)'
     );
     ctx.fillStyle = '#090412';
     ctx.fillRect(vx - 20, vy - 3, 40, 6);
-    ctx.fillStyle = (animTick & 15) < 8 ? '#e6c8ff' : '#ffd87a';
+    ctx.fillStyle = (animTick & (surge ? 7 : 15)) < (surge ? 4 : 8) ? '#e6c8ff' : '#ffd87a';
     ctx.fillRect(vx - 14, vy - 4, 28, 1);
     ctx.fillRect(vx - 10, vy + 3, 20, 1);
   }

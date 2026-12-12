@@ -1,13 +1,14 @@
+import { LOOP_DURATION_SECONDS } from '../core/types';
 import { CellularGrid, PlanetRenderTheme } from './cellularGrid';
 import { Material } from './materials';
-import { drawHollowStele, drawRadialGlow, evaluateMechanisms, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
+import { drawHollowStele, drawRadialGlow, drawRelicPedestal, evaluateMechanisms, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
 import {
-  GridDoor,
-  OxygenVent,
+  mkDoor,
+  mkInteract,
+  mkVent,
   PixelSensorRegion,
   PlanetDefinition,
   PlanetInstanceMeta,
-  PlanetInteractable,
   PlanetRenderState,
   WorldToScreenFn,
 } from './planetTypes';
@@ -45,39 +46,11 @@ function computeHourglassSurfaceY(w: number): Int16Array {
 }
 
 function createHourglassMeta(): PlanetInstanceMeta {
-  const oxygenVents: OxygenVent[] = [
-    {
-      id: 'vent_hg_lower',
-      x: 245,
-      y: 218,
-      radius: 24,
-      label: '古代补氧晶簇 · 下殿',
-      canDoze: false, // Deep lower hall gets buried by falling sand after 0:55
-    },
-    {
-      id: 'vent_hg_mid',
-      x: 228,
-      y: 184,
-      radius: 24,
-      label: '古代补氧晶簇 · 中殿',
-      canDoze: true,
-    },
-    {
-      id: 'vent_hg_upper',
-      x: 472,
-      y: 126,
-      radius: 24,
-      label: '古代补氧晶簇 · 上层回廊',
-      canDoze: true,
-    },
-    {
-      id: 'vent_hg_secret',
-      x: 568,
-      y: 216,
-      radius: 22,
-      label: '古代补氧晶簇 · 沙下秘室',
-      canDoze: false,
-    },
+  const oxygenVents = [
+    mkVent('vent_hg_lower', 245, 218, 24, '古代补氧晶簇 · 下殿', false),
+    mkVent('vent_hg_mid', 228, 184, 24, '古代补氧晶簇 · 中殿'),
+    mkVent('vent_hg_upper', 472, 126, 24, '古代补氧晶簇 · 上层回廊'),
+    mkVent('vent_hg_secret', 568, 216, 22, '古代补氧晶簇 · 沙下秘室', false),
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -131,91 +104,20 @@ function createHourglassMeta(): PlanetInstanceMeta {
     },
   ];
 
-  const doors: GridDoor[] = [
-    {
-      id: 'hg_vault_door_w',
-      x: 244,
-      y: 102,
-      w: 4,
-      h: 24,
-      sensorIds: ['hg_sand_scale'],
-      logic: 'AND',
-      initialOpen: false,
-      open: false,
-    },
-    {
-      id: 'hg_vault_door_e',
-      x: 325,
-      y: 102,
-      w: 4,
-      h: 24,
-      sensorIds: ['hg_sand_scale'],
-      logic: 'AND',
-      initialOpen: false,
-      open: false,
-    },
-    {
-      id: 'hg_hydro_gate',
-      x: 552,
-      y: 192,
-      w: 4,
-      h: 24,
-      sensorIds: ['hg_hydro_sensor'],
-      logic: 'AND',
-      initialOpen: false,
-      open: false,
-    },
+  const doors = [
+    mkDoor('hg_vault_door_w', 244, 102, 4, 24, ['hg_sand_scale']),
+    mkDoor('hg_vault_door_e', 325, 102, 4, 24, ['hg_sand_scale']),
+    mkDoor('hg_hydro_gate', 552, 192, 4, 24, ['hg_hydro_sensor']),
   ];
 
-  const interactables: PlanetInteractable[] = [
-    {
-      id: 'ship',
-      kind: 'ship',
-      x: 95,
-      y: 92,
-      radius: 30,
-      title: '黄金乡号飞船',
-    },
-    {
-      id: 'hg_obs_stele',
-      kind: 'hg_obs_stele',
-      x: 136,
-      y: 92,
-      radius: 24,
-      title: '沙漏星先民观测碑',
-    },
-    {
-      id: 'hg_guide_stele',
-      kind: 'hg_guide_stele',
-      x: 468,
-      y: 216,
-      radius: 24,
-      title: '导沙实验手记碑',
-    },
-    {
-      id: 'hg_freq_stele',
-      kind: 'hg_freq_stele',
-      x: 286,
-      y: 126,
-      radius: 24,
-      title: '流沙频率碑（◆-19）',
-    },
-    {
-      id: 'hg_tower_scroll',
-      kind: 'hg_tower_scroll',
-      x: 604,
-      y: 108,
-      radius: 24,
-      title: '先民时间回溯残卷',
-    },
-    {
-      id: 'hg_hollow_seal',
-      kind: 'hg_hollow_seal',
-      x: 588,
-      y: 216,
-      radius: 24,
-      title: '沙下秘室 · 碎空引力碑文',
-    },
+  const interactables = [
+    mkInteract('ship', 95, 92, 30, '黄金乡号飞船'),
+    mkInteract('hg_obs_stele', 136, 92, 24, '沙漏星先民观测碑'),
+    mkInteract('hg_guide_stele', 468, 216, 24, '导沙实验手记碑'),
+    mkInteract('hg_freq_stele', 286, 126, 24, '流沙频率碑（◆-19）'),
+    mkInteract('relic_sand_prism', 262, 126, 18, '时砂棱芯台座'),
+    mkInteract('hg_tower_scroll', 604, 108, 24, '先民时间回溯残卷'),
+    mkInteract('hg_hollow_seal', 588, 216, 24, '沙下秘室 · 碎空引力碑文'),
   ];
 
   return {
@@ -234,6 +136,7 @@ function createHourglassMeta(): PlanetInstanceMeta {
       sandfallX: 348,
       sandfallY: 92,
       lastElapsedSec: 0,
+      sandSurge: false,
     },
   };
 }
@@ -243,6 +146,7 @@ function createHourglassMeta(): PlanetInstanceMeta {
  * All passages strictly obey >=20px headroom, >=18px vertical shaft, and >=24px sloped shaft clearance.
  */
 export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
+  const fr = (x: number, y: number, rw: number, rh: number, m: Material) => fillRect(grid, x, y, rw, rh, m);
   grid.clear();
   const w = grid.width;
   const h = grid.height;
@@ -275,64 +179,64 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   // 2. Landing Pad & Observation Stele Terrace (x = 64..150, y = 92)
-  fillRect(grid, 64, 92, 86, 6, Material.RUIN_STONE);
-  fillRect(grid, 72, 91, 46, 1, Material.WOOD);
-  fillRect(grid, 59, 94, 5, 4, Material.RUIN_STONE);
-  fillRect(grid, 150, 94, 5, 4, Material.RUIN_STONE);
+  fr(64, 92, 86, 6, Material.RUIN_STONE);
+  fr(72, 91, 46, 1, Material.WOOD);
+  fr(59, 94, 5, 4, Material.RUIN_STONE);
+  fr(150, 94, 5, 4, Material.RUIN_STONE);
 
   // 3. Protective Temple Outer Skeleton (indestructible RUIN_STONE shell)
-  fillRect(grid, 198, 94, 306, 134, Material.RUIN_STONE);
+  fr(198, 94, 306, 134, Material.RUIN_STONE);
 
   // 4. Level 3 — Lower Hall / 下殿 (x = 204..496, y = 188..223, headroom 36px)
-  fillRect(grid, 204, 188, 292, 36, Material.EMPTY);
+  fr(204, 188, 292, 36, Material.EMPTY);
   // Lower Hall West Oxygen Crystal Platform (y = 218, stepped smoothly)
-  fillRect(grid, 228, 218, 36, 6, Material.RUIN_STONE);
-  fillRect(grid, 224, 221, 4, 3, Material.RUIN_STONE);
-  fillRect(grid, 264, 221, 4, 3, Material.RUIN_STONE);
+  fr(228, 218, 36, 6, Material.RUIN_STONE);
+  fr(224, 221, 4, 3, Material.RUIN_STONE);
+  fr(264, 221, 4, 3, Material.RUIN_STONE);
   // Lower Hall East Guide Stele Platform (y = 216, smooth <=3px terraced steps so vacuuming east never snags!)
-  fillRect(grid, 430, 216, 66, 8, Material.RUIN_STONE);
-  fillRect(grid, 426, 219, 4, 5, Material.RUIN_STONE);
-  fillRect(grid, 422, 221, 4, 3, Material.RUIN_STONE);
-  fillRect(grid, 418, 223, 4, 1, Material.RUIN_STONE);
+  fr(430, 216, 66, 8, Material.RUIN_STONE);
+  fr(426, 219, 4, 5, Material.RUIN_STONE);
+  fr(422, 221, 4, 3, Material.RUIN_STONE);
+  fr(418, 223, 4, 1, Material.RUIN_STONE);
 
   // 4.5 Early-Window Sub-Temple Hydro Vault (x = 496..608, y = 160..227)
   // Situated completely east of Lower Hall & directly beneath the Mid-Hall East Periscope Dark Chamber (Section 8.5).
   // Vault ceiling opens up to y=163 right against the GLASS floor viewport so a beacon above illuminates the whole room!
-  fillRect(grid, 500, 160, 108, 68, Material.RUIN_STONE);
-  fillRect(grid, 500, 163, 52, 53, Material.EMPTY); // Main gallery (53px tall beneath glass viewport & drain chute!)
+  fr(500, 160, 108, 68, Material.RUIN_STONE);
+  fr(500, 163, 52, 53, Material.EMPTY); // Main gallery (53px tall beneath glass viewport & drain chute!)
   // Meltable THIN_ICE entrance curtain in Lower Hall east wall (x = 497..498, y = 192..215 -> 24px tall >= 20px!)
-  fillRect(grid, 496, 192, 4, 24, Material.EMPTY);
-  fillRect(grid, 497, 192, 2, 24, Material.THIN_ICE);
+  fr(496, 192, 4, 24, Material.EMPTY);
+  fr(497, 192, 2, 24, Material.THIN_ICE);
   // Recessed Water Sensor Basin (`hg_hydro_sensor`: x = 514..540, y = 217..223) with smooth 3px walk ledges
-  fillRect(grid, 514, 216, 27, 8, Material.EMPTY);
-  fillRect(grid, 514, 220, 3, 4, Material.RUIN_STONE);
-  fillRect(grid, 538, 220, 3, 4, Material.RUIN_STONE);
+  fr(514, 216, 27, 8, Material.EMPTY);
+  fr(514, 220, 3, 4, Material.RUIN_STONE);
+  fr(538, 220, 3, 4, Material.RUIN_STONE);
   // Ancient Gate doorway (`hg_hydro_gate`: x = 552..555, y = 192..215 -> 24px headroom!)
-  fillRect(grid, 552, 192, 4, 24, Material.EMPTY);
+  fr(552, 192, 4, 24, Material.EMPTY);
   // Inner Alcove (x = 556..604, y = 185..215 -> 49px wide x 31px tall, floor y = 216)
-  fillRect(grid, 556, 185, 49, 31, Material.EMPTY);
+  fr(556, 185, 49, 31, Material.EMPTY);
 
   // 5. Level 2 — Mid Hall / 中殿 · 分流大厅 (x = 213..496, y = 132..183, headroom 52px!)
-  fillRect(grid, 213, 132, 283, 52, Material.EMPTY);
+  fr(213, 132, 283, 52, Material.EMPTY);
   // Mid Hall floor (y = 184..187; starts at x=216 so west shaft drops cleanly past x=215 into Lower Hall!)
-  fillRect(grid, 216, 184, 146, 4, Material.RUIN_STONE);
-  fillRect(grid, 395, 184, 101, 4, Material.RUIN_STONE);
-  fillRect(grid, 362, 184, 33, 4, Material.EMPTY);
+  fr(216, 184, 146, 4, Material.RUIN_STONE);
+  fr(395, 184, 101, 4, Material.RUIN_STONE);
+  fr(362, 184, 33, 4, Material.EMPTY);
 
   // Left Wing Sunken Sensor Dish ("左秤压重感应皿": interior x = 250..289, y = 167..182)
   // Build stone walls around dish (x = 247..249 left wall, x = 290..293 right lip, floor y = 183..187)
-  fillRect(grid, 247, 166, 3, 18, Material.RUIN_STONE);
-  fillRect(grid, 290, 167, 4, 17, Material.RUIN_STONE);
+  fr(247, 166, 3, 18, Material.RUIN_STONE);
+  fr(290, 167, 4, 17, Material.RUIN_STONE);
   // Smooth exterior steps so player can easily walk over or hop past the dish
-  fillRect(grid, 242, 174, 5, 10, Material.RUIN_STONE);
-  fillRect(grid, 238, 179, 4, 5, Material.RUIN_STONE);
+  fr(242, 174, 5, 10, Material.RUIN_STONE);
+  fr(238, 179, 4, 5, Material.RUIN_STONE);
 
   // Sloped deflector trough guiding left-split sand straight into the sensor dish (from x=336 -> x=292)
   // Kept low (y=165..170) so headroom below ceiling (y=131) stays >= 34px!
   for (let x = 292; x <= 337; x++) {
     const t = (x - 292) / 45;
     const ty = Math.round(170 - t * 5); // y = 170 at dish lip, y = 165 below wedge
-    fillRect(grid, x, ty, 1, 3, Material.RUIN_STONE);
+    fr(x, ty, 1, 3, Material.RUIN_STONE);
   }
 
   // Indestructible "Ancient Splitter Wedge" (古代分流楔石: x = 338..356, y = 156..165)
@@ -348,34 +252,34 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   // 6. Level 1 — Upper Hall / 上殿 · 流沙密室 (x = 244..328, y = 98..125, headroom 28px!)
-  fillRect(grid, 244, 98, 85, 28, Material.EMPTY);
+  fr(244, 98, 85, 28, Material.EMPTY);
   // Upper Hall roof & floor
-  fillRect(grid, 240, 94, 92, 4, Material.RUIN_STONE);
-  fillRect(grid, 240, 126, 92, 6, Material.RUIN_STONE);
+  fr(240, 94, 92, 4, Material.RUIN_STONE);
+  fr(240, 126, 92, 6, Material.RUIN_STONE);
   // Door jamb lintels above West (244..247) and East (325..328) Light Gates
-  fillRect(grid, 244, 98, 4, 4, Material.RUIN_STONE);
-  fillRect(grid, 325, 98, 4, 4, Material.RUIN_STONE);
+  fr(244, 98, 4, 4, Material.RUIN_STONE);
+  fr(325, 98, 4, 4, Material.RUIN_STONE);
 
   // High East Observation Balcony (x = 329..496, y = 98..125)
-  fillRect(grid, 329, 98, 167, 28, Material.EMPTY);
-  fillRect(grid, 329, 94, 175, 4, Material.RUIN_STONE);
+  fr(329, 98, 167, 28, Material.EMPTY);
+  fr(329, 94, 175, 4, Material.RUIN_STONE);
   // Balcony floor sections (y = 126..128):
   // - West of sandfall: x = 329..344
   // - Sandfall skylight slit: x = 345..352 (8px slit, sand falls straight from y=90 -> Mid Hall wedge!)
   // - Central balcony: x = 353..405 (3px deck -> extra Mid Hall headroom!)
   // - Sand-ramp ascent opening: x = 406..454 (49px wide, 58px above Mid Hall floor y=184!)
   // - Far-east tower landing: x = 455..499 (holds O2 crystal #3)
-  fillRect(grid, 329, 126, 16, 6, Material.RUIN_STONE);
-  fillRect(grid, 353, 129, 144, 3, Material.EMPTY); // Trim underside y=129..131 for generous Mid Hall headroom
-  fillRect(grid, 353, 126, 53, 3, Material.RUIN_STONE);
-  fillRect(grid, 406, 126, 49, 6, Material.EMPTY); // Open 49px ascent shaft for Mid Window sand ramp!
-  fillRect(grid, 455, 126, 45, 3, Material.RUIN_STONE);
+  fr(329, 126, 16, 6, Material.RUIN_STONE);
+  fr(353, 129, 144, 3, Material.EMPTY); // Trim underside y=129..131 for generous Mid Hall headroom
+  fr(353, 126, 53, 3, Material.RUIN_STONE);
+  fr(406, 126, 49, 6, Material.EMPTY); // Open 49px ascent shaft for Mid Window sand ramp!
+  fr(455, 126, 45, 3, Material.RUIN_STONE);
 
   // Carve Main Sandfall Skylight from desert surface straight through balcony slit (x = 346..351, y = 86..132)
-  fillRect(grid, 346, 86, 6, 46, Material.EMPTY);
+  fr(346, 86, 6, 46, Material.EMPTY);
   // Stone funnel collar on surface around the sandfall skylight
-  fillRect(grid, 341, 88, 5, 6, Material.RUIN_STONE);
-  fillRect(grid, 352, 88, 5, 6, Material.RUIN_STONE);
+  fr(341, 88, 5, 6, Material.RUIN_STONE);
+  fr(352, 88, 5, 6, Material.RUIN_STONE);
 
   // 7. West Early Sloped Entrance Shaft (x = 166..243, y = 88..224)
   // Horizontal cut width >= 30px on every row (>= 24px sloped redline!)
@@ -389,46 +293,46 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   }
   // Open entry throats from West Shaft into Upper West Landing, Mid Hall, and Lower Hall
   // Upper West Landing (x = 194..243 open air, landing floor x = 202..243 at y = 126 -> connects directly to West Shaft & West Light Gate!)
-  fillRect(grid, 194, 98, 50, 28, Material.EMPTY);
-  fillRect(grid, 202, 126, 42, 6, Material.RUIN_STONE);
+  fr(194, 98, 50, 28, Material.EMPTY);
+  fr(202, 126, 42, 6, Material.RUIN_STONE);
   // Mid Hall West Entry (y = 148..183 -> 36px headroom!)
-  fillRect(grid, 196, 148, 32, 36, Material.EMPTY);
+  fr(196, 148, 32, 36, Material.EMPTY);
   // Lower Hall West Entry (y = 192..223 -> 32px headroom; stops at x=223 to preserve vent_hg_lower west step x=224..227!)
-  fillRect(grid, 196, 192, 28, 32, Material.EMPTY);
+  fr(196, 192, 28, 32, Material.EMPTY);
 
   // Climbable stone terrace steps along the west wall of the shaft (9px wide x 2px thick -> >=20px headroom & >=22px clear shaft!)
-  fillRect(grid, 169, 110, 9, 2, Material.RUIN_STONE); // 18px below surface rim (open sky above!)
-  fillRect(grid, 175, 132, 9, 2, Material.RUIN_STONE); // 20px headroom below step 1; 19px jump across to Upper West Landing (x=202, y=126)
-  fillRect(grid, 180, 154, 9, 2, Material.RUIN_STONE); // 20px headroom below step 2
-  fillRect(grid, 186, 176, 9, 2, Material.RUIN_STONE); // 20px headroom below step 3 (8px above Mid Hall floor y=184)
-  fillRect(grid, 191, 198, 9, 2, Material.RUIN_STONE); // 20px headroom below step 4 (20px above Lower Hall vent platform y=218)
+  fr(169, 110, 9, 2, Material.RUIN_STONE); // 18px below surface rim (open sky above!)
+  fr(175, 132, 9, 2, Material.RUIN_STONE); // 20px headroom below step 1; 19px jump across to Upper West Landing (x=202, y=126)
+  fr(180, 154, 9, 2, Material.RUIN_STONE); // 20px headroom below step 2
+  fr(186, 176, 9, 2, Material.RUIN_STONE); // 20px headroom below step 3 (8px above Mid Hall floor y=184)
+  fr(191, 198, 9, 2, Material.RUIN_STONE); // 20px headroom below step 4 (20px above Lower Hall vent platform y=218)
 
   // 8. Surface East — Reverse Funnel Tower ("逆向漏斗塔", x = 545..645, y = 62..116)
   // Indestructible ancient spire shell
-  fillRect(grid, 552, 62, 84, 52, Material.RUIN_STONE);
+  fr(552, 62, 84, 52, Material.RUIN_STONE);
   // Spire interior chamber (x = 558..630, y = 72..107, floor y = 108, headroom 36px!)
-  fillRect(grid, 558, 72, 72, 36, Material.EMPTY);
+  fr(558, 72, 72, 36, Material.EMPTY);
   // Wide top entrance doorway (x = 576..618, width 43px -> full sky headroom above interior climb-out stairs!)
-  fillRect(grid, 576, 56, 43, 18, Material.EMPTY);
+  fr(576, 56, 43, 18, Material.EMPTY);
   // Decorative tapered spire horns framing the top entrance
-  fillRect(grid, 570, 56, 6, 8, Material.RUIN_STONE);
-  fillRect(grid, 619, 56, 6, 8, Material.RUIN_STONE);
+  fr(570, 56, 6, 8, Material.RUIN_STONE);
+  fr(619, 56, 6, 8, Material.RUIN_STONE);
   // Interior climb-out steps directly under the wide top doorway (infinite headroom!)
-  fillRect(grid, 608, 94, 11, 3, Material.RUIN_STONE); // 14px above tower floor (108)
-  fillRect(grid, 608, 78, 11, 3, Material.RUIN_STONE); // 16px above step 1
-  fillRect(grid, 619, 64, 17, 3, Material.RUIN_STONE); // Spire east rim landing
+  fr(608, 94, 11, 3, Material.RUIN_STONE); // 14px above tower floor (108)
+  fr(608, 78, 11, 3, Material.RUIN_STONE); // 16px above step 1
+  fr(619, 64, 17, 3, Material.RUIN_STONE); // Spire east rim landing
   // Exterior terraced steps on both sides of the spire so entering/exiting to desert floor (y=92) is effortless
-  fillRect(grid, 636, 78, 10, 3, Material.RUIN_STONE);
-  fillRect(grid, 542, 78, 10, 3, Material.RUIN_STONE);
+  fr(636, 78, 10, 3, Material.RUIN_STONE);
+  fr(542, 78, 10, 3, Material.RUIN_STONE);
 
   // Sloped ancient shortcut gallery from Tower Chamber (x=558, y=108) -> High East Balcony (x=494, y=126)
   // Headroom 24px everywhere along the slope!
   for (let x = 492; x <= 562; x++) {
     const t = (x - 492) / 70; // 0 at balcony (y=126), 1 at tower (y=108)
     const floorY = Math.round(126 - t * 18);
-    fillRect(grid, x, floorY - 24, 1, 24, Material.EMPTY);
-    fillRect(grid, x, floorY, 1, 5, Material.RUIN_STONE);
-    fillRect(grid, x, floorY - 28, 1, 4, Material.RUIN_STONE);
+    fr(x, floorY - 24, 1, 24, Material.EMPTY);
+    fr(x, floorY, 1, 5, Material.RUIN_STONE);
+    fr(x, floorY - 28, 1, 4, Material.RUIN_STONE);
   }
 
   // 8.5 Mid-Hall East Blind-Wall Peephole & Periscope Dark Chamber (x = 459..559, y = 130..162)
@@ -437,23 +341,23 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   // - 7x14px astronaut cannot enter; 3x3px Scout Beacon flies cleanly onto the GLASS periscope floor window;
   // - 2D beacon light shines down through GLASS to reveal the hidden Sub-Temple Hydro Vault & y=192 thin-ice entrance;
   // - Sampling gun from x~=490 reaches diagonally through the peephole (~40px) to melt the high-level THIN_ICE drain plug!
-  fillRect(grid, 496, 130, 64, 33, Material.RUIN_STONE); // Protective indestructible shell (y=130..162)
-  fillRect(grid, 500, 133, 56, 25, Material.EMPTY); // Pitch-dark chamber interior (x=500..555, y=133..157)
-  fillRect(grid, 496, 146, 4, 7, Material.EMPTY); // Chest-height 7px peephole slit (y=146..152)
+  fr(496, 130, 64, 33, Material.RUIN_STONE); // Protective indestructible shell (y=130..162)
+  fr(500, 133, 56, 25, Material.EMPTY); // Pitch-dark chamber interior (x=500..555, y=133..157)
+  fr(496, 146, 4, 7, Material.EMPTY); // Chest-height 7px peephole slit (y=146..152)
   // Wide GLASS periscope floor viewport directly overlooking Sub-Temple Hydro Vault, hg_hydro_sensor & y=192 entrance
-  fillRect(grid, 506, 158, 24, 5, Material.GLASS);
+  fr(506, 158, 24, 5, Material.GLASS);
   // High-level glacial cistern inside the east side of the dark chamber (x = 530..555, y = 137..150, ~364 WATER pixels)
   // Transparent GLASS west wall (x=528..529) & east floor pane (x=538..544) let beacon light reveal both water & vault!
-  fillRect(grid, 528, 133, 2, 18, Material.GLASS); // Watertight transparent west wall (y=133..150)
-  fillRect(grid, 528, 156, 2, 2, Material.GLASS); // 2px crystal curb keeping beacon on viewport & channeling water down chute
-  fillRect(grid, 530, 137, 26, 14, Material.WATER); // Sealed overhead reservoir (~364 water cells >> 80 threshold)
-  fillRect(grid, 530, 151, 8, 5, Material.THIN_ICE); // Peephole-meltable THIN_ICE plug (reachable from x~=490 at ~40px!)
-  fillRect(grid, 530, 156, 8, 7, Material.EMPTY); // Open vertical drain chute directly into hg_hydro_sensor (x=514..540)
-  fillRect(grid, 538, 151, 7, 12, Material.GLASS); // Transparent watertight east floor pane beneath tank
-  fillRect(grid, 545, 151, 11, 12, Material.RUIN_STONE); // Solid east support ledge beneath tank
+  fr(528, 133, 2, 18, Material.GLASS); // Watertight transparent west wall (y=133..150)
+  fr(528, 156, 2, 2, Material.GLASS); // 2px crystal curb keeping beacon on viewport & channeling water down chute
+  fr(530, 137, 26, 14, Material.WATER); // Sealed overhead reservoir (~364 water cells >> 80 threshold)
+  fr(530, 151, 8, 5, Material.THIN_ICE); // Peephole-meltable THIN_ICE plug (reachable from x~=490 at ~40px!)
+  fr(530, 156, 8, 7, Material.EMPTY); // Open vertical drain chute directly into hg_hydro_sensor (x=514..540)
+  fr(538, 151, 7, 12, Material.GLASS); // Transparent watertight east floor pane beneath tank
+  fr(545, 151, 11, 12, Material.RUIN_STONE); // Solid east support ledge beneath tank
   // Mid Hall East approach shelf (y=158..161: 29px headroom above, 22px headroom below!) & stepping stone
-  fillRect(grid, 468, 158, 28, 4, Material.RUIN_STONE);
-  fillRect(grid, 459, 171, 8, 2, Material.RUIN_STONE);
+  fr(468, 158, 28, 4, Material.RUIN_STONE);
+  fr(459, 171, 8, 2, Material.RUIN_STONE);
 
   // Giant golden sand dune burying the Reverse Funnel Tower at t = 0s (drains open in Late Window!)
   for (let x = 532; x <= 658; x++) {
@@ -508,7 +412,7 @@ export function injectHourglassTimeSlice(
   elapsedSec: number,
   fromElapsedSec = 0
 ): void {
-  const clampedTarget = Math.max(0, Math.min(180, elapsedSec));
+  const clampedTarget = Math.max(0, Math.min(LOOP_DURATION_SECONDS, elapsedSec));
   const clampedFrom = Math.max(0, Math.min(clampedTarget, fromElapsedSec));
   const deltaSec = clampedTarget - clampedFrom;
 
@@ -652,16 +556,21 @@ function updateHourglassDynamic(
 ): void {
   if (!loopActive) return;
 
-  // Main Sandfall Fissure (~28 grains/sec at 60Hz -> ~1 grain every 2 ticks)
+  // Main Sandfall Fissure (~28 grains/sec normal; surges >=2x once sand_prism is extracted!)
   const fx = (meta.extras.sandfallX as number) ?? 348;
   const fy = (meta.extras.sandfallY as number) ?? 92;
-  if ((animTick & 1) === 0) {
-    const jitter = ((animTick >> 1) % 3) - 1; // -1, 0, 1
+  const surge = meta.extras.sandSurge === true;
+  if (surge || (animTick & 1) === 0) {
+    const jitter = ((animTick >> (surge ? 0 : 1)) % 3) - 1;
     const sx = fx + jitter;
     if (grid.get(sx, fy) === Material.EMPTY) {
       grid.set(sx, fy, Material.SAND);
     } else if (grid.get(fx, fy + 1) === Material.EMPTY) {
       grid.set(fx, fy + 1, Material.SAND);
+    }
+    if (surge && (animTick & 1) === 0) {
+      const sx2 = fx + (jitter === 0 ? 1 : -jitter);
+      if (grid.get(sx2, fy + 1) === Material.EMPTY) grid.set(sx2, fy + 1, Material.SAND);
     }
   }
 
@@ -750,6 +659,22 @@ function renderHourglassProps(
     ctx.fillStyle = '#7efcff';
     ctx.fillRect(fx - 2, fy - 7, 5, 1);
     ctx.fillRect(fx - 1, fy - 5, 3, 1);
+  }
+
+  // 3.5 Upper Hall Sand Prism Relic Pedestal (262, 126)
+  const prism = worldToScreen(262, 126);
+  if (prism.visible) {
+    drawRelicPedestal(
+      ctx,
+      Math.round(prism.sx),
+      Math.round(prism.sy),
+      animTick,
+      (state.relicMask & 2) !== 0,
+      '#fff4b8',
+      '#f5b454',
+      'rgba(255,214,102,.48)',
+      'rgba(245,168,60,0)'
+    );
   }
 
   // 4. Reverse Funnel Tower Scroll Pedestal (604, 108)

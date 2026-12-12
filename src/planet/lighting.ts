@@ -31,6 +31,7 @@ export interface DynamicLightContext {
   shipUnlocked: boolean;
   statueLinked: boolean;
   memoryPulse: number;
+  relicMask: number;
   astroX: number;
   astroY: number;
   astroFacing: number;
@@ -55,20 +56,8 @@ interface LightEntry {
   clipBeaconVis: boolean;
 }
 
-interface AtmoKeyframe {
-  t: number;
-  topR: number;
-  topG: number;
-  topB: number;
-  botR: number;
-  botG: number;
-  botB: number;
-  starVis: number;
-  ambDark: number;
-  shR: number;
-  shG: number;
-  shB: number;
-}
+// Tuple: [t, topR, topG, topB, botR, botG, botB, starVis, ambDark, shR, shG, shB]
+type AtmoKey = readonly [number, number, number, number, number, number, number, number, number, number, number, number];
 
 const BLUR_PAD = 4; // 2-pass radius-2 box blur -> smooth 9px tent kernel
 const CAVE_FADE_DEPTH = 24;
@@ -118,26 +107,26 @@ BEACON_OPAQUE_TABLE[Material.ANCIENT_GATE] = 1;
 BEACON_OPAQUE_TABLE[Material.THICK_ICE] = 1;
 BEACON_OPAQUE_TABLE[Material.CRUMBLING_STONE] = 1;
 
-// Homeworld (壁炉星) 180s loop: Clear Day -> Golden-Orange Dusk -> Deep Starry Night -> Red-Giant Crimson
-const HOMEWORLD_KEYS: readonly AtmoKeyframe[] = [
-  { t: 0, topR: 34, topG: 88, topB: 164, botR: 112, botG: 174, botB: 226, starVis: 0.05, ambDark: 0.0, shR: 10, shG: 16, shB: 32 },
-  { t: 44, topR: 38, topG: 84, topB: 154, botR: 128, botG: 168, botB: 210, starVis: 0.1, ambDark: 0.05, shR: 14, shG: 16, shB: 30 },
-  { t: 68, topR: 46, topG: 34, topB: 76, botR: 214, botG: 112, botB: 58, starVis: 0.42, ambDark: 0.28, shR: 26, shG: 14, shB: 24 },
-  { t: 94, topR: 8, topG: 14, topB: 34, botR: 24, botG: 38, botB: 68, starVis: 0.9, ambDark: 0.56, shR: 7, shG: 12, shB: 28 },
-  { t: 138, topR: 6, topG: 11, topB: 28, botR: 18, botG: 30, botB: 58, starVis: 0.98, ambDark: 0.6, shR: 6, shG: 10, shB: 26 },
-  { t: 162, topR: 48, topG: 16, topB: 30, botR: 146, botG: 46, botB: 34, starVis: 0.65, ambDark: 0.48, shR: 30, shG: 10, shB: 16 },
-  { t: 180, topR: 78, topG: 18, topB: 22, botR: 192, botG: 54, botB: 28, starVis: 0.42, ambDark: 0.42, shR: 36, shG: 10, shB: 12 },
+// Homeworld (壁炉星) 210s loop: Clear Day -> Golden-Orange Dusk -> Deep Starry Night -> Red-Giant Crimson
+const HOMEWORLD_KEYS: readonly AtmoKey[] = [
+  [0, 34, 88, 164, 112, 174, 226, 0.05, 0.0, 10, 16, 32],
+  [44, 38, 84, 154, 128, 168, 210, 0.1, 0.05, 14, 16, 30],
+  [68, 46, 34, 76, 214, 112, 58, 0.42, 0.28, 26, 14, 24],
+  [94, 8, 14, 34, 24, 38, 68, 0.9, 0.56, 7, 12, 28],
+  [168, 6, 11, 28, 18, 30, 58, 0.98, 0.6, 6, 10, 26],
+  [192, 48, 16, 30, 146, 46, 34, 0.65, 0.48, 30, 10, 16],
+  [210, 78, 18, 22, 192, 54, 28, 0.42, 0.42, 36, 10, 12],
 ];
 
-// Hourglass (沙漏星) 180s loop: Scorching Golden Day -> Copper Sunset -> Cool Blue Sand-Sea Night -> Crimson Afterglow
-const HOURGLASS_KEYS: readonly AtmoKeyframe[] = [
-  { t: 0, topR: 82, topG: 58, topB: 38, botR: 218, botG: 168, botB: 92, starVis: 0.07, ambDark: 0.02, shR: 22, shG: 16, shB: 14 },
-  { t: 54, topR: 94, topG: 62, topB: 34, botR: 228, botG: 170, botB: 84, starVis: 0.1, ambDark: 0.05, shR: 24, shG: 16, shB: 14 },
-  { t: 74, topR: 38, topG: 30, topB: 62, botR: 178, botG: 90, botB: 50, starVis: 0.48, ambDark: 0.32, shR: 24, shG: 16, shB: 26 },
-  { t: 98, topR: 7, topG: 16, topB: 38, botR: 22, botG: 46, botB: 86, starVis: 0.96, ambDark: 0.58, shR: 6, shG: 16, shB: 36 },
-  { t: 142, topR: 6, topG: 14, topB: 34, botR: 20, botG: 42, botB: 80, starVis: 0.98, ambDark: 0.58, shR: 6, shG: 15, shB: 34 },
-  { t: 164, topR: 50, topG: 18, topB: 26, botR: 148, botG: 50, botB: 32, starVis: 0.62, ambDark: 0.48, shR: 30, shG: 12, shB: 14 },
-  { t: 180, topR: 74, topG: 18, topB: 22, botR: 184, botG: 56, botB: 30, starVis: 0.44, ambDark: 0.42, shR: 36, shG: 12, shB: 14 },
+// Hourglass (沙漏星) 210s loop: Scorching Golden Day -> Copper Sunset -> Cool Blue Sand-Sea Night -> Crimson Afterglow
+const HOURGLASS_KEYS: readonly AtmoKey[] = [
+  [0, 82, 58, 38, 218, 168, 92, 0.07, 0.02, 22, 16, 14],
+  [54, 94, 62, 34, 228, 170, 84, 0.1, 0.05, 24, 16, 14],
+  [74, 38, 30, 62, 178, 90, 50, 0.48, 0.32, 24, 16, 26],
+  [98, 7, 16, 38, 22, 46, 86, 0.96, 0.58, 6, 16, 36],
+  [172, 6, 14, 34, 20, 42, 80, 0.98, 0.58, 6, 15, 34],
+  [194, 50, 18, 26, 148, 50, 32, 0.62, 0.48, 30, 12, 14],
+  [210, 74, 18, 22, 184, 56, 30, 0.44, 0.42, 36, 12, 14],
 ];
 
 function smoothstep01(x: number): number {
@@ -149,78 +138,46 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function sampleKeyframes(out: SkyAtmosphereState, keys: readonly AtmoKeyframe[], elapsed: number): void {
-  const lastIdx = keys.length - 1;
-  if (elapsed <= keys[0].t) {
-    const k = keys[0];
-    out.skyTopR = k.topR;
-    out.skyTopG = k.topG;
-    out.skyTopB = k.topB;
-    out.skyBotR = k.botR;
-    out.skyBotG = k.botG;
-    out.skyBotB = k.botB;
-    out.starVisibility = k.starVis;
-    out.ambientDarkness = k.ambDark;
-    out.ambientShadowR = k.shR;
-    out.ambientShadowG = k.shG;
-    out.ambientShadowB = k.shB;
-    return;
-  }
-  if (elapsed >= keys[lastIdx].t) {
-    const k = keys[lastIdx];
-    out.skyTopR = k.topR;
-    out.skyTopG = k.topG;
-    out.skyTopB = k.topB;
-    out.skyBotR = k.botR;
-    out.skyBotG = k.botG;
-    out.skyBotB = k.botB;
-    out.starVisibility = k.starVis;
-    out.ambientDarkness = k.ambDark;
-    out.ambientShadowR = k.shR;
-    out.ambientShadowG = k.shG;
-    out.ambientShadowB = k.shB;
-    return;
-  }
-
-  for (let i = 0; i < lastIdx; i++) {
-    const a = keys[i];
-    const b = keys[i + 1];
-    if (elapsed >= a.t && elapsed <= b.t) {
-      const s = smoothstep01((elapsed - a.t) / Math.max(0.001, b.t - a.t));
-      out.skyTopR = lerp(a.topR, b.topR, s);
-      out.skyTopG = lerp(a.topG, b.topG, s);
-      out.skyTopB = lerp(a.topB, b.topB, s);
-      out.skyBotR = lerp(a.botR, b.botR, s);
-      out.skyBotG = lerp(a.botG, b.botG, s);
-      out.skyBotB = lerp(a.botB, b.botB, s);
-      out.starVisibility = lerp(a.starVis, b.starVis, s);
-      out.ambientDarkness = lerp(a.ambDark, b.ambDark, s);
-      out.ambientShadowR = lerp(a.shR, b.shR, s);
-      out.ambientShadowG = lerp(a.shG, b.shG, s);
-      out.ambientShadowB = lerp(a.shB, b.shB, s);
-      return;
+function sampleKeyframes(out: SkyAtmosphereState, keys: readonly AtmoKey[], elapsed: number): void {
+  const last = keys.length - 1;
+  let a = keys[0];
+  let b = a;
+  let s = 0;
+  if (elapsed >= keys[last][0]) {
+    a = b = keys[last];
+  } else if (elapsed > a[0]) {
+    for (let i = 0; i < last; i++) {
+      if (elapsed <= keys[i + 1][0]) {
+        a = keys[i];
+        b = keys[i + 1];
+        s = smoothstep01((elapsed - a[0]) / Math.max(0.001, b[0] - a[0]));
+        break;
+      }
     }
   }
+  out.skyTopR = lerp(a[1], b[1], s);
+  out.skyTopG = lerp(a[2], b[2], s);
+  out.skyTopB = lerp(a[3], b[3], s);
+  out.skyBotR = lerp(a[4], b[4], s);
+  out.skyBotG = lerp(a[5], b[5], s);
+  out.skyBotB = lerp(a[6], b[6], s);
+  out.starVisibility = lerp(a[7], b[7], s);
+  out.ambientDarkness = lerp(a[8], b[8], s);
+  out.ambientShadowR = lerp(a[9], b[9], s);
+  out.ambientShadowG = lerp(a[10], b[10], s);
+  out.ambientShadowB = lerp(a[11], b[11], s);
 }
 
+const HOMEWORLD_PRELUDE_KEYS: readonly AtmoKey[] = [[0, 38, 94, 170, 120, 182, 232, 0.05, 0.0, 10, 16, 32]];
+
 export function createDefaultAtmosphere(): SkyAtmosphereState {
-  return {
-    skyTopR: 34,
-    skyTopG: 88,
-    skyTopB: 164,
-    skyBotR: 112,
-    skyBotG: 174,
-    skyBotB: 226,
-    starVisibility: 0.05,
-    ambientDarkness: 0,
-    caveMaxDarkness: 0.92,
-    ambientShadowR: 10,
-    ambientShadowG: 16,
-    ambientShadowB: 32,
-    caveShadowR: 5,
-    caveShadowG: 8,
-    caveShadowB: 18,
+  const out: SkyAtmosphereState = {
+    skyTopR: 34, skyTopG: 88, skyTopB: 164, skyBotR: 112, skyBotG: 174, skyBotB: 226,
+    starVisibility: 0.05, ambientDarkness: 0, caveMaxDarkness: 0.92,
+    ambientShadowR: 10, ambientShadowG: 16, ambientShadowB: 32,
+    caveShadowR: 5, caveShadowG: 8, caveShadowB: 18,
   };
+  return out;
 }
 
 /**
@@ -240,18 +197,7 @@ export function computePlanetAtmosphere(
     out.caveShadowG = 8;
     out.caveShadowB = 18;
     if (loopPhase === 'PRELUDE') {
-      // Bright, clear morning/daytime during tutorial prelude
-      out.skyTopR = 38;
-      out.skyTopG = 94;
-      out.skyTopB = 170;
-      out.skyBotR = 120;
-      out.skyBotG = 182;
-      out.skyBotB = 232;
-      out.starVisibility = 0.05;
-      out.ambientDarkness = 0.0;
-      out.ambientShadowR = 10;
-      out.ambientShadowG = 16;
-      out.ambientShadowB = 32;
+      sampleKeyframes(out, HOMEWORLD_PRELUDE_KEYS, 0);
       return out;
     }
     sampleKeyframes(out, HOMEWORLD_KEYS, loopElapsed);
@@ -272,7 +218,7 @@ export function computePlanetAtmosphere(
     out.caveShadowR = 7;
     out.caveShadowG = 4;
     out.caveShadowB = 16;
-    const redT = loopPhase === 'ACTIVE' && loopElapsed > 144 ? smoothstep01((loopElapsed - 144) / 36) : 0;
+    const redT = loopPhase === 'ACTIVE' && loopElapsed > 174 ? smoothstep01((loopElapsed - 174) / 36) : 0;
     const tidalT = loopPhase === 'ACTIVE' && loopElapsed >= 105 ? 0.25 : 0;
     out.skyTopR = lerp(8, 54, redT);
     out.skyTopG = lerp(5, 14, redT);
@@ -317,9 +263,9 @@ export function computePlanetAtmosphere(
   let shG = lerp(12, 22, solar);
   let shB = lerp(28, 34, solar);
 
-  // Red-giant crimson glow in the final 32s of the loop
-  if (loopPhase === 'ACTIVE' && loopElapsed > 148) {
-    const redT = smoothstep01((loopElapsed - 148) / 32);
+  // Red-giant crimson glow in the final 32s of the 210s loop
+  if (loopPhase === 'ACTIVE' && loopElapsed > 178) {
+    const redT = smoothstep01((loopElapsed - 178) / 32);
     topR = lerp(topR, 68, redT);
     topG = lerp(topG, 18, redT);
     topB = lerp(topB, 26, redT);
@@ -428,6 +374,9 @@ export class PlanetLightingSystem {
   private readonly glowSprites: Record<Exclude<LightTintKind, 'none'>, HTMLCanvasElement>;
   private readonly lights: LightEntry[];
   private lightCount = 0;
+  private frameGrid!: CellularGrid;
+  private frameCamX = 0;
+  private frameCamY = 0;
 
   constructor(offW: number, offH: number, initialGridWidth = 720) {
     this.offW = offW;
@@ -844,6 +793,9 @@ export class PlanetLightingSystem {
     // 3. Collect all point lights into fixed pool (zero allocations)
     this.lightCount = 0;
     this.beaconVisValid = false;
+    this.frameGrid = grid;
+    this.frameCamX = baseCamX;
+    this.frameCamY = baseCamY;
     this.collectSceneLights(grid, meta, baseCamX, baseCamY, animTick, dyn);
     this.collectLavaAndFireLights(grid, meta, baseCamX, baseCamY, animTick);
 
@@ -857,33 +809,48 @@ export class PlanetLightingSystem {
       for (let i = 0; i < this.lightCount; i++) {
         const lt = this.lights[i];
         if (lt.cutoutAlpha <= 0.005 || lt.radius <= 0.5) continue;
-        const needClip = lt.clipBeaconVis && this.beaconVisValid;
-        if (needClip && !clipped) {
-          lctx.save();
-          lctx.beginPath();
-          lctx.moveTo(this.beaconPolySx[0], this.beaconPolySy[0]);
-          for (let k = 1; k < BEACON_VIS_RAYS; k++) {
-            lctx.lineTo(this.beaconPolySx[k], this.beaconPolySy[k]);
-          }
-          lctx.closePath();
-          lctx.clip();
-          clipped = true;
-        } else if (!needClip && clipped) {
-          lctx.restore();
-          lctx.globalCompositeOperation = 'destination-out';
-          lctx.imageSmoothingEnabled = true;
-          clipped = false;
-        }
+        clipped = this.syncBeaconClip(lctx, clipped, lt.clipBeaconVis && this.beaconVisValid, 'destination-out', 0, 0, 1, 0, 0);
         lctx.globalAlpha = lt.cutoutAlpha;
         const r = lt.radius;
         lctx.drawImage(sprite, lt.sx - r, lt.sy - r, r * 2, r * 2);
       }
-      if (clipped) {
-        lctx.restore();
-      }
+      if (clipped) lctx.restore();
       lctx.globalCompositeOperation = 'source-over';
       lctx.globalAlpha = 1;
     }
+  }
+
+  private syncBeaconClip(
+    ctx: CanvasRenderingContext2D,
+    clipped: boolean,
+    needClip: boolean,
+    op: GlobalCompositeOperation,
+    ox: number,
+    oy: number,
+    scale: number,
+    fx: number,
+    fy: number
+  ): boolean {
+    if (needClip && !clipped) {
+      ctx.save();
+      ctx.beginPath();
+      for (let k = 0; k < BEACON_VIS_RAYS; k++) {
+        const px = ox + (this.beaconPolySx[k] - fx) * scale;
+        const py = oy + (this.beaconPolySy[k] - fy) * scale;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.clip();
+      return true;
+    }
+    if (!needClip && clipped) {
+      ctx.restore();
+      ctx.globalCompositeOperation = op;
+      ctx.imageSmoothingEnabled = true;
+      return false;
+    }
+    return clipped;
   }
 
   /**
@@ -918,7 +885,6 @@ export class PlanetLightingSystem {
     );
 
     // 2. Subtle additive color-temperature halos (`lighter`) using pre-rendered sprites
-    // Clip Scout Beacon color halos to the exact sub-pixel transformed 2D visibility polygon
     if (this.lightCount > 0) {
       ctx.globalCompositeOperation = 'lighter';
       const sprites = this.glowSprites;
@@ -926,38 +892,14 @@ export class PlanetLightingSystem {
       for (let i = 0; i < this.lightCount; i++) {
         const lt = this.lights[i];
         if (lt.tint === 'none' || lt.tintAlpha <= 0.005) continue;
-        const needClip = lt.clipBeaconVis && this.beaconVisValid;
-        if (needClip && !clipped) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(
-            offsetX + (this.beaconPolySx[0] - fracX) * scale,
-            offsetY + (this.beaconPolySy[0] - fracY) * scale
-          );
-          for (let k = 1; k < BEACON_VIS_RAYS; k++) {
-            ctx.lineTo(
-              offsetX + (this.beaconPolySx[k] - fracX) * scale,
-              offsetY + (this.beaconPolySy[k] - fracY) * scale
-            );
-          }
-          ctx.closePath();
-          ctx.clip();
-          clipped = true;
-        } else if (!needClip && clipped) {
-          ctx.restore();
-          ctx.globalCompositeOperation = 'lighter';
-          ctx.imageSmoothingEnabled = true;
-          clipped = false;
-        }
+        clipped = this.syncBeaconClip(ctx, clipped, lt.clipBeaconVis && this.beaconVisValid, 'lighter', offsetX, offsetY, scale, fracX, fracY);
         const r = lt.radius * lt.tintScale * scale;
         const cx = offsetX + (lt.sx - fracX) * scale;
         const cy = offsetY + (lt.sy - fracY) * scale;
         ctx.globalAlpha = lt.tintAlpha;
         ctx.drawImage(sprites[lt.tint], cx - r, cy - r, r * 2, r * 2);
       }
-      if (clipped) {
-        ctx.restore();
-      }
+      if (clipped) ctx.restore();
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
     }
@@ -978,9 +920,6 @@ export class PlanetLightingSystem {
   }
 
   private pushWorldLight(
-    grid: CellularGrid,
-    baseCamX: number,
-    baseCamY: number,
     wx: number,
     wy: number,
     radius: number,
@@ -994,8 +933,8 @@ export class PlanetLightingSystem {
     if (this.lightCount >= MAX_LIGHTS) return;
     const offW = this.offW;
     const offH = this.offH;
-    const sx = offW * 0.5 + grid.shortestDeltaX(baseCamX + offW * 0.5, wx);
-    const sy = wy - baseCamY;
+    const sx = offW * 0.5 + this.frameGrid.shortestDeltaX(this.frameCamX + offW * 0.5, wx);
+    const sy = wy - this.frameCamY;
     if (sx + radius < 0 || sx - radius > offW || sy + radius < 0 || sy - radius > offH) {
       return;
     }
@@ -1027,79 +966,35 @@ export class PlanetLightingSystem {
     dyn: DynamicLightContext
   ): void {
     // 1. Astronaut tight close-range anti-softlock micro-glow (just ~1 body length for footing)
-    this.pushWorldLight(
-      grid,
-      baseCamX,
-      baseCamY,
-      dyn.astroX + dyn.astroFacing * 1.2,
-      dyn.astroY - 8,
-      15,
-      0.68,
-      'white',
-      0.1,
-      0.68
-    );
+    this.pushWorldLight(dyn.astroX + dyn.astroFacing * 1.2, dyn.astroY - 8, 15, 0.68, 'white', 0.1, 0.68);
 
     // 2. Jetpack thrust warm exhaust glow (short local glow)
     if (dyn.astroJetpacking) {
       const jetFlicker = Math.sin(animTick * 0.55) * 1.8;
-      this.pushWorldLight(
-        grid,
-        baseCamX,
-        baseCamY,
-        dyn.astroX - dyn.astroFacing * 3.5,
-        dyn.astroY - 2,
-        18 + jetFlicker,
-        0.58,
-        'warm',
-        0.2,
-        0.8,
-        true
-      );
+      this.pushWorldLight(dyn.astroX - dyn.astroFacing * 3.5, dyn.astroY - 2, 18 + jetFlicker, 0.58, 'warm', 0.2, 0.8, true);
     }
 
     // 3. Scout Beacon primary portable floodlight (full power r=70 even while flying as an abyss flare!)
     if (dyn.beaconActive && dyn.beaconOnPlanet) {
       if (dyn.beaconState === 'buried') {
-        const blink = (animTick & 24) < 12;
-        if (blink) {
-          this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 10, 0.3, 'red', 0.24, 0.85, true);
+        if ((animTick & 24) < 12) {
+          this.pushWorldLight(dyn.beaconX, dyn.beaconY, 10, 0.3, 'red', 0.24, 0.85, true);
         }
       } else {
         const breath = (0.5 + 0.5 * Math.sin(animTick * 0.07)) * 2.5;
         const beaconR = BEACON_STRONG_LIGHT_RADIUS + breath;
-        this.beaconVisValid = this.computeBeaconVisibility(
-          grid,
-          baseCamX,
-          baseCamY,
-          dyn.beaconX,
-          dyn.beaconY,
-          beaconR
-        );
+        this.beaconVisValid = this.computeBeaconVisibility(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, beaconR);
         const clip = this.beaconVisValid;
-        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, beaconR, 1.0, 'cyan', 0.22, 0.9, true, clip);
-        // Clear luminous warm-white core for crisp cave visibility
-        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 36 + breath * 0.4, 1.0, 'white', 0.18, 0.78, true, clip);
-        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 18, 0.9, 'warm', 0.1, 0.72, true, clip);
+        this.pushWorldLight(dyn.beaconX, dyn.beaconY, beaconR, 1.0, 'cyan', 0.22, 0.9, true, clip);
+        this.pushWorldLight(dyn.beaconX, dyn.beaconY, 36 + breath * 0.4, 1.0, 'white', 0.18, 0.78, true, clip);
+        this.pushWorldLight(dyn.beaconX, dyn.beaconY, 18, 0.9, 'warm', 0.1, 0.72, true, clip);
       }
     }
 
     // 5. Campfire (warm flickering orange hearth)
     if (meta.campfireX !== undefined && meta.campfireY !== undefined) {
       const cfFlick = Math.sin(animTick * 0.19) * 3 + Math.sin(animTick * 0.43) * 1.8;
-      this.pushWorldLight(
-        grid,
-        baseCamX,
-        baseCamY,
-        meta.campfireX,
-        meta.campfireY - 4,
-        62 + cfFlick,
-        1.0,
-        'warm',
-        0.32,
-        0.92,
-        true
-      );
+      this.pushWorldLight(meta.campfireX, meta.campfireY - 4, 62 + cfFlick, 1.0, 'warm', 0.32, 0.92, true);
     }
 
     // 6. Trail Lanterns (Homeworld extras.lanterns)
@@ -1107,70 +1002,21 @@ export class PlanetLightingSystem {
     if (lanterns && lanterns.length > 0) {
       for (let i = 0; i < lanterns.length; i++) {
         const lamp = lanterns[i];
-        const flick = Math.sin(animTick * 0.15 + lamp.x * 0.37) * 2;
-        this.pushWorldLight(
-          grid,
-          baseCamX,
-          baseCamY,
-          lamp.x + 3,
-          lamp.y - 9,
-          36 + flick,
-          0.86,
-          'warm',
-          0.22,
-          0.85
-        );
+        this.pushWorldLight(lamp.x + 3, lamp.y - 9, 36 + Math.sin(animTick * 0.15 + lamp.x * 0.37) * 2, 0.86, 'warm', 0.22, 0.85);
       }
     }
 
     // 7. Parked Spaceship cabin & landing deck glow
-    this.pushWorldLight(
-      grid,
-      baseCamX,
-      baseCamY,
-      meta.shipX,
-      meta.shipY - 15,
-      50,
-      0.92,
-      'cyan',
-      0.18,
-      0.85
-    );
-    const shipBlink = (animTick & 24) < 12;
-    if (shipBlink) {
-      this.pushWorldLight(
-        grid,
-        baseCamX,
-        baseCamY,
-        meta.shipX,
-        meta.shipY - 34,
-        16,
-        0.5,
-        dyn.shipUnlocked ? 'cyan' : 'red',
-        0.22,
-        0.8,
-        true
-      );
+    this.pushWorldLight(meta.shipX, meta.shipY - 15, 50, 0.92, 'cyan', 0.18, 0.85);
+    if ((animTick & 24) < 12) {
+      this.pushWorldLight(meta.shipX, meta.shipY - 34, 16, 0.5, dyn.shipUnlocked ? 'cyan' : 'red', 0.22, 0.8, true);
     }
 
     // 8. Underground Ancient Oxygen Crystals / Vents (softly narrowed r=22 beacon)
     const vents = meta.oxygenVents;
     for (let i = 0; i < vents.length; i++) {
       const vent = vents[i];
-      const pulse = Math.sin(animTick * 0.09 + vent.x * 0.13) * 1.2;
-      this.pushWorldLight(
-        grid,
-        baseCamX,
-        baseCamY,
-        vent.x,
-        vent.y - 5,
-        22 + pulse,
-        0.78,
-        'cyan',
-        0.18,
-        0.8,
-        true
-      );
+      this.pushWorldLight(vent.x, vent.y - 5, 22 + Math.sin(animTick * 0.09 + vent.x * 0.13) * 1.2, 0.78, 'cyan', 0.18, 0.8, true);
     }
 
     // 9. Key Ancient Interactables (restrained landmarks so indoor/underground clues stay findable)
@@ -1178,21 +1024,14 @@ export class PlanetLightingSystem {
     for (let i = 0; i < interactables.length; i++) {
       const item = interactables[i];
       switch (item.kind) {
-        case 'campfire':
-        case 'ship':
-        case 'npc_ela':
-          break;
         case 'memory_statue': {
+          if ((dyn.relicMask & 1) !== 0) break;
           const active = dyn.statueLinked || dyn.memoryPulse > 0;
           const pulseBoost = dyn.memoryPulse > 0 ? Math.sin((1 - dyn.memoryPulse / 2.4) * Math.PI) * 32 : 0;
-          const r = (active ? 36 : 26) + pulseBoost + Math.sin(animTick * 0.1) * 2;
           this.pushWorldLight(
-            grid,
-            baseCamX,
-            baseCamY,
             item.x,
             item.y - 14,
-            r,
+            (active ? 36 : 26) + pulseBoost + Math.sin(animTick * 0.1) * 2,
             active ? 0.96 : 0.78,
             active ? 'cyan' : 'violet',
             active ? 0.28 : 0.22,
@@ -1202,110 +1041,55 @@ export class PlanetLightingSystem {
           break;
         }
         case 'code_terminal':
-          this.pushWorldLight(grid, baseCamX, baseCamY, item.x, item.y - 10, 28, 0.84, 'gold', 0.2, 0.82);
+          this.pushWorldLight(item.x, item.y - 10, 28, 0.84, 'gold', 0.2, 0.82);
           break;
-        case 'echo_core_console': {
-          const pulse = Math.sin(animTick * 0.09) * 3.5;
-          this.pushWorldLight(grid, baseCamX, baseCamY, item.x, item.y - 16, 48 + pulse, 0.96, 'gold', 0.28, 0.9, true);
+        case 'echo_core_console':
+          this.pushWorldLight(item.x, item.y - 16, 48 + Math.sin(animTick * 0.09) * 3.5, 0.96, 'gold', 0.28, 0.9, true);
+          break;
+        case 'homeworld_freq':
+        case 'hg_freq_stele':
+        case 'comet_freq_stele':
+        case 'hollow_freq_stele': {
+          const isHw = item.kind === 'homeworld_freq';
+          const isHol = item.kind === 'hollow_freq_stele';
+          const tint: LightTintKind = isHw
+            ? 'warm'
+            : item.kind === 'hg_freq_stele'
+              ? 'gold'
+              : isHol
+                ? 'violet'
+                : 'cyan';
+          this.pushWorldLight(
+            item.x,
+            item.y - 10,
+            (isHw ? 32 : 34) + Math.sin(animTick * 0.12) * 2,
+            isHw ? 0.88 : 0.9,
+            tint,
+            isHol ? 0.28 : 0.26,
+            isHol ? 0.86 : 0.85,
+            true
+          );
           break;
         }
-        case 'homeworld_freq':
-          this.pushWorldLight(
-            grid,
-            baseCamX,
-            baseCamY,
-            item.x,
-            item.y - 10,
-            32 + Math.sin(animTick * 0.12) * 2,
-            0.88,
-            'warm',
-            0.26,
-            0.85,
-            true
-          );
+        case 'relic_sand_prism':
+          if ((dyn.relicMask & 2) === 0) {
+            this.pushWorldLight(item.x, item.y - 12, 26, 0.85, 'gold', 0.28, 0.85, true);
+          }
           break;
-        case 'hg_freq_stele':
-          this.pushWorldLight(
-            grid,
-            baseCamX,
-            baseCamY,
-            item.x,
-            item.y - 10,
-            34 + Math.sin(animTick * 0.12) * 2,
-            0.9,
-            'gold',
-            0.26,
-            0.85,
-            true
-          );
-          break;
-        case 'comet_freq_stele':
-          this.pushWorldLight(
-            grid,
-            baseCamX,
-            baseCamY,
-            item.x,
-            item.y - 10,
-            34 + Math.sin(animTick * 0.12) * 2,
-            0.9,
-            'cyan',
-            0.26,
-            0.85,
-            true
-          );
-          break;
-        case 'hollow_freq_stele':
-          this.pushWorldLight(
-            grid,
-            baseCamX,
-            baseCamY,
-            item.x,
-            item.y - 10,
-            34 + Math.sin(animTick * 0.12) * 2,
-            0.9,
-            'violet',
-            0.28,
-            0.86,
-            true
-          );
+        case 'relic_singularity_core':
+          if ((dyn.relicMask & 4) === 0) {
+            this.pushWorldLight(item.x, item.y - 12, 26, 0.85, 'violet', 0.28, 0.85, true);
+          }
           break;
         case 'hw_hollow_tablet':
         case 'hg_hollow_seal':
         case 'comet_hollow_archive':
-          // Hidden in total darkness until revealed by strong Scout Beacon or direct skylight
           if (this.isStrongLit(grid, item.x, item.y - 9)) {
-            this.pushWorldLight(
-              grid,
-              baseCamX,
-              baseCamY,
-              item.x,
-              item.y - 9,
-              22 + Math.sin(animTick * 0.11) * 1.5,
-              0.72,
-              'violet',
-              0.22,
-              0.82,
-              true
-            );
+            this.pushWorldLight(item.x, item.y - 9, 22 + Math.sin(animTick * 0.11) * 1.5, 0.72, 'violet', 0.22, 0.82, true);
           }
           break;
         case 'hw_sunwell_stele':
-          this.pushWorldLight(
-            grid,
-            baseCamX,
-            baseCamY,
-            item.x,
-            item.y - 9,
-            18 + Math.sin(animTick * 0.1) * 1.5,
-            0.55,
-            'gold',
-            0.18,
-            0.8,
-            true
-          );
-          break;
-        default:
-          // Ordinary underground steles emit no large halo; rely on Scout Beacon or surface light
+          this.pushWorldLight(item.x, item.y - 9, 18 + Math.sin(animTick * 0.1) * 1.5, 0.55, 'gold', 0.18, 0.8, true);
           break;
       }
     }
@@ -1316,42 +1100,18 @@ export class PlanetLightingSystem {
         const s = meta.sensors[i];
         if (s.id === 'obs_sand_lamp' && (s.active || s.ratio > 0.15)) {
           const power = s.active ? 1 : s.ratio * 0.6;
-          this.pushWorldLight(
-            grid,
-            baseCamX,
-            baseCamY,
-            445,
-            98,
-            (s.active ? 38 : 22) + Math.sin(animTick * 0.12) * 2,
-            0.9 * power,
-            'gold',
-            0.26 * power,
-            0.9,
-            true
-          );
+          this.pushWorldLight(445, 98, (s.active ? 38 : 22) + Math.sin(animTick * 0.12) * 2, 0.9 * power, 'gold', 0.26 * power, 0.9, true);
           break;
         }
       }
     } else if (meta.planetId === 'comet') {
       const isHot = dyn.loopElapsed >= 65 && dyn.loopElapsed <= 125;
-      this.pushWorldLight(
-        grid,
-        baseCamX,
-        baseCamY,
-        236,
-        82,
-        20,
-        0.65,
-        isHot ? 'warm' : 'cyan',
-        0.18,
-        0.8
-      );
+      this.pushWorldLight(236, 82, 20, 0.65, isHot ? 'warm' : 'cyan', 0.18, 0.8);
     } else if (meta.planetId === 'hourglass' && dyn.loopElapsed >= 112) {
-      this.pushWorldLight(grid, baseCamX, baseCamY, 595, 58, 24, 0.68, 'gold', 0.18, 0.82);
+      this.pushWorldLight(595, 58, 24, 0.68, 'gold', 0.18, 0.82);
     } else if (meta.planetId === 'hollow') {
-      const pulse = Math.sin(animTick * 0.1) * 3;
-      this.pushWorldLight(grid, baseCamX, baseCamY, 320, 230, 44 + pulse, 0.84, 'violet', 0.28, 0.92, true);
-      this.pushWorldLight(grid, baseCamX, baseCamY, 320, 192, 34, 0.62, 'violet', 0.18, 0.85, true);
+      this.pushWorldLight(320, 230, 44 + Math.sin(animTick * 0.1) * 3, 0.84, 'violet', 0.28, 0.92, true);
+      this.pushWorldLight(320, 192, 34, 0.62, 'violet', 0.18, 0.85, true);
     }
 
     // 11. Activated / charging Ancient Sensors, Energy Conduits & Light Gates
@@ -1364,8 +1124,7 @@ export class PlanetLightingSystem {
 
       if (!s.active && s.ratio <= 0.08) {
         if (kind === 'light') {
-          // Tiny idle starlight-amber prism eye glint so players can spot optical sensors in dark caverns
-          this.pushWorldLight(grid, baseCamX, baseCamY, cx, cy, 10, 0.28, 'gold', 0.14, 0.85, true);
+          this.pushWorldLight(cx, cy, 10, 0.28, 'gold', 0.14, 0.85, true);
         }
         continue;
       }
@@ -1382,11 +1141,7 @@ export class PlanetLightingSystem {
                 : 'gold';
       const power = s.active ? 1 : 0.45 + s.ratio * 0.45;
 
-      // Basin / prism eye glow (restrained when merely charging; clearer once activated)
       this.pushWorldLight(
-        grid,
-        baseCamX,
-        baseCamY,
         cx,
         cy,
         s.active ? (kind === 'light' ? 28 : 26) : 16,
@@ -1397,15 +1152,9 @@ export class PlanetLightingSystem {
         s.active
       );
 
-      // 5-bar gauge glow
-      const gx = s.gaugeX ?? s.x - 5;
-      const gy = (s.gaugeY ?? s.y + s.h) - 8;
       this.pushWorldLight(
-        grid,
-        baseCamX,
-        baseCamY,
-        gx,
-        gy,
+        s.gaugeX ?? s.x - 5,
+        (s.gaugeY ?? s.y + s.h) - 8,
         s.active ? 15 : 10,
         (s.active ? 0.6 : 0.45) * power,
         tint,
@@ -1413,38 +1162,31 @@ export class PlanetLightingSystem {
         0.78
       );
 
-      // Conduit traveling pulse bead + activated conduit nodes
       const pts = s.conduitPoints;
       if (pts && pts.length >= 2) {
         const segCount = pts.length - 1;
-        const speed = s.active ? 0.035 : 0.016;
-        const tTotal = ((animTick * speed) % 1) * segCount;
+        const tTotal = ((animTick * (s.active ? 0.035 : 0.016)) % 1) * segCount;
         const segIdx = Math.min(segCount - 1, Math.floor(tTotal));
         const segT = tTotal - segIdx;
         const p0 = pts[segIdx];
         const p1 = pts[segIdx + 1];
-        const dx = shortestWrapDeltaX(p0.x, p1.x, grid.width);
-        const bx = grid.wrapX(p0.x + dx * segT);
+        const bx = grid.wrapX(p0.x + shortestWrapDeltaX(p0.x, p1.x, grid.width) * segT);
         const by = p0.y + (p1.y - p0.y) * segT;
-        this.pushWorldLight(grid, baseCamX, baseCamY, bx, by, s.active ? 16 : 12, 0.65 * power, tint, 0.18 * power, 0.85);
+        this.pushWorldLight(bx, by, s.active ? 16 : 12, 0.65 * power, tint, 0.18 * power, 0.85);
 
         if (s.active) {
-          // Subtle sparse illumination at conduit elbows/endpoints
           for (let pi = 1; pi < pts.length; pi++) {
-            this.pushWorldLight(grid, baseCamX, baseCamY, pts[pi].x, pts[pi].y, 14, 0.45, tint, 0.1, 0.8);
+            this.pushWorldLight(pts[pi].x, pts[pi].y, 14, 0.45, tint, 0.1, 0.8);
           }
         }
       }
     }
 
-    // Ancient Gates (no big halo while unactivated/closed; subtle shimmer once opened)
     const doors = meta.doors;
     for (let i = 0; i < doors.length; i++) {
       const d = doors[i];
       if (!d.open) continue;
-      const dx = d.x + d.w * 0.5;
-      const dy = d.y + d.h * 0.5;
-      this.pushWorldLight(grid, baseCamX, baseCamY, dx, dy, 16, 0.46, 'cyan', 0.12, 0.8);
+      this.pushWorldLight(d.x + d.w * 0.5, d.y + d.h * 0.5, 16, 0.46, 'cyan', 0.12, 0.8);
     }
   }
 
@@ -1524,9 +1266,6 @@ export class PlanetLightingSystem {
         const tintAlpha = isLava ? 0.24 + density * 0.14 : 0.18 + density * 0.1;
 
         this.pushWorldLight(
-          grid,
-          baseCamX,
-          baseCamY,
           avgWx,
           avgWy,
           radius,

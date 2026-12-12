@@ -27,7 +27,9 @@ export type InteractableKind =
   | 'hw_sunwell_stele'
   | 'hollow_surface_stele'
   | 'hollow_obs_stele'
-  | 'hollow_freq_stele';
+  | 'hollow_freq_stele'
+  | 'relic_sand_prism'
+  | 'relic_singularity_core';
 
 export function isHiddenHollowInteractable(kind: InteractableKind): boolean {
   return (
@@ -46,6 +48,14 @@ export interface PlanetInteractable {
   title: string;
 }
 
+export const mkInteract = (
+  kind: InteractableKind,
+  x: number,
+  y: number,
+  radius: number,
+  title: string
+): PlanetInteractable => ({ id: kind, kind, x, y, radius, title });
+
 export interface OxygenVent {
   id: string;
   x: number;
@@ -55,6 +65,15 @@ export interface OxygenVent {
   /** Whether this oxygen crystal is in a safe zone where portable +30s dozing is permitted */
   canDoze?: boolean;
 }
+
+export const mkVent = (
+  id: string,
+  x: number,
+  y: number,
+  radius: number,
+  label: string,
+  canDoze = true
+): OxygenVent => ({ id, x, y, radius, label, canDoze });
 
 export type SensorMediumKind = 'sand' | 'water' | 'steam' | 'light';
 
@@ -106,6 +125,17 @@ export interface GridDoor {
   open: boolean;
 }
 
+export const mkDoor = (
+  id: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  sensorIds: string[],
+  logic: 'AND' | 'OR' = 'AND',
+  manualOnly = false
+): GridDoor => ({ id, x, y, w, h, sensorIds, logic, initialOpen: false, manualOnly, open: false });
+
 export interface AntigravityZone {
   x: number;
   y: number;
@@ -147,6 +177,7 @@ export interface PlanetRenderState {
   shipUnlocked: boolean;
   statueLinked: boolean;
   memoryPulse: number;
+  relicMask: number;
   animTick: number;
   isStrongLit: (wx: number, wy: number) => boolean;
 }

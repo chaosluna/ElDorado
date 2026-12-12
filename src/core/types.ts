@@ -10,6 +10,23 @@ export type ResonanceCode = '▲-04' | '◆-19' | '✦-82' | '●-61';
 
 export type EndingKind = 'triad' | 'tetrad';
 
+export type RelicId = 'memory_core' | 'sand_prism' | 'singularity_core';
+
+export interface RelicMeta {
+  id: RelicId;
+  bit: number;
+  icon: string;
+  name: string;
+  origin: string;
+  cls: string;
+}
+
+export const RELIC_LIST: readonly RelicMeta[] = [
+  { id: 'memory_core', bit: 1, icon: '◈', name: '记忆锚芯', origin: '壁炉星观测站', cls: 'r-mem' },
+  { id: 'sand_prism', bit: 2, icon: '◫', name: '时砂棱芯', origin: '沙漏星上殿', cls: 'r-sand' },
+  { id: 'singularity_core', bit: 4, icon: '◎', name: '奇点星核', origin: '碎空星圣殿', cls: 'r-sing' },
+] as const;
+
 export type ClueId =
   | 'campfire_wake'
   | 'ship_locked'
@@ -82,7 +99,7 @@ export interface TransitionState {
 export type OxygenStatus = 'surface' | 'vent' | 'underground' | 'vacuum' | 'water' | 'space';
 
 export const LAUNCH_CODE = '7319';
-export const LOOP_DURATION_SECONDS = 180;
+export const LOOP_DURATION_SECONDS = 210;
 
 export const TIMELINE_WINDOWS = {
   hourglassMidSec: 55,
@@ -91,6 +108,6 @@ export const TIMELINE_WINDOWS = {
   cometMeltEndSec: 125,
   hollowBridgeCollapseSec: 105,
   hollowDebrisOpenSec: 112,
-  redGiantStartSec: 150,
+  redGiantStartSec: 180,
   durationSec: LOOP_DURATION_SECONDS,
 } as const;

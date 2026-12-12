@@ -1,5 +1,5 @@
 import { PlanetId } from '../planet/planetTypes';
-import { EndingKind, GameMode, TransitionState } from './types';
+import { EndingKind, GameMode, RelicId, TransitionState } from './types';
 import { ShipLog } from './shipLog';
 import { TimeLoopManager } from './timeLoop';
 
@@ -22,6 +22,25 @@ export interface EndingState {
   isFullLog: boolean;
 }
 
+export const DETACHED_REWIND_MSG = '记忆锚芯离位，未能撑过坍缩……时间从旧锚点重新收束';
+
+const RELIC_BITS: Record<RelicId, number> = { memory_core: 1, sand_prism: 2, singularity_core: 4 };
+
+export class LoopInventory {
+  private mask = 0;
+  public has(id: RelicId): boolean { return (this.mask & RELIC_BITS[id]) !== 0; }
+  public add(id: RelicId): boolean {
+    const b = RELIC_BITS[id];
+    if ((this.mask & b) !== 0) return false;
+    this.mask |= b;
+    return true;
+  }
+  public clear(): void { this.mask = 0; }
+  public get bitmask(): number { return this.mask; }
+  public get count(): number { const m = this.mask; return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1); }
+  public get hasAll(): boolean { return this.mask === 7; }
+}
+
 export class GameStateMachine {
   public mode: GameMode = 'PLANET';
   public shipUnlocked = false;
@@ -29,9 +48,11 @@ export class GameStateMachine {
   public supernova: SupernovaState | null = null;
   public ending: EndingState | null = null;
   public memoryPulseTimer = 0;
+  public lastResetHadDetachedAnchor = false;
 
   public readonly log: ShipLog;
   public readonly loop: TimeLoopManager;
+  public readonly inventory = new LoopInventory();
 
   private onWorldReset: () => void;
   private onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId, whiteHole?: boolean) => void;
@@ -79,11 +100,12 @@ export class GameStateMachine {
           (!this.transition.swapped && this.transition.from === 'SPACE')))
         ? 'SPACE'
         : 'PLANET';
+    const finalReason = this.inventory.has('memory_core') ? DETACHED_REWIND_MSG : reason;
     this.transition = null;
     this.supernova = {
       progress: 0,
       duration: 2.6,
-      reason,
+      reason: finalReason,
       originMode,
       resetDone: false,
     };
@@ -116,6 +138,8 @@ export class GameStateMachine {
     this.transition = null;
     this.mode = 'PLANET';
     this.shipUnlocked = this.log.launchCodeKnown || this.log.shipUnlocked;
+    this.lastResetHadDetachedAnchor = false;
+    this.inventory.clear();
     this.loop.reset(this.log.hasLinkedStatue);
     this.onWorldReset();
   }
@@ -183,6 +207,8 @@ export class GameStateMachine {
   }
 
   private performLoopReset(): void {
+    this.lastResetHadDetachedAnchor = this.inventory.has('memory_core');
+    this.inventory.clear();
     this.log.incrementLoop();
     // Once the launch code is recorded or ship was unlocked, subsequent loops allow direct boarding!
     this.shipUnlocked = this.log.launchCodeKnown || this.log.shipUnlocked;
@@ -210,6 +236,8 @@ export class GameStateMachine {
     this.ending = null;
     this.mode = 'PLANET';
     this.shipUnlocked = false;
+    this.lastResetHadDetachedAnchor = false;
+    this.inventory.clear();
     this.loop.reset(false);
     this.onWorldReset();
   }

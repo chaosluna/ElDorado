@@ -2,12 +2,12 @@ import { CellularGrid, DEFAULT_PLANET_THEME } from './cellularGrid';
 import { Material } from './materials';
 import { drawHollowStele, drawRadialGlow, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
 import {
-  GridDoor,
-  OxygenVent,
+  mkDoor,
+  mkInteract,
+  mkVent,
   PixelSensorRegion,
   PlanetDefinition,
   PlanetInstanceMeta,
-  PlanetInteractable,
   PlanetRenderState,
   WorldToScreenFn,
 } from './planetTypes';
@@ -70,39 +70,11 @@ function fillCircle(
 function createHomeworldMeta(): PlanetInstanceMeta {
   const surfaceY = computeSurfaceY(HOMEWORLD_W);
 
-  const oxygenVents: OxygenVent[] = [
-    {
-      id: 'vent_shaft',
-      x: 368,
-      y: 172,
-      radius: 24,
-      label: '古代通风口 · 斜井阶台',
-      canDoze: true,
-    },
-    {
-      id: 'vent_cavern',
-      x: 346,
-      y: 217,
-      radius: 24,
-      label: '古代补氧晶簇 · 地热腔',
-      canDoze: true,
-    },
-    {
-      id: 'vent_hydro_vault',
-      x: 382,
-      y: 217,
-      radius: 22,
-      label: '古代补氧晶簇 · 沉沙密室',
-      canDoze: true,
-    },
-    {
-      id: 'vent_hw_sunwell',
-      x: 610,
-      y: 209,
-      radius: 22,
-      label: '古代补氧晶簇 · 日晷密室',
-      canDoze: true,
-    },
+  const oxygenVents = [
+    mkVent('vent_shaft', 368, 172, 24, '古代通风口 · 斜井阶台'),
+    mkVent('vent_cavern', 346, 217, 24, '古代补氧晶簇 · 地热腔'),
+    mkVent('vent_hydro_vault', 382, 217, 22, '古代补氧晶簇 · 沉沙密室'),
+    mkVent('vent_hw_sunwell', 610, 209, 22, '古代补氧晶簇 · 日晷密室'),
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -179,132 +151,24 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     },
   ];
 
-  const doors: GridDoor[] = [
-    {
-      id: 'obs_east_gate',
-      x: 538,
-      y: 128,
-      w: 5,
-      h: 24,
-      sensorIds: [],
-      logic: 'AND',
-      initialOpen: false,
-      manualOnly: true,
-      open: false,
-    },
-    {
-      id: 'hw_hydro_gate',
-      x: 480,
-      y: 193,
-      w: 4,
-      h: 24,
-      sensorIds: ['hw_hydro_sensor'],
-      logic: 'AND',
-      initialOpen: false,
-      open: false,
-    },
-    {
-      id: 'hw_light_gate',
-      x: 642,
-      y: 184,
-      w: 4,
-      h: 25,
-      sensorIds: ['hw_sunwell_light'],
-      logic: 'AND',
-      initialOpen: false,
-      open: false,
-    },
+  const doors = [
+    mkDoor('obs_east_gate', 538, 128, 5, 24, [], 'AND', true),
+    mkDoor('hw_hydro_gate', 480, 193, 4, 24, ['hw_hydro_sensor']),
+    mkDoor('hw_light_gate', 642, 184, 4, 25, ['hw_sunwell_light']),
   ];
 
-  const interactables: PlanetInteractable[] = [
-    {
-      id: 'campfire',
-      kind: 'campfire',
-      x: 104,
-      y: 154,
-      radius: 24,
-      title: '营地篝火',
-    },
-    {
-      id: 'npc_ela',
-      kind: 'npc_ela',
-      x: 126,
-      y: 156,
-      radius: 24,
-      title: '领航员 艾拉',
-    },
-    {
-      id: 'ship',
-      kind: 'ship',
-      x: 205,
-      y: 148,
-      radius: 30,
-      title: '黄金乡号飞船',
-    },
-    {
-      id: 'homeworld_freq',
-      kind: 'homeworld_freq',
-      x: 266,
-      y: 190,
-      radius: 24,
-      title: '焰脉频率碑',
-    },
-    {
-      id: 'geothermal_stele',
-      kind: 'geothermal_stele',
-      x: 334,
-      y: 217,
-      radius: 24,
-      title: '古代相变石碑',
-    },
-    {
-      id: 'obs_sensor_stele',
-      kind: 'obs_sensor_stele',
-      x: 424,
-      y: 152,
-      radius: 17,
-      title: '试验感应皿短碑',
-    },
-    {
-      id: 'code_terminal',
-      kind: 'code_terminal',
-      x: 452,
-      y: 152,
-      radius: 22,
-      title: '发射密码终端',
-    },
-    {
-      id: 'memory_statue',
-      kind: 'memory_statue',
-      x: 513,
-      y: 148,
-      radius: 26,
-      title: '古代记忆雕像',
-    },
-    {
-      id: 'ruin_chronicle',
-      kind: 'ruin_chronicle',
-      x: 624,
-      y: 148,
-      radius: 24,
-      title: '太阳系星图残碑',
-    },
-    {
-      id: 'hw_hollow_tablet',
-      kind: 'hw_hollow_tablet',
-      x: 504,
-      y: 217,
-      radius: 24,
-      title: '沉沙密室 · 碎空奇点残碑',
-    },
-    {
-      id: 'hw_sunwell_stele',
-      kind: 'hw_sunwell_stele',
-      x: 626,
-      y: 209,
-      radius: 22,
-      title: '日晷密室 · 星光刻铭碑',
-    },
+  const interactables = [
+    mkInteract('campfire', 104, 154, 24, '营地篝火'),
+    mkInteract('npc_ela', 126, 156, 24, '领航员 艾拉'),
+    mkInteract('ship', 205, 148, 30, '黄金乡号飞船'),
+    mkInteract('homeworld_freq', 266, 190, 24, '焰脉频率碑'),
+    mkInteract('geothermal_stele', 334, 217, 24, '古代相变石碑'),
+    mkInteract('obs_sensor_stele', 424, 152, 17, '试验感应皿短碑'),
+    mkInteract('code_terminal', 452, 152, 22, '发射密码终端'),
+    mkInteract('memory_statue', 513, 148, 26, '古代记忆雕像'),
+    mkInteract('ruin_chronicle', 624, 148, 24, '太阳系星图残碑'),
+    mkInteract('hw_hollow_tablet', 504, 217, 24, '沉沙密室 · 碎空奇点残碑'),
+    mkInteract('hw_sunwell_stele', 626, 209, 22, '日晷密室 · 星光刻铭碑'),
   ];
 
   const lanterns = [
@@ -358,6 +222,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
  * Preserves all Sprint 1 fixes while deepening the Geothermal Cavern & adding the Flame Vein Alcove (▲-04).
  */
 export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
+  const fr = (x: number, y: number, rw: number, rh: number, m: Material) => fillRect(grid, x, y, rw, rh, m);
   grid.clear();
   const w = grid.width;
   const h = grid.height;
@@ -378,17 +243,17 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   // 2. Campfire Meadow details (x = 104, y = 156)
-  fillRect(grid, 96, 155, 17, 3, Material.RUIN_STONE);
-  fillRect(grid, 99, 154, 11, 2, Material.WOOD);
-  fillRect(grid, 72, 154, 10, 2, Material.WOOD);
+  fr(96, 155, 17, 3, Material.RUIN_STONE);
+  fr(99, 154, 11, 2, Material.WOOD);
+  fr(72, 154, 10, 2, Material.WOOD);
 
   // 3. Launch Pad & Steps (x = 176..234, deck y = 149)
-  fillRect(grid, 176, 149, 58, 6, Material.RUIN_STONE);
-  fillRect(grid, 182, 148, 46, 1, Material.WOOD);
-  fillRect(grid, 171, 151, 5, 4, Material.RUIN_STONE);
-  fillRect(grid, 167, 153, 4, 3, Material.RUIN_STONE);
-  fillRect(grid, 234, 151, 5, 4, Material.RUIN_STONE);
-  fillRect(grid, 239, 153, 4, 3, Material.RUIN_STONE);
+  fr(176, 149, 58, 6, Material.RUIN_STONE);
+  fr(182, 148, 46, 1, Material.WOOD);
+  fr(171, 151, 5, 4, Material.RUIN_STONE);
+  fr(167, 153, 4, 3, Material.RUIN_STONE);
+  fr(234, 151, 5, 4, Material.RUIN_STONE);
+  fr(239, 153, 4, 3, Material.RUIN_STONE);
 
   // 4. Crystal Brook & Deepened Geothermal Cavern + Hidden Flame Vein Alcove (x = 241..376)
   for (let x = 278; x <= 332; x++) {
@@ -403,29 +268,29 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   // Footbridge arching over the brook (with smooth west approach steps from y=160 -> 157 -> 154 -> 151)
-  fillRect(grid, 265, 157, 4, 4, Material.RUIN_STONE);
-  fillRect(grid, 269, 154, 5, 6, Material.RUIN_STONE);
-  fillRect(grid, 272, 151, 62, 2, Material.WOOD);
-  fillRect(grid, 274, 153, 4, 4, Material.RUIN_STONE);
-  fillRect(grid, 332, 153, 5, 4, Material.RUIN_STONE);
-  fillRect(grid, 332, 152, 6, 1, Material.WOOD);
+  fr(265, 157, 4, 4, Material.RUIN_STONE);
+  fr(269, 154, 5, 6, Material.RUIN_STONE);
+  fr(272, 151, 62, 2, Material.WOOD);
+  fr(274, 153, 4, 4, Material.RUIN_STONE);
+  fr(332, 153, 5, 4, Material.RUIN_STONE);
+  fr(332, 152, 6, 1, Material.WOOD);
 
   // Deepened Geothermal Cavern main hall (x = 282..372, y = 168..231)
-  fillRect(grid, 282, 168, 91, 64, Material.EMPTY);
+  fr(282, 168, 91, 64, Material.EMPTY);
   // Protective indestructible shell around cavern
-  fillRect(grid, 279, 190, 3, 45, Material.RUIN_STONE); // Lower west wall beneath Flame Vein Alcove
-  fillRect(grid, 373, 168, 3, 67, Material.RUIN_STONE); // East cavern wall
-  fillRect(grid, 279, 232, 97, 8, Material.BEDROCK); // Deep bedrock cavern floor
+  fr(279, 190, 3, 45, Material.RUIN_STONE); // Lower west wall beneath Flame Vein Alcove
+  fr(373, 168, 3, 67, Material.RUIN_STONE); // East cavern wall
+  fr(279, 232, 97, 8, Material.BEDROCK); // Deep bedrock cavern floor
 
   // Hidden West-Upper "Flame Vein Alcove" (焰脉密龛: x = 244..281, y = 168..189, headroom 22px >= 20px!)
-  fillRect(grid, 241, 164, 41, 4, Material.RUIN_STONE); // Ceiling (stays below surface y ~ 155, flush with brook underside!)
-  fillRect(grid, 241, 164, 3, 31, Material.RUIN_STONE); // West back wall
-  fillRect(grid, 241, 190, 41, 5, Material.RUIN_STONE); // Solid floor at y = 190
-  fillRect(grid, 244, 168, 38, 22, Material.EMPTY); // Open interior facing steam column with zero lip snag!
+  fr(241, 164, 41, 4, Material.RUIN_STONE); // Ceiling (stays below surface y ~ 155, flush with brook underside!)
+  fr(241, 164, 3, 31, Material.RUIN_STONE); // West back wall
+  fr(241, 190, 41, 5, Material.RUIN_STONE); // Solid floor at y = 190
+  fr(244, 168, 38, 22, Material.EMPTY); // Open interior facing steam column with zero lip snag!
 
   // Hanging ancient stone arch/baffle between east platform & steam chamber (x = 318..322, y = 168..195)
   // Leaves 21px headroom (y = 196..216) for walking onto basalt bridge while preventing diagonal jetpack cheese into alcove!
-  fillRect(grid, 318, 168, 5, 28, Material.RUIN_STONE);
+  fr(318, 168, 5, 28, Material.RUIN_STONE);
 
   // Thin ice window in the ceiling separating brook water above from lava pool below!
   for (let x = 297; x <= 313; x++) {
@@ -435,12 +300,12 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   // Glowing Lava Pool inside west cavern basin (x = 282..322, y = 223..231)
-  fillRect(grid, 282, 223, 41, 9, Material.LAVA);
+  fr(282, 223, 41, 9, Material.LAVA);
 
   // Raised ancient stone platform on east side of cavern for Geothermal Stele & Cavern Oxygen Crystal (y = 217)
-  fillRect(grid, 323, 217, 50, 15, Material.RUIN_STONE);
+  fr(323, 217, 50, 15, Material.RUIN_STONE);
   // Smooth 3px step down toward basalt bridge surface (y = 223 -> 220 -> 217)
-  fillRect(grid, 321, 220, 2, 12, Material.RUIN_STONE);
+  fr(321, 220, 2, 12, Material.RUIN_STONE);
 
   // Wide gently sloped cavern access shaft (y = 148..217, horizontal width >= 28px per row!)
   for (let sy = 148; sy < 217; sy++) {
@@ -452,39 +317,39 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
     }
   }
   // Wide open throat into the stele chamber (y = 192..216 -> 25px headroom)
-  fillRect(grid, 332, 192, 41, 25, Material.EMPTY);
+  fr(332, 192, 41, 25, Material.EMPTY);
 
   // Two well-spaced climbable ancient stone terrace steps on east wall of shaft (>=20px clear headroom everywhere!)
   // Each leaves >= 26px open shaft to the left, effortlessly climbable to the surface without head-bonking!
-  fillRect(grid, 364, 194, 9, 2, Material.RUIN_STONE); // 21px clear headroom above cavern floor (y=196..216)
-  fillRect(grid, 364, 172, 9, 2, Material.RUIN_STONE); // 20px clear headroom above step 1 (y=174..193); 20px below surface rim y=152 (shaft O2 vent sits here)
+  fr(364, 194, 9, 2, Material.RUIN_STONE); // 21px clear headroom above cavern floor (y=196..216)
+  fr(364, 172, 9, 2, Material.RUIN_STONE); // 20px clear headroom above step 1 (y=174..193); 20px below surface rim y=152 (shaft O2 vent sits here)
 
   // 4.5 v0.35 Optional Secondary Chamber — Subterranean Sand-Displacement Hydro Vault (x = 373..524, y = 180..235)
   // Completely below Observatory floor (y=152..163) with zero interference on prelude/mainline!
-  fillRect(grid, 376, 180, 148, 56, Material.RUIN_STONE); // Protective indestructible shell
-  fillRect(grid, 376, 185, 144, 32, Material.EMPTY); // Main hall & inner vault (32px headroom >= 20px!)
+  fr(376, 180, 148, 56, Material.RUIN_STONE); // Protective indestructible shell
+  fr(376, 185, 144, 32, Material.EMPTY); // Main hall & inner vault (32px headroom >= 20px!)
   // Meltable THIN_ICE entrance curtain in Geothermal Cavern east wall (x = 373..374, y = 194..216 -> 23px tall >= 20px!)
-  fillRect(grid, 373, 194, 2, 23, Material.THIN_ICE);
-  fillRect(grid, 375, 194, 1, 23, Material.EMPTY);
+  fr(373, 194, 2, 23, Material.THIN_ICE);
+  fr(375, 194, 1, 23, Material.EMPTY);
   // High-efficiency Sand-Displacement Pool (x = 418..441 -> 24px wide, water filled flush to weir crest y=218!)
   // Contained at t=0 (0 pre-spill), then every sprayed sand grain immediately displaces water EAST over y=217 weir!
-  fillRect(grid, 418, 217, 24, 13, Material.EMPTY);
-  fillRect(grid, 418, 221, 3, 9, Material.RUIN_STONE); // Smooth 4px west swim-out step
-  fillRect(grid, 439, 221, 3, 9, Material.RUIN_STONE); // Smooth 3px east swim-out step
+  fr(418, 217, 24, 13, Material.EMPTY);
+  fr(418, 221, 3, 9, Material.RUIN_STONE); // Smooth 4px west swim-out step
+  fr(439, 221, 3, 9, Material.RUIN_STONE); // Smooth 3px east swim-out step
   for (let y = 218; y <= 229; y++) {
     for (let x = 418; x <= 441; x++) {
       if (grid.get(x, y) === Material.EMPTY) grid.set(x, y, Material.WATER);
     }
   }
   // Weir divider stone (x = 442..444, top y=218 flush with pool water -> open channel y=217 spills cleanly east!)
-  fillRect(grid, 442, 217, 3, 1, Material.EMPTY);
-  fillRect(grid, 442, 218, 3, 14, Material.RUIN_STONE);
+  fr(442, 217, 3, 1, Material.EMPTY);
+  fr(442, 218, 3, 14, Material.RUIN_STONE);
   // Water Sensor Basin (`hw_hydro_sensor`: x = 445..474, y = 218..224 -> 30x7 recessed dish with smooth 3px walk ledges)
-  fillRect(grid, 445, 217, 30, 8, Material.EMPTY);
-  fillRect(grid, 445, 221, 3, 4, Material.RUIN_STONE);
-  fillRect(grid, 472, 221, 3, 4, Material.RUIN_STONE);
+  fr(445, 217, 30, 8, Material.EMPTY);
+  fr(445, 221, 3, 4, Material.RUIN_STONE);
+  fr(472, 221, 3, 4, Material.RUIN_STONE);
   // Gate lintel above `hw_hydro_gate` (x = 480..483, y = 185..192; doorway y = 193..216 -> 24px headroom!)
-  fillRect(grid, 480, 185, 4, 8, Material.RUIN_STONE);
+  fr(480, 185, 4, 8, Material.RUIN_STONE);
   // Local golden sand mound (~200 grains at x=390..407, leaving clear firing deck x=408..417 right beside pool!)
   for (let y = 200; y < 217; y++) {
     const p = (y - 200) / 17;
@@ -510,25 +375,25 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   fillCircle(grid, 378, 151, 4, Material.SAND, true);
 
   // 5. Village Observatory (x = 398..545, floor y = 152)
-  fillRect(grid, 398, 152, 148, 12, Material.RUIN_STONE);
-  fillRect(grid, 405, 111, 134, 41, Material.EMPTY);
+  fr(398, 152, 148, 12, Material.RUIN_STONE);
+  fr(405, 111, 134, 41, Material.EMPTY);
 
   // Sprint 2 tutorial sand sensor dish recessed in Observatory Main Hall west floor (x = 414..435, y = 152..157)
-  fillRect(grid, 414, 152, 22, 6, Material.EMPTY);
+  fr(414, 152, 22, 6, Material.EMPTY);
   // Smooth 3px walk-in/walk-out step ledges on both sides (auto step-up <= 4px works without jumping!)
-  fillRect(grid, 414, 155, 3, 3, Material.RUIN_STONE);
-  fillRect(grid, 433, 155, 3, 3, Material.RUIN_STONE);
+  fr(414, 155, 3, 3, Material.RUIN_STONE);
+  fr(433, 155, 3, 3, Material.RUIN_STONE);
 
   // West wall with tall entrance doorway (y = 124..151 open -> 28px headroom)
-  fillRect(grid, 401, 110, 5, 13, Material.RUIN_STONE);
-  fillRect(grid, 398, 121, 11, 3, Material.WOOD);
+  fr(401, 110, 5, 13, Material.RUIN_STONE);
+  fr(398, 121, 11, 3, Material.WOOD);
 
   // East wall upper lintel (doorway x=538..542, y=128..151 is managed by GridDoor `obs_east_gate`!)
-  fillRect(grid, 538, 110, 5, 18, Material.RUIN_STONE);
-  fillRect(grid, 535, 126, 11, 3, Material.WOOD);
+  fr(538, 110, 5, 18, Material.RUIN_STONE);
+  fr(535, 126, 11, 3, Material.WOOD);
 
   // Completely sealed indestructible RUIN_STONE roof (prevents any roof bypass / cheese)
-  fillRect(grid, 398, 107, 148, 4, Material.RUIN_STONE);
+  fr(398, 107, 148, 4, Material.RUIN_STONE);
   // Decorative arched glass dome mounted above the sealed roof
   for (let dx = -24; dx <= 24; dx++) {
     const archH = Math.round(Math.sqrt(Math.max(0, 24 * 24 - dx * dx)) * 0.65);
@@ -538,28 +403,28 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
       grid.set(cx, y, Material.GLASS);
     }
   }
-  fillRect(grid, 420, 104, 3, 4, Material.RUIN_STONE);
-  fillRect(grid, 468, 104, 3, 4, Material.RUIN_STONE);
-  fillRect(grid, 468, 97, 3, 10, Material.RUIN_STONE);
-  fillRect(grid, 470, 96, 9, 2, Material.WOOD);
+  fr(420, 104, 3, 4, Material.RUIN_STONE);
+  fr(468, 104, 3, 4, Material.RUIN_STONE);
+  fr(468, 97, 3, 10, Material.RUIN_STONE);
+  fr(470, 96, 9, 2, Material.WOOD);
 
   // Exterior stone terrace steps on east wall (16px+ clear walk-through headroom above rising east grass)
-  fillRect(grid, 546, 132, 6, 2, Material.RUIN_STONE);
-  fillRect(grid, 546, 119, 6, 2, Material.RUIN_STONE);
+  fr(546, 132, 6, 2, Material.RUIN_STONE);
+  fr(546, 119, 6, 2, Material.RUIN_STONE);
 
   // Interior partition wall separating Main Hall from Memory Statue Sanctum (2px THIN_ICE matches all other curtains -> clean melt, no puddle trap!)
-  fillRect(grid, 480, 111, 5, 14, Material.RUIN_STONE);
-  fillRect(grid, 481, 125, 2, 27, Material.THIN_ICE);
+  fr(480, 111, 5, 14, Material.RUIN_STONE);
+  fr(481, 125, 2, 27, Material.THIN_ICE);
 
   // Elevated wooden observation shelf inside main hall (30px headroom above floor -> >=20px even atop sensor-dish sand!)
-  fillRect(grid, 409, 120, 14, 2, Material.WOOD);
+  fr(409, 120, 14, 2, Material.WOOD);
   // Pedestal for Memory Statue in Inner Sanctum with smooth 2px side steps
-  fillRect(grid, 504, 148, 18, 4, Material.RUIN_STONE);
-  fillRect(grid, 501, 150, 3, 2, Material.RUIN_STONE);
-  fillRect(grid, 522, 150, 3, 2, Material.RUIN_STONE);
+  fr(504, 148, 18, 4, Material.RUIN_STONE);
+  fr(501, 150, 3, 2, Material.RUIN_STONE);
+  fr(522, 150, 3, 2, Material.RUIN_STONE);
 
   // 6. Sand Pile blocking the Observatory West Entrance (~480-520 grains, clears in one pass with 800-cap gun!)
-  fillRect(grid, 384, 102, 15, 4, Material.RUIN_STONE);
+  fr(384, 102, 15, 4, Material.RUIN_STONE);
   for (let y = 123; y < 152; y++) {
     const progress = (y - 123) / 29;
     const halfWidth = Math.round(4 + progress * 11);
@@ -572,34 +437,34 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   // 7. Ancient Ruin Overlook & Wrap-Around Trail (x = 594..700 -> wraps seamlessly to 0..55)
-  fillRect(grid, 594, 148, 60, 6, Material.RUIN_STONE);
-  fillRect(grid, 598, 146, 6, 2, Material.RUIN_STONE);
-  fillRect(grid, 644, 146, 6, 2, Material.RUIN_STONE);
-  fillRect(grid, 600, 122, 5, 5, Material.RUIN_STONE);
-  fillRect(grid, 643, 122, 5, 5, Material.RUIN_STONE);
-  fillRect(grid, 598, 119, 52, 4, Material.RUIN_STONE);
+  fr(594, 148, 60, 6, Material.RUIN_STONE);
+  fr(598, 146, 6, 2, Material.RUIN_STONE);
+  fr(644, 146, 6, 2, Material.RUIN_STONE);
+  fr(600, 122, 5, 5, Material.RUIN_STONE);
+  fr(643, 122, 5, 5, Material.RUIN_STONE);
+  fr(598, 119, 52, 4, Material.RUIN_STONE);
 
   // 7.5 Subterranean Sunwell Light-Sensor Chamber (x = 596..703, y = 148..219)
   // Day: vacuum surface sand plug off the GLASS skylight to let direct skylight open hw_light_gate.
   // Night: skylight dims -> deploy Scout Beacon inside or atop the skylight to substitute for sunlight!
-  fillRect(grid, 596, 174, 108, 46, Material.RUIN_STONE); // Protective indestructible shell
-  fillRect(grid, 600, 178, 42, 31, Material.EMPTY); // Inner Sunwell Sanctum (31px headroom >= 20px, floor y=209)
-  fillRect(grid, 642, 184, 4, 25, Material.EMPTY); // hw_light_gate doorway (25px tall >= 20px)
-  fillRect(grid, 642, 178, 4, 6, Material.GLASS); // Anti-softlock crystal transom (beacon inside re-opens gate!)
-  fillRect(grid, 646, 178, 55, 31, Material.EMPTY); // Outer Sunwell Hall (31px headroom >= 20px)
+  fr(596, 174, 108, 46, Material.RUIN_STONE); // Protective indestructible shell
+  fr(600, 178, 42, 31, Material.EMPTY); // Inner Sunwell Sanctum (31px headroom >= 20px, floor y=209)
+  fr(642, 184, 4, 25, Material.EMPTY); // hw_light_gate doorway (25px tall >= 20px)
+  fr(642, 178, 4, 6, Material.GLASS); // Anti-softlock crystal transom (beacon inside re-opens gate!)
+  fr(646, 178, 55, 31, Material.EMPTY); // Outer Sunwell Hall (31px headroom >= 20px)
   // Sunwell skylight chimney strictly east of Ruin Overlook (x = 656..669, open sky above!)
-  fillRect(grid, 654, 150, 2, 28, Material.RUIN_STONE);
-  fillRect(grid, 670, 150, 2, 28, Material.RUIN_STONE);
-  fillRect(grid, 656, 146, 14, 32, Material.EMPTY);
-  fillRect(grid, 656, 162, 14, 2, Material.GLASS); // Transparent skylight lens holding the vacuumable sand plug
-  fillRect(grid, 656, 150, 14, 12, Material.SAND); // Sand plug blocking skylight until vacuumed
-  fillRect(grid, 658, 148, 10, 2, Material.SAND); // Eye-catching golden dome cap on surface
+  fr(654, 150, 2, 28, Material.RUIN_STONE);
+  fr(670, 150, 2, 28, Material.RUIN_STONE);
+  fr(656, 146, 14, 32, Material.EMPTY);
+  fr(656, 162, 14, 2, Material.GLASS); // Transparent skylight lens holding the vacuumable sand plug
+  fr(656, 150, 14, 12, Material.SAND); // Sand plug blocking skylight until vacuumed
+  fr(658, 148, 10, 2, Material.SAND); // Eye-catching golden dome cap on surface
   // East entrance descent shaft (x = 674..700 -> 27px wide; steps 7px -> 20px clear shaft >= 18px!)
-  fillRect(grid, 672, 150, 2, 28, Material.RUIN_STONE);
-  fillRect(grid, 701, 152, 3, 68, Material.RUIN_STONE);
-  fillRect(grid, 674, 148, 27, 61, Material.EMPTY);
-  fillRect(grid, 694, 168, 7, 2, Material.RUIN_STONE);
-  fillRect(grid, 694, 188, 7, 2, Material.RUIN_STONE);
+  fr(672, 150, 2, 28, Material.RUIN_STONE);
+  fr(701, 152, 3, 68, Material.RUIN_STONE);
+  fr(674, 148, 27, 61, Material.EMPTY);
+  fr(694, 168, 7, 2, Material.RUIN_STONE);
+  fr(694, 188, 7, 2, Material.RUIN_STONE);
 
   // Create metadata and sync closed GridDoor (obs_east_gate) before settling
   const meta = createHomeworldMeta();
@@ -823,12 +688,15 @@ function renderHomeworldProps(
     ctx.fillStyle = '#9aaad0';
     ctx.fillRect(sx - 8, sy - 24, 3, 5);
     ctx.fillRect(sx + 5, sy - 24, 3, 5);
-    const activeGlow = state.statueLinked || state.memoryPulse > 0;
-    const eyeColor = activeGlow
-      ? '#6cf7ff'
-      : (animTick & 31) < 16
-        ? '#a97fff'
-        : '#59428a';
+    const coreTaken = (state.relicMask & 1) !== 0;
+    const activeGlow = !coreTaken && (state.statueLinked || state.memoryPulse > 0);
+    const eyeColor = coreTaken
+      ? '#1d2438'
+      : activeGlow
+        ? '#6cf7ff'
+        : (animTick & 31) < 16
+          ? '#a97fff'
+          : '#59428a';
     ctx.fillStyle = eyeColor;
     ctx.fillRect(sx - 4, sy - 16, 2, 2);
     ctx.fillRect(sx + 2, sy - 16, 2, 2);
@@ -836,6 +704,9 @@ function renderHomeworldProps(
 
     if (activeGlow) {
       drawRadialGlow(ctx, sx, sy - 14, 2, 20, 'rgba(108, 247, 255, 0.34)', 'rgba(108, 247, 255, 0)');
+      ctx.fillStyle = (animTick & 15) < 8 ? '#d6ffff' : '#5ee6e6';
+      ctx.fillRect(sx, sy - 8, 1, 3);
+      ctx.fillRect(sx - 1, sy - 7, 3, 1);
     }
   }
 

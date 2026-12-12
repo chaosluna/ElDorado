@@ -227,8 +227,8 @@ export class SpaceShip {
     this.isThrusting = false;
     this.isMatchingVelocity = false;
 
-    // Gentle cabin O2 consumption in space (~180s endurance; landing on Homeworld refills instantly)
-    this.oxygen = Math.max(0, this.oxygen - 0.55 * dt);
+    // Gentle cabin O2 consumption in space (~208s endurance; landing on Homeworld refills instantly)
+    this.oxygen = Math.max(0, this.oxygen - 0.48 * dt);
     if (this.oxygen <= 0) {
       return '飞船维生氧气耗尽 — 记忆回溯至篝火';
     }

@@ -6,7 +6,7 @@ export class TimeLoopManager {
   public remaining: number;
   public elapsed: number;
   private lastFormattedSec = -1;
-  private lastFormattedText = '03:00';
+  private lastFormattedText = '03:30';
 
   constructor(startActive: boolean, duration = LOOP_DURATION_SECONDS) {
     this.duration = duration;

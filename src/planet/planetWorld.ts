@@ -110,6 +110,7 @@ export class PlanetWorld {
       shipUnlocked: false,
       statueLinked: false,
       memoryPulse: 0,
+      relicMask: 0,
       animTick: 0,
       isStrongLit: (wx: number, wy: number) => this.isStrongLit(wx, wy),
     };
@@ -328,7 +329,7 @@ export class PlanetWorld {
     return this.lighting.isStrongLit(this.grid, wx, wy);
   }
 
-  public findNearestInteractable(px: number, py: number): PlanetInteractable | null {
+  public findNearestInteractable(px: number, py: number, relicMask = 0): PlanetInteractable | null {
     let best: PlanetInteractable | null = null;
     let bestDist2 = Infinity;
     const grid = this.grid;
@@ -337,6 +338,8 @@ export class PlanetWorld {
       if (isHiddenHollowInteractable(item.kind) && !this.isStrongLit(item.x, item.y - 9)) {
         continue;
       }
+      if (item.kind === 'relic_sand_prism' && (relicMask & 2) !== 0) continue;
+      if (item.kind === 'relic_singularity_core' && (relicMask & 4) !== 0) continue;
       const dx = grid.shortestDeltaX(px, item.x);
       const dy = py - item.y;
       const d2 = dx * dx + dy * dy;
@@ -448,7 +451,8 @@ export class PlanetWorld {
     statueLinked: boolean,
     memoryPulse: number,
     loopPhase: LoopPhase = 'ACTIVE',
-    ambientHeat = 0
+    ambientHeat = 0,
+    relicMask = 0
   ): PlanetOffscreenFrame {
     const active = this.manager.getActive();
     const { def, grid, meta } = active;
@@ -498,6 +502,7 @@ export class PlanetWorld {
       rs.shipUnlocked = shipUnlocked;
       rs.statueLinked = statueLinked;
       rs.memoryPulse = memoryPulse;
+      rs.relicMask = relicMask;
       rs.animTick = this.animTick;
       def.renderProps(this.offCtx, meta, w2off, rs);
     }

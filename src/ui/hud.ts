@@ -1,4 +1,4 @@
-import { DialogueChoice, DialoguePayload, GameMode, GunMode, OxygenStatus, TIMELINE_WINDOWS } from '../core/types';
+import { DialogueChoice, DialoguePayload, GameMode, GunMode, OxygenStatus, RELIC_LIST, TIMELINE_WINDOWS } from '../core/types';
 import { BEACON_VIEW_H, BEACON_VIEW_W, ScoutBeaconState } from '../entities/scoutBeacon';
 import { TelemetryTone } from '../planet/planetWorld';
 
@@ -51,6 +51,32 @@ export interface HudUpdateData {
   spaceTelemetry: string | null;
   spaceMatching: boolean;
   beacon: HudBeaconState;
+  relicMask: number;
+  showRelics: boolean;
+  anchorDetached: boolean;
+}
+
+const ATMO_SPECS: Record<OxygenStatus, readonly [string, string, string?]> = {
+  surface: ['surface', '地表大气 · 自动供氧'],
+  vent: ['vent', '✦ 补氧区 · 快速补氧中'],
+  underground: ['draining', '地下洞穴 · 耗氧中', '⚠ 低氧！寻找晶簇或返回地表'],
+  vacuum: ['draining', '无大气外星 · 耗氧中', '⚠ 无大气低氧！靠近飞船或晶簇'],
+  water: ['draining', '水下屏息 · 耗氧中', '⚠ 水下缺氧！快浮出水面'],
+  space: ['space', '太空船舱 · 维生耗氧', '⚠ 船舱氧气不足！请着陆补氧'],
+};
+
+function mkEl<K extends 'div' | 'span' | 'button'>(
+  tag: K,
+  cls: string,
+  text?: string,
+  title?: string
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (tag === 'button') (el as HTMLButtonElement).type = 'button';
+  el.className = cls;
+  if (text !== undefined) el.textContent = text;
+  if (title) el.title = title;
+  return el;
 }
 
 export class HudUI {
@@ -71,6 +97,8 @@ export class HudUI {
   private readonly sandVal: HTMLSpanElement;
   private readonly gunPill: HTMLButtonElement;
   private readonly gunPillText: HTMLSpanElement;
+  private readonly relicBar: HTMLDivElement;
+  private readonly relicSlots: HTMLButtonElement[] = [];
   private readonly timerMain: HTMLDivElement;
   private readonly timelineEl: HTMLDivElement;
   private readonly timelineTrack: HTMLDivElement;
@@ -151,6 +179,9 @@ export class HudUI {
   private lastBeaconAlert: boolean | undefined = undefined;
   private lastMicroKey = '';
   private lastMicroPos = '';
+  private lastRelicMask = -1;
+  private lastRelicVisible: boolean | null = null;
+  private lastAnchorDetached: boolean | null = null;
   private isPortrait = false;
   private lastPortraitLayout: boolean | null = null;
   private vpTopCss = 0;
@@ -169,27 +200,19 @@ export class HudUI {
       onScrubTimeline: (sec: number | null) => void;
     }
   ) {
-    const top = document.createElement('div');
-    top.className = 'hud-top';
-
-    // Left gauges
-    const gauges = document.createElement('div');
-    gauges.className = 'hud-gauges';
+    const mk = mkEl;
+    const top = mk('div', 'hud-top');
+    const gauges = mk('div', 'hud-gauges');
     this.gaugesEl = gauges;
-
-    this.portraitBarsRow = document.createElement('div');
-    this.portraitBarsRow.className = 'hud-portrait-bars';
-    this.portraitMetaRow = document.createElement('div');
-    this.portraitMetaRow.className = 'hud-portrait-meta';
+    this.portraitBarsRow = mk('div', 'hud-portrait-bars');
+    this.portraitMetaRow = mk('div', 'hud-portrait-meta');
 
     const o2 = this.createGaugeRow('O₂', 'o2');
     this.o2Row = o2.row;
     this.o2Fill = o2.fill;
     this.o2Val = o2.val;
 
-    this.atmoBadge = document.createElement('div');
-    this.atmoBadge.className = 'atmo-badge surface';
-    this.atmoBadge.textContent = '地表大气 · 自动供氧';
+    this.atmoBadge = mk('div', 'atmo-badge surface', '地表大气 · 自动供氧');
 
     const fuel = this.createGaugeRow('燃料', 'fuel');
     this.fuelRow = fuel.row;
@@ -201,69 +224,64 @@ export class HudUI {
     this.sandFill = sand.fill;
     this.sandVal = sand.val;
 
-    this.gunPill = document.createElement('button');
-    this.gunPill.type = 'button';
-    this.gunPill.className = 'gun-mode-pill';
-    this.gunPillText = document.createElement('span');
-    this.gunPillText.textContent = '采样枪：吸沙 / 融冰';
-    const gunKey = document.createElement('span');
-    gunKey.textContent = '[Q]';
-    this.gunPill.append(this.gunPillText, gunKey);
+    this.gunPill = mk('button', 'gun-mode-pill');
+    this.gunPillText = mk('span', '', '采样枪：吸沙 / 融冰');
+    this.gunPill.append(this.gunPillText, mk('span', '', '[Q]'));
     this.gunPill.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onToggleGunMode();
     });
 
-    gauges.append(o2.row, this.atmoBadge, fuel.row, sand.row, this.gunPill);
+    this.relicBar = mk('div', 'relic-bar');
+    for (let i = 0; i < RELIC_LIST.length; i++) {
+      const r = RELIC_LIST[i];
+      const slot = mk('button', `relic-slot ${r.cls}`, r.icon, `${r.icon} ${r.name}（${r.origin} · 未获取）`);
+      slot.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.showToast(`${r.icon} ${r.name}（${r.origin} · ${(this.lastRelicMask & r.bit) ? '本轮已持有' : '本轮未获取'}）`);
+      });
+      this.relicSlots.push(slot);
+      this.relicBar.append(slot);
+    }
 
-    // Center timer + space target telemetry
-    const centerCol = document.createElement('div');
-    centerCol.className = 'hud-center-col';
+    gauges.append(o2.row, this.atmoBadge, fuel.row, sand.row, this.gunPill, this.relicBar);
+
+    const centerCol = mk('div', 'hud-center-col');
     this.centerColEl = centerCol;
 
-    const timer = document.createElement('div');
-    timer.className = 'hud-timer';
+    const timer = mk('div', 'hud-timer');
     this.timerEl = timer;
-    this.timerMain = document.createElement('div');
-    this.timerMain.className = 'timer-main prelude';
+    this.timerMain = mk('div', 'timer-main prelude');
 
     const pct = (sec: number) => `${((sec / TIMELINE_WINDOWS.durationSec) * 100).toFixed(3)}%`;
-    const mk = (tag: 'div' | 'span', cls: string, title?: string) => {
-      const el = document.createElement(tag);
-      el.className = cls;
-      if (title) el.title = title;
-      return el;
-    };
-    this.timelineEl = mk('div', 'hud-timeline') as HTMLDivElement;
-    this.timelineEl.setAttribute('aria-label', '180秒天体时间轴');
-    const tlStart = mk('span', 'tl-end');
-    tlStart.textContent = '0:00';
-    const tlTrack = mk('div', 'tl-track') as HTMLDivElement;
+    this.timelineEl = mk('div', 'hud-timeline');
+    this.timelineEl.setAttribute('aria-label', '210秒天体时间轴');
+    const tlTrack = mk('div', 'tl-track');
     this.timelineTrack = tlTrack;
-    this.timelineFill = mk('div', 'tl-fill gpu-fill') as HTMLDivElement;
+    this.timelineFill = mk('div', 'tl-fill gpu-fill');
 
-    const tlComet = mk('div', 'tl-seg tl-comet', '1:05–2:05 冰彗星近星融冰窗口');
+    const tlComet = mk('div', 'tl-seg tl-comet', undefined, '1:05–2:05 冰彗星近星融冰窗口');
     tlComet.style.left = pct(TIMELINE_WINDOWS.cometMeltStartSec);
     tlComet.style.width = pct(TIMELINE_WINDOWS.cometMeltEndSec - TIMELINE_WINDOWS.cometMeltStartSec);
 
-    const tlDanger = mk('div', 'tl-seg tl-danger', '2:30–3:00 红巨星警戒区');
+    const tlDanger = mk('div', 'tl-seg tl-danger', undefined, '3:00–3:30 红巨星警戒区');
     tlDanger.style.left = pct(TIMELINE_WINDOWS.redGiantStartSec);
     tlDanger.style.width = pct(TIMELINE_WINDOWS.durationSec - TIMELINE_WINDOWS.redGiantStartSec);
 
-    const tlHgMid = mk('div', 'tl-mark tl-hg-mid', '0:55 沙漏星中窗 · 沙坡可登高');
+    const tlHgMid = mk('div', 'tl-mark tl-hg-mid', undefined, '0:55 沙漏星中窗 · 沙坡可登高');
     tlHgMid.style.left = pct(TIMELINE_WINDOWS.hourglassMidSec);
-    const tlHgLate = mk('div', 'tl-mark tl-hg-late', '1:55 沙漏星晚窗 · 漏斗塔显露');
+    const tlHgLate = mk('div', 'tl-mark tl-hg-late', undefined, '1:55 沙漏星晚窗 · 漏斗塔显露');
     tlHgLate.style.left = pct(TIMELINE_WINDOWS.hourglassLateSec);
-    const tlHollow = mk('div', 'tl-mark tl-hollow', '1:45 碎空星悬桥崩塌 · 圣殿裂隙敞开');
+    const tlHollow = mk('div', 'tl-mark tl-hollow', undefined, '1:45 碎空星悬桥崩塌 · 圣殿裂隙敞开');
     tlHollow.style.left = pct(TIMELINE_WINDOWS.hollowBridgeCollapseSec);
-    const tlDebris = mk('div', 'tl-mark tl-debris', '1:52 外环白洞漂流残骸现身 · 可对接');
+    const tlDebris = mk('div', 'tl-mark tl-debris', undefined, '1:52 外环白洞漂流残骸现身 · 可对接');
     tlDebris.style.left = pct(TIMELINE_WINDOWS.hollowDebrisOpenSec);
 
-    this.timelineNeedleRail = mk('div', 'tl-needle-rail') as HTMLDivElement;
-    this.timelineNeedle = mk('div', 'tl-needle') as HTMLDivElement;
+    this.timelineNeedleRail = mk('div', 'tl-needle-rail');
+    this.timelineNeedle = mk('div', 'tl-needle');
     this.timelineNeedleRail.append(this.timelineNeedle);
-    this.timelineScrubRail = mk('div', 'tl-scrub-rail') as HTMLDivElement;
-    this.timelineScrubNeedle = mk('div', 'tl-scrub-needle') as HTMLDivElement;
+    this.timelineScrubRail = mk('div', 'tl-scrub-rail');
+    this.timelineScrubNeedle = mk('div', 'tl-scrub-needle');
     this.timelineScrubRail.append(this.timelineScrubNeedle);
     tlTrack.append(
       this.timelineFill,
@@ -276,14 +294,9 @@ export class HudUI {
       this.timelineNeedleRail,
       this.timelineScrubRail
     );
-    const tlEnd = mk('span', 'tl-end');
-    tlEnd.textContent = '3:00';
-    this.timelineEl.append(tlStart, tlTrack, tlEnd);
+    this.timelineEl.append(mk('span', 'tl-end', '0:00'), tlTrack, mk('span', 'tl-end', '3:30'));
 
-    this.scrubPill = document.createElement('button');
-    this.scrubPill.type = 'button';
-    this.scrubPill.className = 'tl-scrub-pill';
-    this.scrubPill.title = '点击退出星象推演，恢复实时循环时刻';
+    this.scrubPill = mk('button', 'tl-scrub-pill', undefined, '点击退出星象推演，恢复实时循环时刻');
     const resetScrub = (e: Event) => {
       e.preventDefault();
       e.stopPropagation();
@@ -295,47 +308,29 @@ export class HudUI {
 
     this.bindTimelineScrub(callbacks.onScrubTimeline);
 
-    this.timerSub = document.createElement('div');
-    this.timerSub.className = 'timer-sub';
+    this.timerSub = mk('div', 'timer-sub');
     timer.append(this.timerMain, this.timelineEl, this.scrubPill, this.timerSub);
 
-    this.spaceTelemetryEl = document.createElement('div');
-    this.spaceTelemetryEl.className = 'space-telemetry';
+    this.spaceTelemetryEl = mk('div', 'space-telemetry');
     centerCol.append(timer, this.spaceTelemetryEl);
 
-    // Top-right quick buttons: [🔊/🔇], [日志], and [重置]
-    const actions = document.createElement('div');
-    actions.className = 'hud-actions';
-
-    this.muteBtn = document.createElement('button');
-    this.muteBtn.type = 'button';
-    this.muteBtn.className = 'hud-btn icon-btn';
-    this.muteBtn.textContent = '🔊';
-    this.muteBtn.title = '切换音效静音 / 开启';
+    const actions = mk('div', 'hud-actions');
+    this.muteBtn = mk('button', 'hud-btn icon-btn', '🔊', '切换音效静音 / 开启');
     this.muteBtn.setAttribute('aria-label', '切换音效静音');
     this.muteBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onToggleMute();
     });
 
-    const logBtn = document.createElement('button');
-    logBtn.type = 'button';
-    logBtn.className = 'hud-btn';
-    const logSpan = document.createElement('span');
-    logSpan.textContent = '日志';
-    this.unreadDot = document.createElement('span');
-    this.unreadDot.className = 'unread-dot';
-    logBtn.append(logSpan, this.unreadDot);
+    const logBtn = mk('button', 'hud-btn');
+    this.unreadDot = mk('span', 'unread-dot');
+    logBtn.append(mk('span', '', '日志'), this.unreadDot);
     logBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onOpenLog();
     });
 
-    const resetBtn = document.createElement('button');
-    resetBtn.type = 'button';
-    resetBtn.className = 'hud-btn';
-    resetBtn.textContent = '重置';
-    resetBtn.title = '立即结束当前循环并回到篝火';
+    const resetBtn = mk('button', 'hud-btn', '重置', '立即结束当前循环并回到篝火');
     resetBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onResetLoop();
@@ -343,10 +338,8 @@ export class HudUI {
 
     actions.append(this.muteBtn, logBtn, resetBtn);
 
-    // Top-right column: quick buttons + Scout Beacon Live Periscope / Remote Pill
-    const rightCol = mk('div', 'hud-right-col') as HTMLDivElement;
-
-    this.periBox = mk('div', 'beacon-periscope') as HTMLDivElement;
+    const rightCol = mk('div', 'hud-right-col');
+    this.periBox = mk('div', 'beacon-periscope');
     this.periBox.innerHTML =
       `<div class="beacon-peri-head"><span class="beacon-peri-title"><span class="beacon-led"></span><span class="beacon-tag">LIVE</span></span><button type="button" class="beacon-recall-btn">[B] 收回</button></div>` +
       `<canvas class="beacon-canvas" width="${BEACON_VIEW_W}" height="${BEACON_VIEW_H}"></canvas><div class="beacon-status"></div>`;
@@ -364,9 +357,7 @@ export class HudUI {
     this.periImg = pCtx.createImageData(BEACON_VIEW_W, BEACON_VIEW_H);
     this.periBuf32 = new Uint32Array(this.periImg.data.buffer);
 
-    this.remotePill = document.createElement('button');
-    this.remotePill.type = 'button';
-    this.remotePill.className = 'beacon-remote-pill';
+    this.remotePill = mk('button', 'beacon-remote-pill');
     this.remotePill.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onRecallBeacon();
@@ -375,26 +366,16 @@ export class HudUI {
     rightCol.append(actions, this.periBox, this.remotePill);
     top.append(gauges, centerCol, rightCol);
 
-    this.microPill = mk('div', 'micro-telemetry-pill') as HTMLDivElement;
+    this.microPill = mk('div', 'micro-telemetry-pill');
+    this.toastEl = mk('div', 'toast-banner');
 
-    // Toast notification
-    this.toastEl = document.createElement('div');
-    this.toastEl.className = 'toast-banner';
-
-    // Dialogue box
-    this.dialogueBox = document.createElement('div');
-    this.dialogueBox.className = 'dialogue-box';
-    const speakerBar = document.createElement('div');
-    speakerBar.className = 'dialogue-speaker';
-    this.dialogueSpeaker = document.createElement('span');
-    this.dialogueHint = document.createElement('span');
-    this.dialogueHint.className = 'dialogue-hint';
-    this.dialogueHint.textContent = '点击关闭';
+    this.dialogueBox = mk('div', 'dialogue-box');
+    const speakerBar = mk('div', 'dialogue-speaker');
+    this.dialogueSpeaker = mk('span', '');
+    this.dialogueHint = mk('span', 'dialogue-hint', '点击关闭');
     speakerBar.append(this.dialogueSpeaker, this.dialogueHint);
-    this.dialogueText = document.createElement('div');
-    this.dialogueText.className = 'dialogue-text';
-    this.dialogueChoices = document.createElement('div');
-    this.dialogueChoices.className = 'dialogue-choices';
+    this.dialogueText = mk('div', 'dialogue-text');
+    this.dialogueChoices = mk('div', 'dialogue-choices');
     this.dialogueBox.append(speakerBar, this.dialogueText, this.dialogueChoices);
     this.dialogueBox.addEventListener('click', () => {
       if (this.activeChoices.length === 0) {
@@ -402,31 +383,21 @@ export class HudUI {
       }
     });
 
-    // Desktop interact prompt stack (primary [E] + optional secondary [C])
-    this.promptStack = document.createElement('div');
-    this.promptStack.className = 'prompt-stack';
-
-    this.interactPromptEl = document.createElement('button');
-    this.interactPromptEl.type = 'button';
-    this.interactPromptEl.className = 'interact-prompt';
+    this.promptStack = mk('div', 'prompt-stack');
+    this.interactPromptEl = mk('button', 'interact-prompt');
     this.interactPromptEl.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onInteractClick();
     });
 
-    this.secondaryPromptEl = document.createElement('button');
-    this.secondaryPromptEl.type = 'button';
-    this.secondaryPromptEl.className = 'interact-prompt secondary';
+    this.secondaryPromptEl = mk('button', 'interact-prompt secondary');
     this.secondaryPromptEl.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onSecondaryClick();
     });
 
     this.promptStack.append(this.interactPromptEl, this.secondaryPromptEl);
-
-    // Desktop keybind footer
-    this.controlsFooter = document.createElement('div');
-    this.controlsFooter.className = 'controls-footer';
+    this.controlsFooter = mk('div', 'controls-footer');
 
     container.append(
       top,
@@ -454,7 +425,7 @@ export class HudUI {
 
     if (isPortrait) {
       this.portraitBarsRow.replaceChildren(this.o2Row, this.fuelRow, this.sandRow);
-      this.portraitMetaRow.replaceChildren(this.atmoBadge, this.timelineEl);
+      this.portraitMetaRow.replaceChildren(this.atmoBadge, this.timelineEl, this.relicBar);
       this.gaugesEl.replaceChildren(this.portraitBarsRow, this.portraitMetaRow, this.gunPill);
       this.timerEl.replaceChildren(this.timerMain, this.timerSub);
       this.centerColEl.replaceChildren(this.timerEl, this.spaceTelemetryEl, this.scrubPill);
@@ -464,7 +435,8 @@ export class HudUI {
         this.atmoBadge,
         this.fuelRow,
         this.sandRow,
-        this.gunPill
+        this.gunPill,
+        this.relicBar
       );
       this.timerEl.replaceChildren(this.timerMain, this.timelineEl, this.scrubPill, this.timerSub);
       this.centerColEl.replaceChildren(this.timerEl, this.spaceTelemetryEl);
@@ -590,6 +562,28 @@ export class HudUI {
       this.muteBtn.title = data.audioMuted ? '音效已静音（点击开启）' : '音效已开启（点击静音）';
     }
 
+    const showRelics = data.loopPhase === 'ACTIVE' && data.showRelics;
+    if (showRelics !== this.lastRelicVisible) {
+      this.lastRelicVisible = showRelics;
+      this.relicBar.classList.toggle('visible', showRelics);
+    }
+    if (data.relicMask !== this.lastRelicMask) {
+      this.lastRelicMask = data.relicMask;
+      for (let i = 0; i < RELIC_LIST.length; i++) {
+        const r = RELIC_LIST[i];
+        const owned = (data.relicMask & r.bit) !== 0;
+        const slot = this.relicSlots[i];
+        slot.classList.toggle('owned', owned);
+        slot.title = `${r.icon} ${r.name}（${r.origin} · ${owned ? '已持有' : '未获取'}）`;
+      }
+    }
+
+    const detached = data.loopPhase === 'ACTIVE' && data.anchorDetached;
+    if (detached !== this.lastAnchorDetached) {
+      this.lastAnchorDetached = detached;
+      this.timerEl.classList.toggle('anchor-detached', detached);
+    }
+
     let timerClass: string;
     let timerMain: string;
     let timerSub: string;
@@ -598,7 +592,7 @@ export class HudUI {
       timerMain = '✦ 时间静止 · 新手引导';
       timerSub = `循环 #${data.loopCount} · 探索东侧村庄观测站`;
     } else {
-      timerClass = `timer-main${data.loopCritical ? ' critical' : ''}`;
+      timerClass = `timer-main${data.loopCritical ? ' critical' : detached ? ' detached' : ''}`;
       timerMain = `⏳ ${data.loopRemainingText}`;
       const locText = inSpace
         ? '太阳系太空层'
@@ -607,7 +601,7 @@ export class HudUI {
           : data.oxygenStatus === 'underground' || data.oxygenStatus === 'vent'
             ? `${data.planetName}地下`
             : `${data.planetName}地表`;
-      timerSub = `循环 #${data.loopCount} · ${locText}`;
+      timerSub = detached ? `⚠ 回溯场已断开 · ${locText}` : `循环 #${data.loopCount} · ${locText}`;
     }
 
     if (timerClass !== this.lastTimerClass) {
@@ -646,7 +640,7 @@ export class HudUI {
       this.timelineEl.classList.toggle('critical', data.loopCritical);
       this.timelineEl.classList.toggle('scrubbable', scrubbable);
       this.timelineEl.classList.toggle('scrubbing', isScrubbing);
-      this.timelineEl.title = scrubbable ? '点击或拖动推演 0:00–3:00 星象轨道' : '';
+      this.timelineEl.title = scrubbable ? '点击或拖动推演 0:00–3:30 星象轨道' : '';
     }
     const scrubRounded = isScrubbing && data.orreryScrubSec !== null ? Math.round(data.orreryScrubSec) : -1;
     if (scrubRounded !== this.lastScrubRounded) {
@@ -666,11 +660,11 @@ export class HudUI {
     }
     if (timelineActive) {
       const clampedP = Math.max(0, Math.min(1, data.loopProgress));
-      // Quantize to 0.5s ticks (~0.28% steps across 180s) & drive strictly via GPU transform (zero Layout reflow!)
-      const step = Math.round(clampedP * 360);
+      // Quantize to 0.5s ticks (~0.24% steps across 210s) & drive strictly via GPU transform (zero Layout reflow!)
+      const step = Math.round(clampedP * 420);
       if (step !== this.lastTimelineStep) {
         this.lastTimelineStep = step;
-        const frac = step / 360;
+        const frac = step / 420;
         this.timelineFill.style.transform = `scaleX(${frac.toFixed(4)})`;
         this.timelineNeedleRail.style.transform = `translate3d(${(frac * 100).toFixed(2)}%, 0, 0)`;
       }
@@ -759,42 +753,15 @@ export class HudUI {
   }
 
   private applyAtmoBadge(status: OxygenStatus, isLow: boolean, inSteam: boolean, inAntigrav: boolean): void {
-    if (inAntigrav && !isLow) {
-      this.atmoBadge.className = 'atmo-badge antigrav';
-      this.atmoBadge.textContent = '↑ 奇点反重力升流（不耗燃料）';
+    if ((inAntigrav || inSteam) && !isLow) {
+      this.atmoBadge.className = inAntigrav ? 'atmo-badge antigrav' : 'atmo-badge steam';
+      this.atmoBadge.textContent = inAntigrav ? '↑ 奇点反重力升流（不耗燃料）' : '↑ 蒸汽气流托举中（不耗燃料）';
       return;
     }
-    if (inSteam && !isLow) {
-      this.atmoBadge.className = 'atmo-badge steam';
-      this.atmoBadge.textContent = '↑ 蒸汽气流托举中（不耗燃料）';
-      return;
-    }
-    switch (status) {
-      case 'surface':
-        this.atmoBadge.className = 'atmo-badge surface';
-        this.atmoBadge.textContent = '地表大气 · 自动供氧';
-        break;
-      case 'vent':
-        this.atmoBadge.className = 'atmo-badge vent';
-        this.atmoBadge.textContent = '✦ 补氧区 · 快速补氧中';
-        break;
-      case 'underground':
-        this.atmoBadge.className = `atmo-badge draining${isLow ? ' critical' : ''}`;
-        this.atmoBadge.textContent = isLow ? '⚠ 低氧！寻找晶簇或返回地表' : '地下洞穴 · 耗氧中';
-        break;
-      case 'vacuum':
-        this.atmoBadge.className = `atmo-badge draining${isLow ? ' critical' : ''}`;
-        this.atmoBadge.textContent = isLow ? '⚠ 无大气低氧！靠近飞船或晶簇' : '无大气外星 · 耗氧中';
-        break;
-      case 'water':
-        this.atmoBadge.className = `atmo-badge draining${isLow ? ' critical' : ''}`;
-        this.atmoBadge.textContent = isLow ? '⚠ 水下缺氧！快浮出水面' : '水下屏息 · 耗氧中';
-        break;
-      case 'space':
-        this.atmoBadge.className = `atmo-badge space${isLow ? ' critical' : ''}`;
-        this.atmoBadge.textContent = isLow ? '⚠ 船舱氧气不足！请着陆补氧' : '太空船舱 · 维生耗氧';
-        break;
-    }
+    const spec = ATMO_SPECS[status];
+    const crit = isLow && spec[2] !== undefined;
+    this.atmoBadge.className = `atmo-badge ${spec[0]}${crit ? ' critical' : ''}`;
+    this.atmoBadge.textContent = crit ? spec[2]! : spec[1];
   }
 
   public showToast(msg: string, category: ToastCategory = 'default'): void {
@@ -1017,20 +984,12 @@ export class HudUI {
   }
 
   private createGaugeRow(label: string, fillClass: string) {
-    const row = document.createElement('div');
-    row.className = 'gauge-row';
-    const lbl = document.createElement('span');
-    lbl.className = 'gauge-label';
-    lbl.textContent = label;
-    const track = document.createElement('div');
-    track.className = 'gauge-track';
-    const fill = document.createElement('div');
-    fill.className = `gauge-fill ${fillClass}`;
+    const row = mkEl('div', 'gauge-row');
+    const track = mkEl('div', 'gauge-track');
+    const fill = mkEl('div', `gauge-fill ${fillClass}`);
     track.append(fill);
-    const val = document.createElement('span');
-    val.className = 'gauge-val';
-    val.textContent = '100%';
-    row.append(lbl, track, val);
+    const val = mkEl('span', 'gauge-val', '100%');
+    row.append(mkEl('span', 'gauge-label', label), track, val);
     return { row, fill, val };
   }
 }
