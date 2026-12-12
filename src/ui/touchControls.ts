@@ -13,6 +13,11 @@ export interface TouchSyncData {
 
 export class TouchControlsUI {
   private readonly root: HTMLDivElement;
+  private readonly btnGroup: HTMLDivElement;
+  private readonly portraitTopBar: HTMLDivElement;
+  private readonly portraitThumbRow: HTMLDivElement;
+  private readonly portraitCenterSlot: HTMLDivElement;
+  private readonly portraitSpaceCol: HTMLDivElement;
   private readonly leftZone: HTMLDivElement;
   private readonly leftKnob: HTMLDivElement;
   private readonly leftLabel: HTMLDivElement;
@@ -25,7 +30,6 @@ export class TouchControlsUI {
   private readonly dozeBtn: HTMLButtonElement;
   private readonly lockBtn: HTMLButtonElement;
   private readonly brakeBtn: HTMLButtonElement;
-  private readonly portraitHint: HTMLDivElement;
 
   private leftTouchId: number | null = null;
   private rightTouchId: number | null = null;
@@ -35,6 +39,9 @@ export class TouchControlsUI {
   private mouseHoldBtn: 'jump' | 'brake' | null = null;
   private lastTouchMs = -10000;
   private input: InputManager;
+  private isPortrait = false;
+  private appliedPortrait: boolean | null = null;
+  private appliedSpace: boolean | null = null;
 
   // Dirty-checking cache to eliminate redundant 60Hz DOM updates
   private lastInSpace: boolean | null = null;
@@ -70,9 +77,21 @@ export class TouchControlsUI {
     this.rightKnob.className = 'joystick-knob';
     this.rightZone.append(rightLabel, this.rightKnob);
 
-    // Right action button cluster
-    const btnGroup = document.createElement('div');
-    btnGroup.className = 'touch-right-buttons';
+    // Right action button cluster (landscape) + Portrait deck slots
+    this.btnGroup = document.createElement('div');
+    this.btnGroup.className = 'touch-right-buttons';
+
+    this.portraitTopBar = document.createElement('div');
+    this.portraitTopBar.className = 'touch-portrait-bar';
+
+    this.portraitThumbRow = document.createElement('div');
+    this.portraitThumbRow.className = 'touch-portrait-thumbs';
+
+    this.portraitCenterSlot = document.createElement('div');
+    this.portraitCenterSlot.className = 'touch-portrait-center';
+
+    this.portraitSpaceCol = document.createElement('div');
+    this.portraitSpaceCol.className = 'touch-portrait-space-col';
 
     this.interactBtn = document.createElement('button');
     this.interactBtn.type = 'button';
@@ -109,7 +128,7 @@ export class TouchControlsUI {
     this.brakeBtn.className = 'touch-action-btn brake';
     this.brakeBtn.textContent = '惯性减速';
 
-    btnGroup.append(
+    this.btnGroup.append(
       this.interactBtn,
       this.dozeBtn,
       this.beaconBtn,
@@ -118,14 +137,61 @@ export class TouchControlsUI {
       this.lockBtn,
       this.brakeBtn
     );
-    this.root.append(this.leftZone, this.rightZone, btnGroup);
+    this.root.append(this.leftZone, this.rightZone, this.btnGroup);
+    this.appliedPortrait = false;
+    this.appliedSpace = false;
 
-    this.portraitHint = document.createElement('div');
-    this.portraitHint.className = 'portrait-hint';
-    this.portraitHint.textContent = '建议横屏游玩以获得更佳视野';
-
-    container.append(this.root, this.portraitHint);
+    container.append(this.root);
     this.bindTouchEvents();
+  }
+
+  public setPortraitLayout(isPortrait: boolean): void {
+    this.isPortrait = isPortrait;
+    this.applyLayout();
+  }
+
+  private applyLayout(): void {
+    const inSpace = Boolean(this.lastInSpace);
+    if (this.appliedPortrait === this.isPortrait && this.appliedSpace === inSpace) {
+      return;
+    }
+    this.appliedPortrait = this.isPortrait;
+    this.appliedSpace = inSpace;
+
+    if (!this.isPortrait) {
+      this.btnGroup.replaceChildren(
+        this.interactBtn,
+        this.dozeBtn,
+        this.beaconBtn,
+        this.jumpBtn,
+        this.modeBtn,
+        this.lockBtn,
+        this.brakeBtn
+      );
+      this.root.replaceChildren(this.leftZone, this.rightZone, this.btnGroup);
+      return;
+    }
+
+    if (inSpace) {
+      this.portraitTopBar.replaceChildren();
+      this.portraitSpaceCol.replaceChildren(this.interactBtn, this.lockBtn, this.brakeBtn);
+      this.portraitThumbRow.replaceChildren(this.leftZone, this.portraitSpaceCol);
+      this.root.replaceChildren(this.portraitThumbRow);
+    } else {
+      this.portraitTopBar.replaceChildren(
+        this.modeBtn,
+        this.beaconBtn,
+        this.dozeBtn,
+        this.interactBtn
+      );
+      this.portraitCenterSlot.replaceChildren(this.jumpBtn);
+      this.portraitThumbRow.replaceChildren(
+        this.leftZone,
+        this.portraitCenterSlot,
+        this.rightZone
+      );
+      this.root.replaceChildren(this.portraitTopBar, this.portraitThumbRow);
+    }
   }
 
   public resetTouches(): void {
@@ -157,6 +223,7 @@ export class TouchControlsUI {
       this.lockBtn.classList.toggle('visible', inSpace);
       this.brakeBtn.classList.toggle('visible', inSpace);
       this.root.classList.toggle('space-mode', inSpace);
+      this.applyLayout();
     }
 
     if (data.gunMode !== this.lastGunMode) {
@@ -220,6 +287,22 @@ export class TouchControlsUI {
   private bindTouchEvents(): void {
     const isFreshMouse = (e: MouseEvent): boolean =>
       e.button === 0 && performance.now() - this.lastTouchMs > 650;
+
+    // Prevent dead-space taps inside portrait bottom console deck from triggering canvas clicks
+    this.root.addEventListener(
+      'touchstart',
+      (e) => {
+        if (this.isPortrait) {
+          e.stopPropagation();
+        }
+      },
+      { passive: true }
+    );
+    this.root.addEventListener('mousedown', (e) => {
+      if (this.isPortrait) {
+        e.stopPropagation();
+      }
+    });
 
     // Left joystick multi-touch handling
     this.leftZone.addEventListener(

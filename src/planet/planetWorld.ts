@@ -63,6 +63,8 @@ const KEY_MATERIAL_TELEMETRY: Partial<Record<Material, MicroTelemetrySample>> = 
 
 export class PlanetWorld {
   public readonly manager: PlanetManager;
+  public viewW = VIEW_W;
+  public viewH = VIEW_H;
   public camX = 0;
   public camY = 16;
   public prevCamX = 0;
@@ -74,8 +76,10 @@ export class PlanetWorld {
   private readonly stars: StarDot[];
   private readonly offCanvas: HTMLCanvasElement;
   private readonly offCtx: CanvasRenderingContext2D;
-  private readonly imageData: ImageData;
-  private readonly buf32: Uint32Array;
+  private offW = OFF_W;
+  private offH = OFF_H;
+  private imageData: ImageData;
+  private buf32: Uint32Array;
 
   constructor(manager?: PlanetManager) {
     this.manager = manager ?? new PlanetManager();
@@ -165,10 +169,44 @@ export class PlanetWorld {
     return true;
   }
 
+  public setViewportSize(vw: number, vh: number): void {
+    const grid = this.grid;
+    const clampedW = Math.max(120, Math.min(360, vw));
+    const clampedH = Math.max(120, Math.min(grid.height, vh));
+    if (Math.abs(clampedW - this.viewW) < 0.01 && Math.abs(clampedH - this.viewH) < 0.01) {
+      return;
+    }
+
+    const oldCenterX = grid.wrapX(this.camX + this.viewW * 0.5);
+    const oldCenterY = this.camY + this.viewH * 0.58;
+
+    this.viewW = clampedW;
+    this.viewH = clampedH;
+
+    const nextOffW = Math.ceil(clampedW) + OVERSCAN;
+    const nextOffH = Math.ceil(clampedH) + OVERSCAN;
+    if (nextOffW !== this.offW || nextOffH !== this.offH) {
+      this.offW = nextOffW;
+      this.offH = nextOffH;
+      this.offCanvas.width = nextOffW;
+      this.offCanvas.height = nextOffH;
+      this.offCtx.imageSmoothingEnabled = false;
+      this.imageData = this.offCtx.createImageData(nextOffW, nextOffH);
+      this.buf32 = new Uint32Array(this.imageData.data.buffer);
+    }
+
+    const maxCamY = Math.max(0, grid.height - this.viewH);
+    const nextCamX = grid.wrapX(oldCenterX - this.viewW * 0.5);
+    const nextCamY = Math.max(0, Math.min(maxCamY, oldCenterY - this.viewH * 0.58));
+    this.camX = this.prevCamX = this.renderCamX = nextCamX;
+    this.camY = this.prevCamY = this.renderCamY = nextCamY;
+  }
+
   public snapCameraTo(targetX: number, targetY: number): void {
     const grid = this.grid;
-    const cx = grid.wrapX(targetX - VIEW_W * 0.5);
-    const cy = Math.max(0, Math.min(grid.height - VIEW_H, targetY - VIEW_H * 0.62));
+    const cx = grid.wrapX(targetX - this.viewW * 0.5);
+    const maxCamY = Math.max(0, grid.height - this.viewH);
+    const cy = Math.max(0, Math.min(maxCamY, targetY - this.viewH * 0.62));
     this.camX = this.prevCamX = this.renderCamX = cx;
     this.camY = this.prevCamY = this.renderCamY = cy;
   }
@@ -192,17 +230,15 @@ export class PlanetWorld {
 
   public followCamera(targetX: number, targetY: number, dt: number, grounded = false): void {
     const grid = this.grid;
-    const desiredX = grid.wrapX(targetX - VIEW_W * 0.5);
+    const desiredX = grid.wrapX(targetX - this.viewW * 0.5);
     const dx = grid.shortestDeltaX(this.camX, desiredX);
     const lerpX = 1 - Math.exp(-8.5 * dt);
     this.camX = grid.wrapX(this.camX + dx * lerpX);
 
-    const desiredY = Math.max(0, Math.min(grid.height - VIEW_H, targetY - VIEW_H * 0.58));
+    const maxCamY = Math.max(0, grid.height - this.viewH);
+    const desiredY = Math.max(0, Math.min(maxCamY, targetY - this.viewH * 0.58));
     const lerpY = 1 - Math.exp(-(grounded ? 6.5 : 8.5) * dt);
-    this.camY = Math.max(
-      0,
-      Math.min(grid.height - VIEW_H, this.camY + (desiredY - this.camY) * lerpY)
-    );
+    this.camY = Math.max(0, Math.min(maxCamY, this.camY + (desiredY - this.camY) * lerpY));
   }
 
   private project(wx: number, wy: number, cx: number, cy: number, vw: number, vh: number) {
@@ -212,7 +248,7 @@ export class PlanetWorld {
   }
 
   public worldToScreen(wx: number, wy: number): { sx: number; sy: number; visible: boolean } {
-    return this.project(wx, wy, this.renderCamX, this.renderCamY, VIEW_W, VIEW_H);
+    return this.project(wx, wy, this.renderCamX, this.renderCamY, this.viewW, this.viewH);
   }
 
   public screenToWorld(sx: number, sy: number): { wx: number; wy: number } {
@@ -336,8 +372,8 @@ export class PlanetWorld {
     // 1. Direct Uint32Array overscanned pixel terrain + sky + stars (locked to baseCamX/baseCamY)
     grid.renderViewport(
       this.buf32,
-      OFF_W,
-      OFF_H,
+      this.offW,
+      this.offH,
       baseCamX,
       baseCamY,
       this.animTick,
@@ -348,7 +384,8 @@ export class PlanetWorld {
     this.offCtx.putImageData(this.imageData, 0, 0);
 
     // World-locked static props & mechanisms share the exact same integer baseCam grid as terrain (zero terrain-prop desync)
-    const w2off = (wx: number, wy: number) => this.project(wx, wy, baseCamX, baseCamY, OFF_W, OFF_H);
+    const w2off = (wx: number, wy: number) =>
+      this.project(wx, wy, baseCamX, baseCamY, this.offW, this.offH);
 
     // 2. Shared planet props: Parked Spaceship + Oxygen Crystals + Sensors/Doors/Conduits
     this.drawParkedShip(this.offCtx, meta.shipX, meta.shipY, shipUnlocked, w2off);
@@ -369,8 +406,8 @@ export class PlanetWorld {
 
     return {
       canvas: this.offCanvas,
-      offW: OFF_W,
-      offH: OFF_H,
+      offW: this.offW,
+      offH: this.offH,
       fracX,
       fracY,
     };

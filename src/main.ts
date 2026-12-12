@@ -35,6 +35,21 @@ const TARGET_CYCLE_ORDER: Array<PlanetBody['id'] | null> = [
   null,
 ];
 
+interface ViewportLayout {
+  isPortrait: boolean;
+  vw: number;
+  vh: number;
+  dpr: number;
+  topHudCss: number;
+  vpTopCss: number;
+  vpHCss: number;
+  bottomControlsCss: number;
+  vpX: number;
+  vpY: number;
+  vpW: number;
+  vpH: number;
+}
+
 class ElDoradoGame {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -63,7 +78,21 @@ class ElDoradoGame {
   private activeOxygenVent: OxygenVent | null = null;
   private lockedPlanetId: PlanetBody['id'] | null = null;
   private exploreBadges: PlanetExploreBadgeMap = {};
-  private lastSpaceScale = 1;
+  private lastSpaceViewport = { x: 0, y: 0, w: 320, h: 180, scale: 1 };
+  private layout: ViewportLayout = {
+    isPortrait: false,
+    vw: 1280,
+    vh: 720,
+    dpr: 1,
+    topHudCss: 0,
+    vpTopCss: 0,
+    vpHCss: 720,
+    bottomControlsCss: 0,
+    vpX: 0,
+    vpY: 0,
+    vpW: 1280,
+    vpH: 720,
+  };
   private lastVentId: string | null = null;
   private lowO2WarnCooldown = 0;
   private dozeOverlayTimer = 0;
@@ -125,6 +154,9 @@ class ElDoradoGame {
         document.body.classList.toggle('touch-active', isTouch);
         if (!isTouch) {
           this.touchUI.resetTouches();
+        }
+        if (this.layout.isPortrait) {
+          this.handleResize();
         }
       },
       onToggleLog: () => {
@@ -304,6 +336,7 @@ class ElDoradoGame {
     });
 
     this.handleResize();
+    this.planet.snapCameraTo(this.astronaut.x, this.astronaut.y);
     window.addEventListener('resize', () => this.handleResize());
     window.addEventListener('orientationchange', () => {
       window.setTimeout(() => this.handleResize(), 60);
@@ -346,14 +379,129 @@ class ElDoradoGame {
     this.touchUI.resetTouches();
   }
 
+  private computePlanetViewport(cw: number, ch: number): {
+    offsetX: number;
+    offsetY: number;
+    drawW: number;
+    drawH: number;
+    scale: number;
+    logicalW: number;
+    logicalH: number;
+  } {
+    if (!this.layout.isPortrait) {
+      const scale = Math.min(cw / VIEW_W, ch / VIEW_H);
+      const drawW = Math.floor(VIEW_W * scale);
+      const drawH = Math.floor(VIEW_H * scale);
+      const offsetX = Math.floor((cw - drawW) * 0.5);
+      const offsetY = Math.floor((ch - drawH) * 0.5);
+      return { offsetX, offsetY, drawW, drawH, scale, logicalW: VIEW_W, logicalH: VIEW_H };
+    }
+
+    const { vpX, vpY, vpW, vpH } = this.layout;
+    // Scale pixel art by portrait game viewport height (~176 logical px), keeping visible width in [150, 320]
+    // and strictly square pixels (~1.8x-2.2x larger than letterboxed 16:9 on mobile portrait).
+    let scale = vpH / 176;
+    if (vpW / scale < 150) {
+      scale = vpW / 150;
+    } else if (vpW / scale > VIEW_W) {
+      scale = vpW / VIEW_W;
+    }
+    const maxLogicalH = Math.min(204, this.planet.grid.height);
+    if (vpH / scale > maxLogicalH) {
+      scale = vpH / maxLogicalH;
+    }
+    const logicalW = vpW / scale;
+    const logicalH = vpH / scale;
+    return { offsetX: vpX, offsetY: vpY, drawW: vpW, drawH: vpH, scale, logicalW, logicalH };
+  }
+
   private handleResize(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const vw = window.visualViewport?.width ?? window.innerWidth;
-    const vh = window.visualViewport?.height ?? window.innerHeight;
-    this.canvas.width = Math.max(320, Math.floor(vw * dpr));
-    this.canvas.height = Math.max(180, Math.floor(vh * dpr));
+    const vw = Math.max(320, window.visualViewport?.width ?? window.innerWidth);
+    const vh = Math.max(180, window.visualViewport?.height ?? window.innerHeight);
+    const cw = Math.max(320, Math.floor(vw * dpr));
+    const ch = Math.max(180, Math.floor(vh * dpr));
+    this.canvas.width = cw;
+    this.canvas.height = ch;
     this.ctx.imageSmoothingEnabled = false;
-    this.solar.ensureBg(this.canvas.width, this.canvas.height);
+
+    const isPortrait = vh > vw;
+    document.body.classList.toggle('is-portrait', isPortrait);
+
+    const uiStyle = window.getComputedStyle(this.uiRoot);
+    const safeTop = parseFloat(uiStyle.paddingTop) || 0;
+    const safeBottom = parseFloat(uiStyle.paddingBottom) || 0;
+
+    let topHudCss = 0;
+    let vpTopCss = 0;
+    let vpHCss = vh;
+    let bottomControlsCss = 0;
+    let vpX = 0;
+    let vpY = 0;
+    let vpW = cw;
+    let vpH = ch;
+
+    if (isPortrait) {
+      const usableH = Math.max(320, vh - safeTop - safeBottom);
+      topHudCss = Math.round(Math.max(84, Math.min(104, usableH * 0.115)));
+      const deckInnerH = this.input.isTouchDevice
+        ? Math.round(Math.max(212, Math.min(286, usableH * 0.33)))
+        : Math.round(Math.max(52, Math.min(72, usableH * 0.085)));
+
+      vpTopCss = Math.round(safeTop + topHudCss);
+      bottomControlsCss = Math.round(safeBottom + deckInnerH);
+      vpHCss = Math.max(180, Math.round(vh - vpTopCss - bottomControlsCss));
+
+      const minVpH = Math.round(usableH * 0.48);
+      if (vpHCss < minVpH && this.input.isTouchDevice) {
+        const deficit = minVpH - vpHCss;
+        bottomControlsCss = Math.round(Math.max(184 + safeBottom, bottomControlsCss - deficit));
+        vpHCss = Math.max(180, Math.round(vh - vpTopCss - bottomControlsCss));
+      }
+
+      const scaleY = ch / vh;
+      vpX = 0;
+      vpW = cw;
+      vpY = Math.max(0, Math.round(vpTopCss * scaleY));
+      vpH = Math.max(120, Math.min(ch - vpY, Math.round(vpHCss * scaleY)));
+
+      const rootStyle = document.documentElement.style;
+      rootStyle.setProperty('--portrait-hud-h', `${topHudCss}px`);
+      rootStyle.setProperty('--portrait-vp-top', `${vpTopCss}px`);
+      rootStyle.setProperty('--portrait-vp-h', `${vpHCss}px`);
+      rootStyle.setProperty('--portrait-controls-h', `${bottomControlsCss}px`);
+    }
+
+    this.layout = {
+      isPortrait,
+      vw,
+      vh,
+      dpr,
+      topHudCss,
+      vpTopCss,
+      vpHCss,
+      bottomControlsCss,
+      vpX,
+      vpY,
+      vpW,
+      vpH,
+    };
+
+    this.hud.setPortraitLayout(isPortrait, vpTopCss, vpTopCss + vpHCss);
+    this.touchUI.setPortraitLayout(isPortrait);
+
+    const pVp = this.computePlanetViewport(cw, ch);
+    this.planet.setViewportSize(pVp.logicalW, pVp.logicalH);
+    this.input.setViewportRect(
+      pVp.offsetX,
+      pVp.offsetY,
+      pVp.drawW,
+      pVp.drawH,
+      pVp.logicalW,
+      pVp.logicalH
+    );
+
+    this.solar.ensureBg(isPortrait ? vpW : cw, isPortrait ? vpH : ch);
     this.input.refreshCanvasRect();
   }
 
@@ -366,8 +514,17 @@ class ElDoradoGame {
     ) {
       return;
     }
-    const lx = canvasX / Math.max(0.1, this.lastSpaceScale);
-    const ly = canvasY / Math.max(0.1, this.lastSpaceScale);
+    const vp = this.lastSpaceViewport;
+    if (
+      canvasX < vp.x ||
+      canvasX > vp.x + vp.w ||
+      canvasY < vp.y ||
+      canvasY > vp.y + vp.h
+    ) {
+      return;
+    }
+    const lx = (canvasX - vp.x) / Math.max(0.1, vp.scale);
+    const ly = (canvasY - vp.y) / Math.max(0.1, vp.scale);
     const picked = this.solar.pickPlanetAtLogical(lx, ly);
     if (!picked) return;
 
@@ -1711,6 +1868,11 @@ class ElDoradoGame {
       this.renderPlanetView(ctx, cw, ch, alpha);
     }
 
+    const overlayCenterY = this.layout.isPortrait
+      ? this.layout.vpY + this.layout.vpH * 0.5
+      : ch * 0.5;
+    const overlayFontBase = this.layout.isPortrait ? Math.min(cw, this.layout.vpH) : cw;
+
     // Smooth Doze / Time Fast-Forward Overlay
     if (this.dozeOverlayTimer > 0) {
       const p = 1 - this.dozeOverlayTimer / 0.85;
@@ -1719,9 +1881,9 @@ class ElDoradoGame {
       ctx.fillRect(0, 0, cw, ch);
       if (alpha > 0.25) {
         ctx.fillStyle = `rgba(235, 224, 255, ${Math.min(1, alpha * 1.3).toFixed(3)})`;
-        ctx.font = `bold ${Math.max(14, Math.floor(cw * 0.018))}px sans-serif`;
+        ctx.font = `bold ${Math.max(13, Math.floor(overlayFontBase * 0.022))}px sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText(this.dozeOverlayLabel, cw * 0.5, ch * 0.48);
+        ctx.fillText(this.dozeOverlayLabel, cw * 0.5, overlayCenterY, cw * 0.9);
       }
     }
 
@@ -1733,9 +1895,9 @@ class ElDoradoGame {
       ctx.fillRect(0, 0, cw, ch);
       if (alpha > 0.35) {
         ctx.fillStyle = `rgba(225, 245, 255, ${alpha})`;
-        ctx.font = `bold ${Math.max(14, Math.floor(cw * 0.018))}px sans-serif`;
+        ctx.font = `bold ${Math.max(13, Math.floor(overlayFontBase * 0.022))}px sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText(this.state.transition.label, cw * 0.5, ch * 0.5);
+        ctx.fillText(this.state.transition.label, cw * 0.5, overlayCenterY, cw * 0.9);
       }
     }
 
@@ -1747,10 +1909,10 @@ class ElDoradoGame {
 
       const grad = ctx.createRadialGradient(
         cw * 0.5,
-        ch * 0.5,
+        overlayCenterY,
         r * 0.1,
         cw * 0.5,
-        ch * 0.5,
+        overlayCenterY,
         Math.max(1, r)
       );
       grad.addColorStop(0, `rgba(235, 252, 255, ${Math.min(1, p * 1.6)})`);
@@ -1765,9 +1927,9 @@ class ElDoradoGame {
         ctx.fillRect(0, 0, cw, ch);
 
         ctx.fillStyle = `rgba(14, 24, 48, ${fadeWhite})`;
-        ctx.font = `bold ${Math.max(15, Math.floor(cw * 0.02))}px sans-serif`;
+        ctx.font = `bold ${Math.max(14, Math.floor(overlayFontBase * 0.024))}px sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText(this.state.supernova.reason, cw * 0.5, ch * 0.5);
+        ctx.fillText(this.state.supernova.reason, cw * 0.5, overlayCenterY, cw * 0.9);
       }
     }
   }
@@ -1776,6 +1938,9 @@ class ElDoradoGame {
     const aimAngle = this.input.getCurrentAimAngle();
     const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
     const interpAlpha = modalOpen || this.state.mode !== 'PLANET' ? 1 : alpha;
+
+    const vp = this.computePlanetViewport(cw, ch);
+    this.planet.setViewportSize(vp.logicalW, vp.logicalH);
 
     this.planet.updateRenderCamera(interpAlpha);
     const frame = this.planet.renderToOffscreen(
@@ -1789,13 +1954,15 @@ class ElDoradoGame {
     ctx.fillStyle = '#050811';
     ctx.fillRect(0, 0, cw, ch);
 
-    const scale = Math.min(cw / VIEW_W, ch / VIEW_H);
-    const drawW = Math.floor(VIEW_W * scale);
-    const drawH = Math.floor(VIEW_H * scale);
-    const offsetX = Math.floor((cw - drawW) * 0.5);
-    const offsetY = Math.floor((ch - drawH) * 0.5);
-
-    this.input.setViewportRect(offsetX, offsetY, drawW, drawH, VIEW_W, VIEW_H);
+    const { offsetX, offsetY, drawW, drawH, scale } = vp;
+    this.input.setViewportRect(
+      offsetX,
+      offsetY,
+      drawW,
+      drawH,
+      this.planet.viewW,
+      this.planet.viewH
+    );
 
     // Clip to exact viewport and blit overscanned terrain + static props at continuous sub-pixel camera offset
     ctx.save();
@@ -1831,10 +1998,18 @@ class ElDoradoGame {
   }
 
   private renderSpaceView(ctx: CanvasRenderingContext2D, cw: number, ch: number, alpha: number): void {
-    const scale = Math.max(1, Math.min(cw / 560, ch / 330));
-    this.lastSpaceScale = scale;
-    const logicalW = cw / scale;
-    const logicalH = ch / scale;
+    const isPortrait = this.layout.isPortrait;
+    const vpX = isPortrait ? this.layout.vpX : 0;
+    const vpY = isPortrait ? this.layout.vpY : 0;
+    const vpW = isPortrait ? this.layout.vpW : cw;
+    const vpH = isPortrait ? this.layout.vpH : ch;
+
+    const scale = isPortrait
+      ? Math.max(1, Math.min(vpW / 320, vpH / 340))
+      : Math.max(1, Math.min(cw / 560, ch / 330));
+    this.lastSpaceViewport = { x: vpX, y: vpY, w: vpW, h: vpH, scale };
+    const logicalW = vpW / scale;
+    const logicalH = vpH / scale;
     const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
     const t = modalOpen || this.state.mode !== 'SPACE' ? 1 : alpha;
 
@@ -1864,9 +2039,26 @@ class ElDoradoGame {
           }
         : null;
 
-    this.solar.drawBg(ctx, cw, ch);
-    ctx.save();
-    ctx.scale(scale, scale);
+    if (isPortrait) {
+      ctx.fillStyle = '#050814';
+      ctx.fillRect(0, 0, cw, ch);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(vpX, vpY, vpW, vpH);
+      ctx.clip();
+      ctx.translate(vpX, vpY);
+      this.solar.drawBg(ctx, vpW, vpH);
+      ctx.scale(scale, scale);
+    } else {
+      this.solar.drawBg(ctx, cw, ch);
+      ctx.save();
+      ctx.scale(scale, scale);
+    }
+
+    const safeInsets = isPortrait
+      ? { top: 34, bottom: 20, left: 32, right: 32 }
+      : undefined;
+
     this.solar.render(
       ctx,
       logicalW,
@@ -1883,7 +2075,8 @@ class ElDoradoGame {
       this.exploreBadges,
       beaconBadge,
       orreryPreview,
-      renderOrbitTime
+      renderOrbitTime,
+      safeInsets
     );
     this.ship.render(
       ctx,
