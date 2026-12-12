@@ -132,12 +132,14 @@ export class Astronaut {
   ): string | null {
     this.prevX = this.x;
     this.prevY = this.y;
-    // Check medium at head, torso & feet
+    // Check medium at head, torso & feet (distinguish deep immersion from shallow puddles)
     const headMat = grid.get(Math.floor(this.x), Math.floor(this.y - 12));
     const torsoMat = grid.get(Math.floor(this.x), Math.floor(this.y - 7));
     const feetMat = grid.get(Math.floor(this.x), Math.floor(this.y - 2));
-    this.inWater = torsoMat === Material.WATER || feetMat === Material.WATER;
-    const submerged = headMat === Material.WATER || torsoMat === Material.WATER;
+    const deepWater = headMat === Material.WATER || torsoMat === Material.WATER;
+    const shallowWater = !deepWater && feetMat === Material.WATER;
+    this.inWater = deepWater;
+    const submerged = deepWater;
 
     // Lava hazard check
     if (torsoMat === Material.LAVA || feetMat === Material.LAVA) {
@@ -149,10 +151,8 @@ export class Astronaut {
       this.lavaExposure = Math.max(0, this.lavaExposure - dt * 2);
     }
 
-    // Anti-burial nudge if falling sand accumulates on top of the astronaut
-    if (grid.isSolid(this.x, this.y - 2) && !grid.isSolid(this.x, this.y - this.height - 2)) {
-      this.y -= 1;
-    }
+    // Robust anti-burial & multi-direction de-overlap (prevents sand burial or 1px corner softlocks)
+    this.resolveEmbeddedOverlap(grid, input.moveX);
 
     // Facing follows movement or aim
     if (Math.abs(input.moveX) > 0.15) {
@@ -162,7 +162,7 @@ export class Astronaut {
     }
 
     // Horizontal acceleration & crisp control
-    const maxWalkSpeed = this.inWater ? 34 : 52;
+    const maxWalkSpeed = deepWater ? 38 : shallowWater ? 46 : 52;
     const accel = this.grounded ? 420 : 250;
     const targetVx = input.moveX * maxWalkSpeed;
 
@@ -192,15 +192,15 @@ export class Astronaut {
     }
 
     // Jump impulse
-    if (input.jumpPressed && (this.coyoteTimer > 0 || this.inWater)) {
-      this.vy = this.inWater ? -62 : -78;
+    if (input.jumpPressed && (this.coyoteTimer > 0 || deepWater)) {
+      this.vy = deepWater ? -68 : shallowWater ? -76 : -78;
       this.grounded = false;
       this.coyoteTimer = 0;
     }
 
     // Gravity scaled by planet
     const gScale = env.gravityScale || 1;
-    const gravity = (this.inWater ? 115 : 235) * gScale;
+    const gravity = (deepWater ? 115 : 235) * gScale;
 
     // Steam Updraft detection (zero fuel cost!)
     this.steamDensity = this.sampleSteamDensity(grid);
@@ -208,7 +208,7 @@ export class Astronaut {
 
     // Jetpack thrust (calibrated so a full 100-fuel tank climbs ~40-44px vertically on Homeworld)
     const wantsJet =
-      input.jetpackHeld && (!this.grounded || input.moveX === 0 || this.vy < -10 || this.fuel > 12);
+      input.jetpackHeld && (!this.grounded || input.moveX === 0 || this.vy < -10 || this.fuel > 6);
     this.jetpacking = false;
 
     if (wantsJet && this.fuel > 0.5) {
@@ -217,7 +217,7 @@ export class Astronaut {
         this.grounded = false;
       }
       this.jetpacking = true;
-      const jetAccel = (this.inWater ? 230 : 290) * gScale;
+      const jetAccel = (deepWater ? 275 : 290) * gScale;
       if (this.vy > -50) {
         this.vy = Math.max(-50, this.vy - jetAccel * dt);
       }
@@ -242,7 +242,7 @@ export class Astronaut {
     }
 
     // Apply gravity
-    this.vy = Math.min(this.inWater ? 55 : 155, this.vy + gravity * dt);
+    this.vy = Math.min(deepWater ? 55 : 155, this.vy + gravity * dt);
 
     // Apply Steam Updraft lift (smooth upward acceleration up to vy = -74 px/s, zero fuel drain!)
     if (this.inSteamUpdraft) {
@@ -270,8 +270,8 @@ export class Astronaut {
     // Move horizontally with pixel micro-stepping and auto step-up over 1..4px bumps
     this.moveHorizontal(this.vx * dt, grid);
 
-    // Move vertically with pixel micro-stepping
-    this.moveVertical(this.vy * dt, grid);
+    // Move vertically with pixel micro-stepping (and subtle ceiling-lip corner slide)
+    this.moveVertical(this.vy * dt, grid, input.moveX);
 
     // Oxygen management across atmospheric & airless planets
     if (submerged && !env.nearOxygenVent) {
@@ -368,11 +368,20 @@ export class Astronaut {
     return !this.overlapsSolid(grid, this.x, this.y);
   }
 
+  private getHitboxBounds(
+    cx: number,
+    bottomY: number
+  ): { left: number; right: number; top: number; bottom: number } {
+    return {
+      left: Math.floor(cx - this.halfW),
+      right: Math.floor(cx + this.halfW - 0.01),
+      top: Math.floor(bottomY - this.height),
+      bottom: Math.floor(bottomY - 0.001),
+    };
+  }
+
   private overlapsSolid(grid: CellularGrid, cx: number, bottomY: number): boolean {
-    const left = Math.floor(cx - this.halfW);
-    const right = Math.floor(cx + this.halfW - 0.01);
-    const top = Math.floor(bottomY - this.height);
-    const bottom = Math.floor(bottomY - 0.001);
+    const { left, right, top, bottom } = this.getHitboxBounds(cx, bottomY);
 
     for (let py = top; py <= bottom; py++) {
       for (let px = left; px <= right; px++) {
@@ -384,10 +393,177 @@ export class Astronaut {
     return false;
   }
 
+  private countSolidOverlaps(grid: CellularGrid, cx: number, bottomY: number): number {
+    const { left, right, top, bottom } = this.getHitboxBounds(cx, bottomY);
+    let count = 0;
+
+    for (let py = top; py <= bottom; py++) {
+      for (let px = left; px <= right; px++) {
+        if (grid.isSolid(px, py)) {
+          count++;
+        }
+      }
+    }
+    return count;
+  }
+
+  private isInsideBounds(
+    px: number,
+    py: number,
+    box: { left: number; right: number; top: number; bottom: number }
+  ): boolean {
+    return px >= box.left && px <= box.right && py >= box.top && py <= box.bottom;
+  }
+
+  /**
+   * Relocates a loose SAND grain out of the astronaut's hitbox to a nearby open cell (conserving sand where possible).
+   */
+  private relocateSandGrain(
+    grid: CellularGrid,
+    sx: number,
+    sy: number,
+    box: { left: number; right: number; top: number; bottom: number },
+    preferDir: number
+  ): void {
+    const idx = grid.index(sx, sy);
+    const cv = grid.colorVar[idx];
+    grid.set(sx, sy, Material.EMPTY);
+
+    const dir = preferDir < 0 ? -1 : 1;
+    for (let r = 1; r <= 6; r++) {
+      const candidates: Array<[number, number]> = [
+        [sx + dir * r, sy - 1],
+        [sx + dir * r, sy],
+        [sx - dir * r, sy - 1],
+        [sx - dir * r, sy],
+        [sx, sy - r],
+        [sx + dir * r, sy - r],
+        [sx - dir * r, sy - r],
+      ];
+      for (const [cx, cy] of candidates) {
+        if (cy < 1 || cy >= grid.height - 1) continue;
+        if (this.isInsideBounds(cx, cy, box)) continue;
+        const m = grid.get(cx, cy);
+        if (m === Material.EMPTY || m === Material.STEAM || m === Material.FIRE) {
+          grid.set(cx, cy, Material.SAND, cv);
+          return;
+        }
+        if (m === Material.WATER) {
+          grid.set(cx, cy, Material.SAND, cv);
+          grid.set(sx, sy, Material.WATER);
+          return;
+        }
+      }
+    }
+  }
+
+  /**
+   * Resolves any pre-existing solid overlap caused by falling/settling sand or 1px geometry corners.
+   * Guarantees the astronaut is never immobilized by embedded sand or single-pixel snagging.
+   */
+  private resolveEmbeddedOverlap(grid: CellularGrid, moveX: number): void {
+    if (!this.overlapsSolid(grid, this.x, this.y)) return;
+
+    const box = this.getHitboxBounds(this.x, this.y);
+    const sandCells: Array<[number, number]> = [];
+    for (let py = box.top; py <= box.bottom; py++) {
+      for (let px = box.left; px <= box.right; px++) {
+        if (grid.get(px, py) === Material.SAND) {
+          sandCells.push([px, py]);
+        }
+      }
+    }
+
+    // 1. If loose sand encroached into the hitbox, first try rising cleanly onto the sand surface
+    if (sandCells.length > 0) {
+      for (let up = 1; up <= 6; up++) {
+        const ny = this.y - up;
+        if (ny >= this.height + 2 && !this.overlapsSolid(grid, this.x, ny)) {
+          this.y = ny;
+          return;
+        }
+      }
+
+      // If rising hits a ceiling or sand buried torso/sides, gently push the embedded sand grains out of the hitbox
+      const preferDir = moveX !== 0 ? -Math.sign(moveX) : -this.facing;
+      for (const [px, py] of sandCells) {
+        if (grid.get(px, py) === Material.SAND) {
+          this.relocateSandGrain(grid, px, py, box, preferDir);
+        }
+      }
+      if (!this.overlapsSolid(grid, this.x, this.y)) {
+        return;
+      }
+    }
+
+    // 2. General multi-direction micro-unstick search for non-sand solid overlaps (increasing radius 1..6)
+    const dir = moveX !== 0 ? Math.sign(moveX) : this.facing;
+    for (let r = 1; r <= 6; r++) {
+      const offsets: Array<[number, number]> = [
+        [0, -r],
+        [dir * r, -r],
+        [-dir * r, -r],
+        [dir * r, 0],
+        [-dir * r, 0],
+        [0, r],
+        [dir * r, r],
+        [-dir * r, r],
+      ];
+      for (const [ox, oy] of offsets) {
+        const nx = grid.wrapX(this.x + ox);
+        const ny = this.y + oy;
+        if (ny < this.height + 2 || ny >= grid.height - 1) continue;
+        if (this.overlapsSolid(grid, nx, ny)) continue;
+        const feetM = grid.get(Math.floor(nx), Math.floor(ny - 2));
+        const torsoM = grid.get(Math.floor(nx), Math.floor(ny - 7));
+        if (feetM === Material.LAVA || torsoM === Material.LAVA) continue;
+        this.x = nx;
+        this.y = ny;
+        return;
+      }
+    }
+  }
+
+  /**
+   * When auto step-up is blocked by an overhead ceiling/platform and ONLY shallow ankle-height loose SAND (<= 4px)
+   * obstructs the next horizontal step, brush those loose grains aside so the astronaut can wade through cleanly.
+   * Tall sand barriers (e.g. blocked doorways > 4px) remain completely solid!
+   */
+  private tryDisplaceAnkleSand(
+    grid: CellularGrid,
+    nextX: number,
+    bottomY: number,
+    moveDir: number
+  ): boolean {
+    const box = this.getHitboxBounds(nextX, bottomY);
+    const ankleTop = Math.floor(bottomY - 4);
+    const sandCells: Array<[number, number]> = [];
+
+    for (let py = box.top; py <= box.bottom; py++) {
+      for (let px = box.left; px <= box.right; px++) {
+        if (!grid.isSolid(px, py)) continue;
+        if (grid.get(px, py) !== Material.SAND || py < ankleTop) {
+          return false;
+        }
+        sandCells.push([px, py]);
+      }
+    }
+
+    if (sandCells.length === 0) return false;
+
+    for (const [px, py] of sandCells) {
+      if (grid.get(px, py) === Material.SAND) {
+        this.relocateSandGrain(grid, px, py, box, -moveDir);
+      }
+    }
+    return !this.overlapsSolid(grid, nextX, bottomY);
+  }
+
   private moveHorizontal(dx: number, grid: CellularGrid): void {
     const steps = Math.ceil(Math.abs(dx));
     if (steps === 0) return;
     const stepSize = dx / steps;
+    const moveDir = Math.sign(dx);
 
     for (let i = 0; i < steps; i++) {
       const nextX = grid.wrapX(this.x + stepSize);
@@ -404,7 +580,18 @@ export class Astronaut {
             break;
           }
         }
+        if (!stepped && this.tryDisplaceAnkleSand(grid, nextX, this.y, moveDir)) {
+          this.x = nextX;
+          this.vx *= 0.86;
+          stepped = true;
+        }
         if (!stepped) {
+          // Emergency escape: if currently still overlapping solid, allow moving in a direction that strictly reduces overlap
+          const curOverlap = this.countSolidOverlaps(grid, this.x, this.y);
+          if (curOverlap > 0 && this.countSolidOverlaps(grid, nextX, this.y) < curOverlap) {
+            this.x = nextX;
+            continue;
+          }
           this.vx = 0;
           break;
         }
@@ -412,7 +599,7 @@ export class Astronaut {
     }
   }
 
-  private moveVertical(dy: number, grid: CellularGrid): void {
+  private moveVertical(dy: number, grid: CellularGrid, moveX = 0): void {
     const steps = Math.ceil(Math.abs(dy));
     if (steps === 0) {
       this.grounded = this.overlapsSolid(grid, this.x, this.y + 0.05);
@@ -432,6 +619,29 @@ export class Astronaut {
       if (!this.overlapsSolid(grid, this.x, nextY)) {
         this.y = nextY;
       } else {
+        // When rising (jump/jetpack), gently slide past 1..2px ceiling lip snags
+        if (stepSize < 0) {
+          let nudged = false;
+          const pref = moveX !== 0 ? Math.sign(moveX) : this.facing;
+          for (const offset of [pref, -pref, pref * 2, -pref * 2]) {
+            const candidateX = grid.wrapX(this.x + offset);
+            if (!this.overlapsSolid(grid, candidateX, nextY)) {
+              this.x = candidateX;
+              this.y = nextY;
+              nudged = true;
+              break;
+            }
+          }
+          if (nudged) continue;
+        }
+
+        // Emergency escape: if currently overlapping solid, allow moving in a direction that strictly reduces overlap
+        const curOverlap = this.countSolidOverlaps(grid, this.x, this.y);
+        if (curOverlap > 0 && this.countSolidOverlaps(grid, this.x, nextY) < curOverlap) {
+          this.y = nextY;
+          continue;
+        }
+
         if (stepSize > 0) {
           const snappedY = Math.floor(nextY);
           if (snappedY >= this.y && !this.overlapsSolid(grid, this.x, snappedY)) {

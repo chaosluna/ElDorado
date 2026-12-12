@@ -74,7 +74,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     {
       id: 'vent_shaft',
       x: 368,
-      y: 175,
+      y: 172,
       radius: 24,
       label: '古代通风口 · 斜井阶台',
       canDoze: true,
@@ -402,11 +402,10 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   // Wide open throat into the stele chamber (y = 192..216 -> 25px headroom)
   fillRect(grid, 332, 192, 41, 25, Material.EMPTY);
 
-  // Three well-spaced climbable ancient stone terrace steps on east wall of shaft (24px clear headroom below step 1!)
-  // Each leaves >= 22px open shaft to the left, effortlessly climbable to the surface!
-  fillRect(grid, 363, 191, 10, 2, Material.RUIN_STONE); // 24px clear headroom above cavern floor (y=193..216)
-  fillRect(grid, 363, 175, 10, 2, Material.RUIN_STONE); // 16px above step 1 (shaft O2 vent sits here)
-  fillRect(grid, 363, 159, 10, 2, Material.RUIN_STONE); // 16px above step 2 (9px below surface rim)
+  // Two well-spaced climbable ancient stone terrace steps on east wall of shaft (>=20px clear headroom everywhere!)
+  // Each leaves >= 26px open shaft to the left, effortlessly climbable to the surface without head-bonking!
+  fillRect(grid, 364, 194, 9, 2, Material.RUIN_STONE); // 21px clear headroom above cavern floor (y=196..216)
+  fillRect(grid, 364, 172, 9, 2, Material.RUIN_STONE); // 20px clear headroom above step 1 (y=174..193); 20px below surface rim y=152 (shaft O2 vent sits here)
 
   // 4.5 v0.35 Optional Secondary Chamber — Subterranean Sand-Displacement Hydro Vault (x = 373..524, y = 180..235)
   // Completely below Observatory floor (y=152..163) with zero interference on prelude/mainline!
@@ -445,18 +444,18 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
     }
   }
 
-  // Diggable golden sand drift partially plugging the lower cave throat (~180 grains, easy to clear)
-  for (let y = 202; y < 217; y++) {
-    const progress = (y - 202) / 15;
-    const halfW = Math.round(4 + progress * 6);
-    const cx = 352;
+  // Diggable golden sand drift in the lower cave east of the oxygen crystal (~130 grains, keeps crystal landing pad clear!)
+  for (let y = 206; y < 217; y++) {
+    const progress = (y - 206) / 11;
+    const halfW = Math.round(3 + progress * 4);
+    const cx = 356;
     for (let x = cx - halfW; x <= cx + halfW; x++) {
       if (grid.get(x, y) === Material.EMPTY) {
         grid.set(x, y, Material.SAND);
       }
     }
   }
-  fillCircle(grid, 344, 152, 4, Material.SAND, true);
+  fillCircle(grid, 378, 151, 4, Material.SAND, true);
 
   // 5. Village Observatory (x = 398..545, floor y = 152)
   fillRect(grid, 398, 152, 148, 12, Material.RUIN_STONE);
@@ -468,9 +467,9 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 414, 155, 3, 3, Material.RUIN_STONE);
   fillRect(grid, 433, 155, 3, 3, Material.RUIN_STONE);
 
-  // West wall with tall entrance doorway (y = 126..151 open)
-  fillRect(grid, 401, 110, 5, 16, Material.RUIN_STONE);
-  fillRect(grid, 398, 124, 11, 3, Material.WOOD);
+  // West wall with tall entrance doorway (y = 124..151 open -> 28px headroom)
+  fillRect(grid, 401, 110, 5, 13, Material.RUIN_STONE);
+  fillRect(grid, 398, 121, 11, 3, Material.WOOD);
 
   // East wall upper lintel (doorway x=538..542, y=128..151 is managed by GridDoor `obs_east_gate`!)
   fillRect(grid, 538, 110, 5, 18, Material.RUIN_STONE);
@@ -496,12 +495,12 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   fillRect(grid, 546, 132, 6, 2, Material.RUIN_STONE);
   fillRect(grid, 546, 119, 6, 2, Material.RUIN_STONE);
 
-  // Interior partition wall separating Main Hall from Memory Statue Sanctum
-  fillRect(grid, 480, 111, 5, 16, Material.RUIN_STONE);
-  fillRect(grid, 480, 127, 5, 25, Material.THIN_ICE);
+  // Interior partition wall separating Main Hall from Memory Statue Sanctum (2px THIN_ICE matches all other curtains -> clean melt, no puddle trap!)
+  fillRect(grid, 480, 111, 5, 14, Material.RUIN_STONE);
+  fillRect(grid, 481, 125, 2, 27, Material.THIN_ICE);
 
-  // Elevated wooden observation shelf inside main hall (23px headroom beneath -> exceeds 20px redline!)
-  fillRect(grid, 409, 127, 14, 2, Material.WOOD);
+  // Elevated wooden observation shelf inside main hall (30px headroom above floor -> >=20px even atop sensor-dish sand!)
+  fillRect(grid, 409, 120, 14, 2, Material.WOOD);
   // Pedestal for Memory Statue in Inner Sanctum with smooth 2px side steps
   fillRect(grid, 504, 148, 18, 4, Material.RUIN_STONE);
   fillRect(grid, 501, 150, 3, 2, Material.RUIN_STONE);
@@ -540,7 +539,7 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   // Re-ensure west entrance is firmly sealed by sand after settling
-  for (let y = 126; y < 152; y++) {
+  for (let y = 124; y < 152; y++) {
     for (let x = 399; x <= 407; x++) {
       if (grid.get(x, y) === Material.EMPTY) {
         grid.set(x, y, Material.SAND);
