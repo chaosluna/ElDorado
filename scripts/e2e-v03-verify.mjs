@@ -291,7 +291,7 @@ async function runHomeworldPreludeToSpace(page, opts = {}) {
     [1.0, 0.22],
     [1.0, 0.36],
   ];
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 85; i++) {
     const [dx, dy] = iceDirs[i % iceDirs.length];
     await aimAndFire(dx, dy);
     await page.waitForTimeout(220);
@@ -304,7 +304,8 @@ async function runHomeworldPreludeToSpace(page, opts = {}) {
   await page.keyboard.up('KeyD');
   await stopFire();
   if (!statueActivated) {
-    throw new Error('Failed to melt THIN_ICE partition and activate Memory Statue');
+    const lastHud = await getHud(page);
+    throw new Error(`Failed to melt THIN_ICE partition and activate Memory Statue (HUD: ${JSON.stringify(lastHud)})`);
   }
   await dismissDialogue(page);
 
