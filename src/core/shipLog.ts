@@ -28,6 +28,7 @@ export interface ShipLogNodeState extends ClueDefinition {
 export interface TimelineKnowledgeState {
   hourglass: boolean;
   comet: boolean;
+  hollow: boolean;
 }
 
 export interface OrreryKnowledgeState {
@@ -49,7 +50,7 @@ export const REGION_LABELS: Record<ClueRegion, { name: string; color: string }> 
   homeworld: { name: '壁炉星 · 母星', color: '#69e29c' },
   hourglass: { name: '沙漏星 · 流沙神殿', color: '#f5b454' },
   comet: { name: '冰彗星 · 寒核裂隙', color: '#6ef2ff' },
-  hollow: { name: '碎空星 · 外环伏笔', color: '#b48cff' },
+  hollow: { name: '碎空星 · 奇点圣殿', color: '#b48cff' },
 };
 
 /**
@@ -258,8 +259,8 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '碎空星扫描',
     lockedTitle: '外环轨道 · 裂壳行星',
     description:
-      '地壳内部监测到强引力奇点与灼热岩浆流，悬空古石桥正在随循环时间蚀断。目前奇点引力场尚在沉眠，轨道遥测已记录其外环特征；三颗旧星的隐秘次生密室中仍散落着先民关于奇点休眠真相的档案。',
-    links: ['hollow_dormancy_log', 'hollow_gravity_seal', 'hollow_tidal_archive'],
+      '地壳内部监测到强引力奇点与灼热岩浆流，悬空古石桥正在随循环时间蚀断。轨道遥测已标定西侧着陆台，可驾船着陆探访熔核悬桥与奇点圣殿。',
+    links: ['hollow_surface', 'hollow_dormancy_log', 'hollow_gravity_seal', 'hollow_tidal_archive'],
     graphX: 266,
     graphY: 372,
   },
@@ -287,6 +288,46 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     graphX: 612,
     graphY: 372,
   },
+
+  // ===== Hollow Planet Phase 4A Landable Nodes (3 nodes; total 21) =====
+  {
+    id: 'hollow_surface',
+    region: 'hollow',
+    title: '碎空星 · 熔核悬桥观测碑',
+    shortTitle: '熔核悬桥',
+    lockedTitle: '碎空星 · 熔核悬桥',
+    description:
+      '碎空星无自然大气、低重力（0.72×），须留意氧气并善用飞船与补氧晶簇。东侧三跨脆蚀古岩悬桥正受上方熔岩持续滴蚀，将于 1:45 彻底崩塌；在桥面喷沙隔热（或融冰凝结玄武岩盾）可延缓蚀穿、抢先冲抵东侧熔核天文台。',
+    links: ['hollow_observatory', 'hollow_freq'],
+    graphX: 196,
+    graphY: 432,
+  },
+  {
+    id: 'hollow_observatory',
+    region: 'hollow',
+    title: '熔核天文台 · 奇点抛射录',
+    shortTitle: '熔核天文台',
+    lockedTitle: '碎空星 · 熔核天文台',
+    description:
+      '护桥过渊抵达东侧天文台。地板东端开有一道 6px 窄缝（宇航员走过不掉坑，可投入探测信标照亮下方漆黑暗腔），隔缝融开暗腔薄冰水袋浇向熔岩铁栅起汽触发汽压皿，即可提前打开西下方维护光门直抵奇点圣殿；档案亦记述 1:45 悬桥崩塌时中跨封匣将坠入奇点。',
+    links: ['hollow_freq'],
+    graphX: 386,
+    graphY: 432,
+  },
+  {
+    id: 'hollow_freq',
+    region: 'hollow',
+    title: '奇点圣殿 · 碎空频率（●-61）',
+    shortTitle: '碎空 ●-61',
+    lockedTitle: '奇点圣殿 · 未知频率',
+    description:
+      '【古代共鸣频率 IV · 碎空：●-61】已入库！经天文台蒸汽捷径或 1:45 断桥砸开的顶盖裂隙潜入奇点圣殿，借中央奇点反重力升流区无耗燃料飘上西高台收录。东侧维护通道可安全返船。',
+    links: ['echo_core'],
+    keyClue: true,
+    frequencyCode: '●-61',
+    graphX: 576,
+    graphY: 432,
+  },
 ];
 
 interface PersistedShipLog {
@@ -309,6 +350,7 @@ export class ShipLog {
   private readonly cachedTimelineKnowledge: TimelineKnowledgeState = {
     hourglass: false,
     comet: false,
+    hollow: false,
   };
   private timelineKnowledgeDirty = true;
 
@@ -433,6 +475,13 @@ export class ShipLog {
         planetName: '冰彗星',
         unlocked: this.discovered.has('comet_core_freq'),
       },
+      {
+        clueId: 'hollow_freq',
+        code: '●-61',
+        name: '碎空频率 (IV)',
+        planetName: '碎空星',
+        unlocked: this.discovered.has('hollow_freq'),
+      },
     ];
   }
 
@@ -460,6 +509,12 @@ export class ShipLog {
         this.discovered.has('comet_surface') ||
         this.discovered.has('hourglass_freq') ||
         this.discovered.has('comet_core_freq');
+      this.cachedTimelineKnowledge.hollow =
+        this.discovered.has('orbit_hollow') ||
+        this.discovered.has('hollow_surface') ||
+        this.discovered.has('hollow_observatory') ||
+        this.discovered.has('hollow_dormancy_log') ||
+        this.discovered.has('hollow_tidal_archive');
     }
     return this.cachedTimelineKnowledge;
   }
@@ -483,6 +538,9 @@ export class ShipLog {
       this.discovered.has('hollow_tidal_archive');
     out.hollow =
       this.discovered.has('orbit_hollow') ||
+      this.discovered.has('hollow_surface') ||
+      this.discovered.has('hollow_observatory') ||
+      this.discovered.has('hollow_freq') ||
       this.discovered.has('hollow_dormancy_log') ||
       this.discovered.has('hollow_gravity_seal') ||
       this.discovered.has('hollow_tidal_archive');
@@ -584,7 +642,7 @@ export class ShipLog {
         this.loopCounter = Math.floor(parsed.loopCount);
       }
 
-      if (migrated || parsed.version !== 3) {
+      if (migrated || parsed.version !== 4) {
         this.save();
       }
     } catch {
@@ -595,7 +653,7 @@ export class ShipLog {
   private save(): void {
     try {
       const data: PersistedShipLog = {
-        version: 3,
+        version: 4,
         discovered: Array.from(this.discovered),
         hasLinkedStatue: this.hasLinkedStatueFlag,
         shipUnlocked: this.shipUnlockedFlag,

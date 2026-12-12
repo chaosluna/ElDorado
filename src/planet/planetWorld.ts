@@ -13,6 +13,7 @@ import {
 } from './mechanisms';
 import { PlanetManager } from './planetManager';
 import {
+  AntigravityZone,
   isHiddenHollowInteractable,
   OxygenVent,
   PixelSensorRegion,
@@ -65,6 +66,7 @@ const KEY_MATERIAL_TELEMETRY: Partial<Record<Material, MicroTelemetrySample>> = 
   [Material.BASALT]: { text: '玄武岩 · 水岩凝固桥体', tone: 'basalt' },
   [Material.LAVA]: { text: '熔岩 · 遇水凝固生蒸汽', tone: 'lava' },
   [Material.ANCIENT_GATE]: { text: '古代光门 · 需机关或雕像解封', tone: 'gate' },
+  [Material.CRUMBLING_STONE]: { text: '脆蚀古岩 · 熔岩滴蚀崩碎，喷沙或凝玄武岩可护桥', tone: 'lava' },
 };
 
 export class PlanetWorld {
@@ -170,6 +172,20 @@ export class PlanetWorld {
       const dy = py - vent.y;
       if (dx * dx + dy * dy <= vent.radius * vent.radius) {
         return vent;
+      }
+    }
+    return null;
+  }
+
+  public findAntigravityZone(px: number, py: number): AntigravityZone | null {
+    const zones = this.meta.antigravityZones;
+    if (!zones || zones.length === 0) return null;
+    const wx = this.grid.wrapX(px);
+    const ty = py - 6;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (wx >= z.x && wx <= z.x + z.w && ty >= z.y && ty <= z.y + z.h) {
+        return z;
       }
     }
     return null;

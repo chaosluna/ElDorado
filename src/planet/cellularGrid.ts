@@ -387,6 +387,8 @@ export class CellularGrid {
               this.updateWater(x, y, idx, curStamp);
             } else if (mat === Material.LAVA) {
               this.updateLava(x, y, idx, curStamp);
+            } else if (mat === Material.CRUMBLING_STONE) {
+              this.updateCrumblingStone(x, y, idx, curStamp);
             } else if (mat === Material.THIN_ICE) {
               if (this.life[idx] > 0) {
                 if ((this.simTick & 3) === 0) {
@@ -687,6 +689,54 @@ export class CellularGrid {
       return;
     }
 
+    const belowRow = (y + 1) * w;
+    const belowIdx = belowRow + x;
+    const belowMat = this.cells[belowIdx] as Material;
+
+    // Sand heat-insulation shield: LAVA cannot penetrate SAND; sand slowly chars (~6-8s continuous heat per grain)
+    if (belowMat === Material.SAND) {
+      let shieldsBridge = this.life[idx] > 0;
+      if (!shieldsBridge) {
+        const maxY = Math.min(this.height - 1, y + 12);
+        for (let sy = y + 2; sy <= maxY; sy++) {
+          const sm = this.cells[sy * w + x] as Material;
+          if (sm === Material.CRUMBLING_STONE) {
+            shieldsBridge = true;
+            break;
+          }
+          if (sm !== Material.SAND) break;
+        }
+      }
+      if (shieldsBridge) {
+        this.wakeCell(x, y + 1);
+        if ((this.simTick & 3) === 0) {
+          const nextSandLife = this.life[belowIdx] + 1;
+          if (nextSandLife >= 100) {
+            this.cells[belowIdx] = Material.EMPTY;
+            this.life[belowIdx] = 0;
+            this.stamp[belowIdx] = curStamp;
+            this.wakeCell(x, y + 1);
+          } else {
+            this.life[belowIdx] = nextSandLife;
+          }
+        }
+      }
+    }
+
+    // Transient dripping lava droplets (life > 0) cool & dissipate after resting on solid/insulated surfaces
+    const dripLife = this.life[idx];
+    if (dripLife > 0 && belowMat !== Material.EMPTY) {
+      if (dripLife <= 1) {
+        this.cells[idx] = ((this.simTick + x * 7) & 7) === 0 ? Material.FIRE : Material.EMPTY;
+        this.life[idx] = this.cells[idx] === Material.FIRE ? 10 : 0;
+        this.stamp[idx] = curStamp;
+        this.wakeCell(x, y);
+        return;
+      }
+      this.life[idx] = dripLife - 1;
+      this.wakeCell(x, y);
+    }
+
     // Occasional glowing lava ember rising into open air
     if (y > 0) {
       const aboveIdx = (y - 1) * w + x;
@@ -701,12 +751,10 @@ export class CellularGrid {
     }
 
     // Viscous movement: only move on half of ticks
-    const belowRow = (y + 1) * w;
-    const belowIdx = belowRow + x;
     if (((this.simTick + x) & 1) !== 0) {
       // Keep awake if lava still has empty space below/side to flow into next tick
       if (
-        this.cells[belowIdx] === Material.EMPTY ||
+        belowMat === Material.EMPTY ||
         this.cells[row + xl] === Material.EMPTY ||
         this.cells[row + xr] === Material.EMPTY
       ) {
@@ -715,7 +763,7 @@ export class CellularGrid {
       return;
     }
 
-    if (this.cells[belowIdx] === Material.EMPTY) {
+    if (belowMat === Material.EMPTY) {
       this.swapIdx(idx, x, y, belowIdx, x, y + 1, curStamp);
       return;
     }
@@ -732,6 +780,32 @@ export class CellularGrid {
     if (this.cells[sideIdx] === Material.EMPTY) {
       this.swapIdx(idx, x, y, sideIdx, dx1, y, curStamp);
     }
+  }
+
+  private updateCrumblingStone(x: number, y: number, idx: number, curStamp: number): void {
+    const w = this.width;
+    const row = y * w;
+    const xl = this.fastWrapX(x - 1);
+    const xr = this.fastWrapX(x + 1);
+    const hasLava =
+      (y > 0 && this.cells[(y - 1) * w + x] === Material.LAVA) ||
+      this.cells[(y + 1) * w + x] === Material.LAVA ||
+      this.cells[row + xl] === Material.LAVA ||
+      this.cells[row + xr] === Material.LAVA;
+
+    if (!hasLava) return;
+
+    const next = this.life[idx] + 2;
+    if (next >= 100) {
+      const spark = ((this.simTick + x * 11 + y * 7) & 7) === 0;
+      this.cells[idx] = spark ? Material.FIRE : Material.EMPTY;
+      this.life[idx] = spark ? 12 : 0;
+      this.stamp[idx] = curStamp;
+      this.wakeCell(x, y);
+      return;
+    }
+    this.life[idx] = next;
+    this.wakeCell(x, y);
   }
 
   private updateThickIce(

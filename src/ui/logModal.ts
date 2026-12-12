@@ -3,7 +3,7 @@ import { ClueId, ResonanceCode, TIMELINE_WINDOWS } from '../core/types';
 import { PlanetBody, SolarSystem } from '../space/solarSystem';
 
 const GRAPH_W = 720;
-const GRAPH_H = 420;
+const GRAPH_H = 476;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export interface LogOrreryContext {
@@ -192,7 +192,7 @@ export class LogModal {
       { label: REGION_LABELS.homeworld.name, x: 14, y: 12, w: 392, h: 274, color: 'rgba(105, 226, 156, 0.22)' },
       { label: REGION_LABELS.hourglass.name, x: 418, y: 12, w: 288, h: 158, color: 'rgba(245, 180, 84, 0.24)' },
       { label: REGION_LABELS.comet.name, x: 418, y: 180, w: 288, h: 138, color: 'rgba(110, 242, 255, 0.24)' },
-      { label: REGION_LABELS.hollow.name, x: 14, y: 326, w: 692, h: 82, color: 'rgba(180, 140, 255, 0.28)' },
+      { label: REGION_LABELS.hollow.name, x: 14, y: 326, w: 692, h: 138, color: 'rgba(180, 140, 255, 0.28)' },
     ];
     for (const c of clusters) {
       const box = document.createElement('div');
@@ -436,7 +436,7 @@ export class LogModal {
     scrubDisplay.className = 'log-orrery-reset';
 
     const tl = document.createElement('div');
-    tl.className = `hud-timeline log-orrery-timeline visible scrubbable${tlKnowledge.hourglass ? ' has-hourglass' : ''}${tlKnowledge.comet ? ' has-comet' : ''}${this.scrubSec !== null ? ' scrubbing' : ''}`;
+    tl.className = `hud-timeline log-orrery-timeline visible scrubbable${tlKnowledge.hourglass ? ' has-hourglass' : ''}${tlKnowledge.comet ? ' has-comet' : ''}${tlKnowledge.hollow ? ' has-hollow' : ''}${this.scrubSec !== null ? ' scrubbing' : ''}`;
     tl.setAttribute('aria-label', '星象时间推演滑块');
 
     const startSpan = document.createElement('span');
@@ -464,6 +464,9 @@ export class LogModal {
     const hgLate = document.createElement('div');
     hgLate.className = 'tl-mark tl-hg-late';
     hgLate.style.left = pct(TIMELINE_WINDOWS.hourglassLateSec);
+    const hollowCollapse = document.createElement('div');
+    hollowCollapse.className = 'tl-mark tl-hollow';
+    hollowCollapse.style.left = pct(TIMELINE_WINDOWS.hollowBridgeCollapseSec);
 
     const liveNeedle = document.createElement('div');
     liveNeedle.className = 'tl-needle';
@@ -471,7 +474,7 @@ export class LogModal {
     const scrubNeedle = document.createElement('div');
     scrubNeedle.className = 'tl-scrub-needle';
 
-    track.append(fill, cometSeg, dangerSeg, hgMid, hgLate, liveNeedle, scrubNeedle);
+    track.append(fill, cometSeg, dangerSeg, hgMid, hgLate, hollowCollapse, liveNeedle, scrubNeedle);
     const endSpan = document.createElement('span');
     endSpan.className = 'tl-end';
     endSpan.textContent = '3:00';

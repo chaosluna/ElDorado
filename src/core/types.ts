@@ -6,7 +6,7 @@ export type GunMode = 'vacuum' | 'spray';
 
 export type ClueRegion = 'homeworld' | 'hourglass' | 'comet' | 'hollow';
 
-export type ResonanceCode = '▲-04' | '◆-19' | '✦-82';
+export type ResonanceCode = '▲-04' | '◆-19' | '✦-82' | '●-61';
 
 export type ClueId =
   | 'campfire_wake'
@@ -26,7 +26,10 @@ export type ClueId =
   | 'orbit_hollow'
   | 'hollow_dormancy_log'
   | 'hollow_tidal_archive'
-  | 'hollow_gravity_seal';
+  | 'hollow_gravity_seal'
+  | 'hollow_surface'
+  | 'hollow_observatory'
+  | 'hollow_freq';
 
 export interface ClueDefinition {
   id: ClueId;
@@ -75,6 +78,8 @@ export const TIMELINE_WINDOWS = {
   hourglassLateSec: 115,
   cometMeltStartSec: 65,
   cometMeltEndSec: 125,
+  hollowBridgeCollapseSec: 105,
+  hollowDebrisOpenSec: 112,
   redGiantStartSec: 150,
   durationSec: LOOP_DURATION_SECONDS,
 } as const;
