@@ -5,6 +5,8 @@ export class TimeLoopManager {
   public phase: LoopPhase;
   public remaining: number;
   public elapsed: number;
+  private lastFormattedSec = -1;
+  private lastFormattedText = '03:00';
 
   constructor(startActive: boolean, duration = LOOP_DURATION_SECONDS) {
     this.duration = duration;
@@ -62,8 +64,13 @@ export class TimeLoopManager {
 
   public formatRemaining(): string {
     const secs = Math.ceil(this.remaining);
+    if (secs === this.lastFormattedSec) {
+      return this.lastFormattedText;
+    }
+    this.lastFormattedSec = secs;
     const m = Math.floor(secs / 60);
     const s = secs % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    this.lastFormattedText = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return this.lastFormattedText;
   }
 }

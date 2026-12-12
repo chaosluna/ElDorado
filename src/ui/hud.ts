@@ -72,7 +72,9 @@ export class HudUI {
   private readonly timelineEl: HTMLDivElement;
   private readonly timelineTrack: HTMLDivElement;
   private readonly timelineFill: HTMLDivElement;
+  private readonly timelineNeedleRail: HTMLDivElement;
   private readonly timelineNeedle: HTMLDivElement;
+  private readonly timelineScrubRail: HTMLDivElement;
   private readonly timelineScrubNeedle: HTMLDivElement;
   private readonly scrubPill: HTMLButtonElement;
   private readonly timerSub: HTMLDivElement;
@@ -108,7 +110,9 @@ export class HudUI {
   // Value cache for dirty-checking (eliminates 60Hz DOM thrashing)
   private lastO2Pct = -1;
   private lastO2Low: boolean | null = null;
-  private lastAtmoKey = '';
+  private lastAtmoStatus: OxygenStatus | null = null;
+  private lastAtmoLow: boolean | null = null;
+  private lastAtmoSteam: boolean | null = null;
   private lastFuelPct = -1;
   private lastFuelLow: boolean | null = null;
   private lastInSpace: boolean | null = null;
@@ -121,7 +125,7 @@ export class HudUI {
   private lastTimerSub = '';
   private lastTimelineMask = -1;
   private lastTimelineStep = -1;
-  private lastScrubKey = '';
+  private lastScrubRounded = -2;
   private scrubEnabled = false;
   private scrubDraggingMouse = false;
   private scrubTouchId: number | null = null;
@@ -132,7 +136,11 @@ export class HudUI {
   private lastControlsFooter = '';
   private lastSpaceTelemetry: string | null | undefined = undefined;
   private lastSpaceMatching: boolean | null = null;
-  private lastBeaconKey = '';
+  private lastBeaconMode: HudBeaconState['mode'] | '' = '';
+  private lastBeaconState: ScoutBeaconState | undefined = undefined;
+  private lastBeaconStatus: string | undefined = undefined;
+  private lastBeaconRemote: string | undefined = undefined;
+  private lastBeaconAlert: boolean | undefined = undefined;
   private lastMicroKey = '';
   private lastMicroPos = '';
   private isPortrait = false;
@@ -224,7 +232,7 @@ export class HudUI {
     tlStart.textContent = '0:00';
     const tlTrack = mk('div', 'tl-track') as HTMLDivElement;
     this.timelineTrack = tlTrack;
-    this.timelineFill = mk('div', 'tl-fill') as HTMLDivElement;
+    this.timelineFill = mk('div', 'tl-fill gpu-fill') as HTMLDivElement;
 
     const tlComet = mk('div', 'tl-seg tl-comet', '1:05–2:05 冰彗星近星融冰窗口');
     tlComet.style.left = pct(TIMELINE_WINDOWS.cometMeltStartSec);
@@ -239,16 +247,20 @@ export class HudUI {
     const tlHgLate = mk('div', 'tl-mark tl-hg-late', '1:55 沙漏星晚窗 · 漏斗塔显露');
     tlHgLate.style.left = pct(TIMELINE_WINDOWS.hourglassLateSec);
 
+    this.timelineNeedleRail = mk('div', 'tl-needle-rail') as HTMLDivElement;
     this.timelineNeedle = mk('div', 'tl-needle') as HTMLDivElement;
+    this.timelineNeedleRail.append(this.timelineNeedle);
+    this.timelineScrubRail = mk('div', 'tl-scrub-rail') as HTMLDivElement;
     this.timelineScrubNeedle = mk('div', 'tl-scrub-needle') as HTMLDivElement;
+    this.timelineScrubRail.append(this.timelineScrubNeedle);
     tlTrack.append(
       this.timelineFill,
       tlComet,
       tlDanger,
       tlHgMid,
       tlHgLate,
-      this.timelineNeedle,
-      this.timelineScrubNeedle
+      this.timelineNeedleRail,
+      this.timelineScrubRail
     );
     const tlEnd = mk('span', 'tl-end');
     tlEnd.textContent = '3:00';
@@ -480,10 +492,10 @@ export class HudUI {
   }
 
   public update(data: HudUpdateData): void {
-    const o2Pct = Math.round(data.oxygen);
+    const o2Pct = Math.max(0, Math.min(100, Math.round(data.oxygen)));
     if (o2Pct !== this.lastO2Pct) {
       this.lastO2Pct = o2Pct;
-      this.o2Fill.style.width = `${o2Pct}%`;
+      this.o2Fill.style.transform = `scaleX(${(o2Pct * 0.01).toFixed(3)})`;
       this.o2Val.textContent = `${o2Pct}%`;
     }
     const o2Low = o2Pct < 28;
@@ -492,9 +504,14 @@ export class HudUI {
       this.o2Fill.classList.toggle('low', o2Low);
     }
 
-    const atmoKey = `${data.oxygenStatus}:${o2Low ? 1 : 0}:${data.inSteamUpdraft ? 1 : 0}`;
-    if (atmoKey !== this.lastAtmoKey) {
-      this.lastAtmoKey = atmoKey;
+    if (
+      data.oxygenStatus !== this.lastAtmoStatus ||
+      o2Low !== this.lastAtmoLow ||
+      data.inSteamUpdraft !== this.lastAtmoSteam
+    ) {
+      this.lastAtmoStatus = data.oxygenStatus;
+      this.lastAtmoLow = o2Low;
+      this.lastAtmoSteam = data.inSteamUpdraft;
       this.applyAtmoBadge(data.oxygenStatus, o2Low, data.inSteamUpdraft);
     }
 
@@ -506,10 +523,10 @@ export class HudUI {
       this.clearOxygenWarningToast();
     }
 
-    const fuelPct = Math.round(data.fuel);
+    const fuelPct = Math.max(0, Math.min(100, Math.round(data.fuel)));
     if (fuelPct !== this.lastFuelPct) {
       this.lastFuelPct = fuelPct;
-      this.fuelFill.style.width = `${fuelPct}%`;
+      this.fuelFill.style.transform = `scaleX(${(fuelPct * 0.01).toFixed(3)})`;
       this.fuelVal.textContent = `${fuelPct}%`;
     }
     const fuelLow = fuelPct < 20;
@@ -528,8 +545,8 @@ export class HudUI {
     if (data.sand !== this.lastSand || data.maxSand !== this.lastMaxSand) {
       this.lastSand = data.sand;
       this.lastMaxSand = data.maxSand;
-      const sandPct = Math.round((data.sand / Math.max(1, data.maxSand)) * 100);
-      this.sandFill.style.width = `${sandPct}%`;
+      const sandRatio = Math.max(0, Math.min(1, data.sand / Math.max(1, data.maxSand)));
+      this.sandFill.style.transform = `scaleX(${sandRatio.toFixed(3)})`;
       this.sandVal.textContent = `${data.sand}`;
     }
 
@@ -606,12 +623,11 @@ export class HudUI {
       this.timelineEl.title = scrubbable ? '点击或拖动推演 0:00–3:00 星象轨道' : '';
     }
     const scrubRounded = isScrubbing && data.orreryScrubSec !== null ? Math.round(data.orreryScrubSec) : -1;
-    const scrubKey = `${scrubRounded}`;
-    if (scrubKey !== this.lastScrubKey) {
-      this.lastScrubKey = scrubKey;
+    if (scrubRounded !== this.lastScrubRounded) {
+      this.lastScrubRounded = scrubRounded;
       if (scrubRounded >= 0) {
         const sp = `${((scrubRounded / TIMELINE_WINDOWS.durationSec) * 100).toFixed(2)}%`;
-        this.timelineScrubNeedle.style.left = sp;
+        this.timelineScrubRail.style.transform = `translate3d(${sp}, 0, 0)`;
         this.timelineEl.dataset.scrubSec = String(scrubRounded);
         const mm = Math.floor(scrubRounded / 60);
         const ss = String(scrubRounded % 60).padStart(2, '0');
@@ -624,18 +640,18 @@ export class HudUI {
     }
     if (timelineActive) {
       const clampedP = Math.max(0, Math.min(1, data.loopProgress));
-      // Quantize to 0.5s ticks (360 steps across 180s) to avoid 60Hz DOM churn
+      // Quantize to 0.5s ticks (~0.28% steps across 180s) & drive strictly via GPU transform (zero Layout reflow!)
       const step = Math.round(clampedP * 360);
       if (step !== this.lastTimelineStep) {
         this.lastTimelineStep = step;
-        const pStr = `${((step / 360) * 100).toFixed(2)}%`;
-        this.timelineFill.style.width = pStr;
-        this.timelineNeedle.style.left = pStr;
+        const frac = step / 360;
+        this.timelineFill.style.transform = `scaleX(${frac.toFixed(4)})`;
+        this.timelineNeedleRail.style.transform = `translate3d(${(frac * 100).toFixed(2)}%, 0, 0)`;
       }
     } else if (this.lastTimelineStep !== 0) {
       this.lastTimelineStep = 0;
-      this.timelineFill.style.width = '0%';
-      this.timelineNeedle.style.left = '0%';
+      this.timelineFill.style.transform = 'scaleX(0)';
+      this.timelineNeedleRail.style.transform = 'translate3d(0%, 0, 0)';
     }
 
     const telemetry = inSpace ? data.spaceTelemetry : null;
@@ -687,11 +703,20 @@ export class HudUI {
       this.controlsFooter.textContent = footerText;
     }
 
-    // Scout Beacon Periscope / Remote Pill (strictly dirty-checked)
+    // Scout Beacon Periscope / Remote Pill (strictly field-dirty-checked -> zero per-frame string allocs)
     const b = data.beacon;
-    const bKey = `${b.mode}|${b.state ?? ''}|${b.statusText ?? ''}|${b.remoteLabel ?? ''}|${b.alert ? 1 : 0}`;
-    if (bKey !== this.lastBeaconKey) {
-      this.lastBeaconKey = bKey;
+    if (
+      b.mode !== this.lastBeaconMode ||
+      b.state !== this.lastBeaconState ||
+      b.statusText !== this.lastBeaconStatus ||
+      b.remoteLabel !== this.lastBeaconRemote ||
+      b.alert !== this.lastBeaconAlert
+    ) {
+      this.lastBeaconMode = b.mode;
+      this.lastBeaconState = b.state;
+      this.lastBeaconStatus = b.statusText;
+      this.lastBeaconRemote = b.remoteLabel;
+      this.lastBeaconAlert = b.alert;
       const live = b.mode === 'live';
       const rem = b.mode === 'remote';
       this.periBox.classList.toggle('visible', live);

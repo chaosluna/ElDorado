@@ -22,10 +22,10 @@ import {
 import { SpaceShip } from './space/spaceShip';
 import { EndgameConsoleModal } from './ui/endgameConsoleModal';
 import { EndingOverlayUI } from './ui/endingOverlay';
-import { HudBeaconState, HudUI, MicroTelemetryUIState } from './ui/hud';
+import { HudBeaconState, HudUI, HudUpdateData, MicroTelemetryUIState } from './ui/hud';
 import { KeypadModal } from './ui/keypadModal';
 import { LogModal } from './ui/logModal';
-import { TouchControlsUI } from './ui/touchControls';
+import { TouchControlsUI, TouchSyncData } from './ui/touchControls';
 
 const FIXED_DT = 1 / 60;
 const TARGET_CYCLE_ORDER: Array<PlanetBody['id'] | null> = [
@@ -55,8 +55,6 @@ class ElDoradoGame {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly uiRoot: HTMLElement;
-  private readonly spaceCanvas: HTMLCanvasElement;
-  private readonly spaceCtx: CanvasRenderingContext2D;
 
   private readonly sound: SoundEngine;
   private readonly log: ShipLog;
@@ -119,8 +117,55 @@ class ElDoradoGame {
   private prevSpaceCamY = 0;
   private uiTick = 0;
   private cachedSpaceTelemetry: string | null = null;
-  private cachedSpaceTelemetryKey = '';
+  private lastSpaceTelLockedId: PlanetBody['id'] | null | undefined = undefined;
+  private lastSpaceTelMatching: boolean | null = null;
+  private lastSpaceTelTouch: boolean | null = null;
   private lastEndingClass = false;
+  private lastSpaceBodyClass = false;
+  private readonly interactLabelsOut: {
+    desktop: string | null;
+    secondary: string | null;
+    touch: string | null;
+    touchDoze: string | null;
+  } = { desktop: null, secondary: null, touch: null, touchDoze: null };
+  private readonly hudBeaconOut: HudBeaconState = { mode: 'hidden' };
+  private readonly hudDataOut: HudUpdateData = {
+    mode: 'PLANET',
+    planetName: '',
+    planetSubStatus: null,
+    oxygen: 100,
+    oxygenStatus: 'surface',
+    inSteamUpdraft: false,
+    fuel: 100,
+    sand: 0,
+    maxSand: 100,
+    gunMode: 'vacuum',
+    audioMuted: false,
+    loopPhase: 'PRELUDE',
+    loopProgress: 0,
+    loopRemainingText: '03:00',
+    loopCritical: false,
+    loopCount: 1,
+    timelineHourglass: false,
+    timelineComet: false,
+    orreryScrubSec: null,
+    hasUnreadLog: false,
+    interactPrompt: null,
+    secondaryPrompt: null,
+    modalOpen: false,
+    spaceTelemetry: null,
+    spaceMatching: false,
+    beacon: { mode: 'hidden' },
+  };
+  private readonly touchSyncOut: TouchSyncData = {
+    mode: 'PLANET',
+    gunMode: 'vacuum',
+    interactTouchLabel: null,
+    dozeTouchLabel: null,
+    lockedTargetShortName: null,
+    beaconActive: false,
+    beaconCooldown: false,
+  };
   private readonly spaceBeaconBadge: PlanetBeaconBadge = {
     planetId: 'homeworld',
     text: '',
@@ -170,14 +215,6 @@ class ElDoradoGame {
     ctx.imageSmoothingEnabled = false;
     this.ctx = ctx;
 
-    // Dedicated compact offscreen viewport buffer for Space mode (eliminates portrait ctx.clip() & 4K vector overdraw)
-    this.spaceCanvas = document.createElement('canvas');
-    this.spaceCanvas.width = 640;
-    this.spaceCanvas.height = 360;
-    const spaceCtx = this.spaceCanvas.getContext('2d', { alpha: false });
-    if (!spaceCtx) throw new Error('Unable to acquire 2D space buffer context');
-    this.spaceCtx = spaceCtx;
-
     // Core modules
     this.sound = new SoundEngine();
     this.log = new ShipLog();
@@ -202,9 +239,7 @@ class ElDoradoGame {
         if (!isTouch) {
           this.touchUI.resetTouches();
         }
-        if (this.layout.isPortrait) {
-          this.handleResize();
-        }
+        this.handleResize();
       },
       onToggleLog: () => {
         if (this.keypad.isOpen || this.endgameConsole.isOpen || this.state.mode === 'ENDING') return;
@@ -462,37 +497,20 @@ class ElDoradoGame {
     return { offsetX: vpX, offsetY: vpY, drawW: vpW, drawH: vpH, scale, logicalW, logicalH };
   }
 
-  private computeSpaceBufferSize(vpW: number, vpH: number): { bufW: number; bufH: number } {
-    const dpr = Math.max(1, this.layout.dpr);
-    const vpCssW = vpW / dpr;
-    const vpCssH = vpH / dpr;
-    const maxDpr = this.input.isTouchDevice || this.layout.isPortrait ? 1.25 : 1.5;
-    const effDpr = Math.min(dpr, maxDpr);
-    let bufW = Math.max(240, Math.round(vpCssW * effDpr));
-    let bufH = Math.max(160, Math.round(vpCssH * effDpr));
-    const maxPixels = this.input.isTouchDevice || this.layout.isPortrait ? 640 * 760 : 1440 * 810;
-    const pixels = bufW * bufH;
-    if (pixels > maxPixels) {
-      const k = Math.sqrt(maxPixels / pixels);
-      bufW = Math.max(240, Math.round(bufW * k));
-      bufH = Math.max(160, Math.round(bufH * k));
-    }
-    return { bufW, bufH };
-  }
-
-  private ensureSpaceBuffer(vpW: number, vpH: number): { bufW: number; bufH: number } {
-    const { bufW, bufH } = this.computeSpaceBufferSize(vpW, vpH);
-    if (this.spaceCanvas.width !== bufW || this.spaceCanvas.height !== bufH) {
-      this.spaceCanvas.width = bufW;
-      this.spaceCanvas.height = bufH;
-    }
-    return { bufW, bufH };
+  private computeSpaceScale(isPortrait: boolean, vpW: number, vpH: number): number {
+    return isPortrait
+      ? Math.max(1, Math.min(vpW / 320, vpH / 340))
+      : Math.max(1, Math.min(vpW / 560, vpH / 330));
   }
 
   private handleResize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const vw = Math.max(320, window.visualViewport?.width ?? window.innerWidth);
     const vh = Math.max(180, window.visualViewport?.height ?? window.innerHeight);
+    const isPortrait = vh > vw;
+    const rawDpr = window.devicePixelRatio || 1;
+    // Cap main canvas DPR on mobile/touch/portrait (1.25x cuts pixel fill-rate by ~61% vs 2x while staying crisp)
+    const maxDpr = this.input.isTouchDevice || isPortrait ? 1.25 : 1.5;
+    const dpr = Math.min(rawDpr, maxDpr);
     const cw = Math.max(320, Math.floor(vw * dpr));
     const ch = Math.max(180, Math.floor(vh * dpr));
     if (this.canvas.width !== cw || this.canvas.height !== ch) {
@@ -501,7 +519,6 @@ class ElDoradoGame {
     }
     this.ctx.imageSmoothingEnabled = false;
 
-    const isPortrait = vh > vw;
     document.body.classList.toggle('is-portrait', isPortrait);
 
     const uiStyle = window.getComputedStyle(this.uiRoot);
@@ -577,8 +594,18 @@ class ElDoradoGame {
       pVp.logicalH
     );
 
-    const spaceBuf = this.ensureSpaceBuffer(isPortrait ? vpW : cw, isPortrait ? vpH : ch);
-    this.solar.ensureBg(spaceBuf.bufW, spaceBuf.bufH);
+    const spaceVpW = isPortrait ? vpW : cw;
+    const spaceVpH = isPortrait ? vpH : ch;
+    if (this.state.mode === 'SPACE') {
+      this.solar.prewarmSpaceCaches(
+        spaceVpW,
+        spaceVpH,
+        this.computeSpaceScale(isPortrait, spaceVpW, spaceVpH),
+        this.lockedPlanetId
+      );
+    } else {
+      this.solar.ensureBg(spaceVpW, spaceVpH);
+    }
     this.input.refreshCanvasRect();
   }
 
@@ -679,15 +706,16 @@ class ElDoradoGame {
     if (target === 'SPACE') {
       const originBody =
         this.solar.getPlanetById(this.planet.planetId) ?? this.solar.getHomeworld();
+      this.solar.syncPrev();
       this.ship.launchFrom(originBody);
       this.spaceCamX = this.prevSpaceCamX = this.ship.x;
       this.spaceCamY = this.prevSpaceCamY = this.ship.y;
-      this.cachedSpaceTelemetryKey = '';
-      // Pre-warm compact space viewport buffer & starfield during transition midpoint so first space frame is stutter-free
+      this.lastSpaceTelLockedId = undefined;
+      // Pre-warm Space background & orbit map during transition midpoint so first visible space frame is stutter-free
       const sVpW = this.layout.isPortrait ? this.layout.vpW : this.canvas.width;
       const sVpH = this.layout.isPortrait ? this.layout.vpH : this.canvas.height;
-      const sBuf = this.ensureSpaceBuffer(sVpW, sVpH);
-      this.solar.ensureBg(sBuf.bufW, sBuf.bufH);
+      const sScale = this.computeSpaceScale(this.layout.isPortrait, sVpW, sVpH);
+      this.solar.prewarmSpaceCaches(sVpW, sVpH, sScale, this.lockedPlanetId);
       // Defer remote beacon sync slightly past the swap frame
       this.remoteSyncAccum = this.beacon.active ? 0.85 : 0;
     } else {
@@ -1334,6 +1362,7 @@ class ElDoradoGame {
 
     // Synchronize solar system orbits, ambient heat AND current planet macroscopic time slice!
     this.solar.update(advanced);
+    this.solar.syncPrev();
     const newHeat = this.solar.getPlanetAmbientHeat(this.planet.planetId);
     this.planet.fastForwardCurrentPlanet(this.state.loop.elapsed, newHeat);
     this.astronaut.ensureSafePosition(this.planet.grid, safeX, safeY);
@@ -1608,6 +1637,25 @@ class ElDoradoGame {
     return this.solar.resolveInteractTarget(this.ship.x, this.ship.y, this.lockedPlanetId);
   }
 
+  private setInteractLabels(
+    desktop: string | null,
+    secondary: string | null,
+    touch: string | null,
+    touchDoze: string | null
+  ): {
+    desktop: string | null;
+    secondary: string | null;
+    touch: string | null;
+    touchDoze: string | null;
+  } {
+    const out = this.interactLabelsOut;
+    out.desktop = desktop;
+    out.secondary = secondary;
+    out.touch = touch;
+    out.touchDoze = touchDoze;
+    return out;
+  }
+
   private getInteractLabels(): {
     desktop: string | null;
     secondary: string | null;
@@ -1616,15 +1664,15 @@ class ElDoradoGame {
   } {
     if (this.state.mode === 'SPACE') {
       const p = this.getSpaceInteractTarget();
-      if (!p) return { desktop: null, secondary: null, touch: null, touchDoze: null };
+      if (!p) return this.setInteractLabels(null, null, null, null);
       if (p.landable && this.planet.manager.isLandable(p.id)) {
-        return { desktop: `着陆 · ${p.name}`, secondary: null, touch: '着陆', touchDoze: null };
+        return this.setInteractLabels(`着陆 · ${p.name}`, null, '着陆', null);
       }
-      return { desktop: `轨道扫描 · ${p.name}`, secondary: null, touch: '扫描', touchDoze: null };
+      return this.setInteractLabels(`轨道扫描 · ${p.name}`, null, '扫描', null);
     }
 
     if (this.state.mode !== 'PLANET') {
-      return { desktop: null, secondary: null, touch: null, touchDoze: null };
+      return this.setInteractLabels(null, null, null, null);
     }
 
     const activeLoop = this.state.loop.phase === 'ACTIVE';
@@ -1633,7 +1681,7 @@ class ElDoradoGame {
     const touchDoze = dozeCtx && !dozeCtx.viaPrimary ? dozeCtx.touch : null;
 
     if (!this.currentInteractable) {
-      return { desktop: null, secondary, touch: null, touchDoze };
+      return this.setInteractLabels(null, secondary, null, touchDoze);
     }
 
     const kind = this.currentInteractable.kind;
@@ -1641,21 +1689,21 @@ class ElDoradoGame {
       const onAlien = this.planet.planetId !== 'homeworld';
       const canLaunch = onAlien || (this.state.shipUnlocked && this.log.hasLinkedStatue);
       if (canLaunch) {
-        return {
-          desktop: onAlien ? `登船升空（离开${this.planet.def.shortName}）` : '登船起飞（进入太阳系）',
+        return this.setInteractLabels(
+          onAlien ? `登船升空（离开${this.planet.def.shortName}）` : '登船起飞（进入太阳系）',
           secondary,
-          touch: '登船',
-          touchDoze,
-        };
+          '登船',
+          touchDoze
+        );
       }
       return this.state.shipUnlocked && !this.log.hasLinkedStatue
-        ? { desktop: '查看飞船（需先激活记忆雕像）', secondary: null, touch: '查看飞船', touchDoze: null }
-        : { desktop: '输入飞船发射密码', secondary: null, touch: '输入密码', touchDoze: null };
+        ? this.setInteractLabels('查看飞船（需先激活记忆雕像）', null, '查看飞船', null)
+        : this.setInteractLabels('输入飞船发射密码', null, '输入密码', null);
     }
     if (kind === 'campfire') {
       return activeLoop
-        ? { desktop: '篝火打盹（快进 30s）', secondary: null, touch: '打盹 +30s', touchDoze: null }
-        : { desktop: '靠近篝火（补满燃料）', secondary: null, touch: '篝火', touchDoze: null };
+        ? this.setInteractLabels('篝火打盹（快进 30s）', null, '打盹 +30s', null)
+        : this.setInteractLabels('靠近篝火（补满燃料）', null, '篝火', null);
     }
 
     let desktop: string;
@@ -1683,7 +1731,7 @@ class ElDoradoGame {
       case 'comet_hollow_archive': desktop = '扫描 碎空潮汐档案碑'; touch = '扫描'; break;
       case 'hg_hollow_seal': desktop = '扫描 碎空引力碑文'; touch = '扫描'; break;
     }
-    return { desktop, secondary, touch, touchDoze };
+    return this.setInteractLabels(desktop, secondary, touch, touchDoze);
   }
 
   private clearMicroTelemetry(): void {
@@ -1817,29 +1865,36 @@ class ElDoradoGame {
   private getSpaceTelemetry(): string | null {
     if (this.state.mode !== 'SPACE') {
       this.cachedSpaceTelemetry = null;
-      this.cachedSpaceTelemetryKey = '';
+      this.lastSpaceTelLockedId = undefined;
+      this.lastSpaceTelMatching = null;
+      this.lastSpaceTelTouch = null;
       return null;
     }
-    const stateKey = `${this.lockedPlanetId ?? ''}|${this.ship.isMatchingVelocity ? 1 : 0}|${this.input.isTouchDevice ? 1 : 0}`;
-    // Update numeric velocity/distance at 5Hz (every 12 ticks), or immediately on target/mode state changes
+    const matching = this.ship.isMatchingVelocity;
+    const isTouch = this.input.isTouchDevice;
+    // Throttle numeric velocity/distance to 10Hz (every 6 ticks), or refresh immediately on target/mode change
     if (
       this.cachedSpaceTelemetry !== null &&
-      stateKey === this.cachedSpaceTelemetryKey &&
-      this.uiTick % 12 !== 0
+      this.lockedPlanetId === this.lastSpaceTelLockedId &&
+      matching === this.lastSpaceTelMatching &&
+      isTouch === this.lastSpaceTelTouch &&
+      this.uiTick % 6 !== 0
     ) {
       return this.cachedSpaceTelemetry;
     }
-    this.cachedSpaceTelemetryKey = stateKey;
+    this.lastSpaceTelLockedId = this.lockedPlanetId;
+    this.lastSpaceTelMatching = matching;
+    this.lastSpaceTelTouch = isTouch;
     const locked = this.solar.getPlanetById(this.lockedPlanetId);
     if (locked) {
       const dist = Math.round(Math.hypot(locked.x - this.ship.x, locked.y - this.ship.y));
       const relV = Math.hypot(this.ship.vx - locked.vx, this.ship.vy - locked.vy).toFixed(1);
-      const matchTag = this.ship.isMatchingVelocity ? ' · 匹配速度中' : '';
+      const matchTag = matching ? ' · 匹配速度中' : '';
       this.cachedSpaceTelemetry = `◎ 锁定：${locked.shortName} | 距离 ${dist}m | 相对速度 ${relV} m/s${matchTag}`;
       return this.cachedSpaceTelemetry;
     }
     const absV = Math.hypot(this.ship.vx, this.ship.vy).toFixed(1);
-    const hint = this.input.isTouchDevice ? '点按天体或[锁定目标]' : '点击天体或按 [T] 锁定';
+    const hint = isTouch ? '点按天体或[锁定目标]' : '点击天体或按 [T] 锁定';
     this.cachedSpaceTelemetry = `未锁定目标（${hint}）| 航速 ${absV} m/s`;
     return this.cachedSpaceTelemetry;
   }
@@ -1851,8 +1906,13 @@ class ElDoradoGame {
       document.body.classList.toggle('ending-active', isEnding);
     }
 
-    const labels = this.getInteractLabels();
     const inSpace = this.state.mode === 'SPACE';
+    if (inSpace !== this.lastSpaceBodyClass) {
+      this.lastSpaceBodyClass = inSpace;
+      document.body.classList.toggle('space-mode', inSpace);
+    }
+
+    const labels = this.getInteractLabels();
     const lockedPlanet = inSpace ? this.solar.getPlanetById(this.lockedPlanetId) : null;
     const oxygenStatus: OxygenStatus = inSpace ? 'space' : this.astronaut.oxygenStatus;
     const planetSubStatus = !inSpace
@@ -1866,69 +1926,70 @@ class ElDoradoGame {
     const timelineKnowledge = this.log.getTimelineKnowledge();
     const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
 
-    let hudBeacon: HudBeaconState = { mode: 'hidden' };
+    const hudBeacon = this.hudBeaconOut;
+    hudBeacon.mode = 'hidden';
+    hudBeacon.state = undefined;
+    hudBeacon.statusText = undefined;
+    hudBeacon.remoteLabel = undefined;
+    hudBeacon.alert = undefined;
     if (this.state.mode === 'PLANET' && this.beacon.active && this.beacon.planetId) {
       if (this.beacon.planetId === this.planet.planetId) {
-        hudBeacon = {
-          mode: 'live',
-          state: this.beacon.state,
-          statusText: this.beaconTelemetry?.localStatus ?? '信号稳定',
-          alert: this.beaconTelemetry?.alert,
-        };
+        hudBeacon.mode = 'live';
+        hudBeacon.state = this.beacon.state;
+        hudBeacon.statusText = this.beaconTelemetry?.localStatus ?? '信号稳定';
+        hudBeacon.alert = this.beaconTelemetry?.alert;
       } else {
         const remoteDef = this.planet.manager.getDefinition(this.beacon.planetId);
         const remoteName = remoteDef ? remoteDef.shortName : this.beacon.planetId;
         const tag = this.beaconTelemetry?.spaceTag ?? '📡 信标在线';
-        hudBeacon = {
-          mode: 'remote',
-          remoteLabel: `${remoteName} · ${tag.replace(/^📡\s*/, '')}`,
-          alert: this.beaconTelemetry?.alert,
-        };
+        hudBeacon.mode = 'remote';
+        hudBeacon.remoteLabel = `${remoteName} · ${tag.replace(/^📡\s*/, '')}`;
+        hudBeacon.alert = this.beaconTelemetry?.alert;
       }
     }
 
-    this.hud.update({
-      mode: this.state.mode,
-      planetName: this.planet.def.shortName,
-      planetSubStatus,
-      oxygen: inSpace ? this.ship.oxygen : this.astronaut.oxygen,
-      oxygenStatus,
-      inSteamUpdraft: !inSpace && this.astronaut.inSteamUpdraft,
-      fuel: inSpace ? this.ship.fuel : this.astronaut.fuel,
-      sand: this.gun.sandStored,
-      maxSand: this.gun.maxSand,
-      gunMode: this.input.gunMode,
-      audioMuted: this.sound.isMuted,
-      loopPhase: this.state.loop.phase,
-      loopProgress: this.state.loop.progress,
-      loopRemainingText: this.state.loop.formatRemaining(),
-      loopCritical: this.state.loop.isCritical,
-      loopCount: this.log.loopCount,
-      timelineHourglass: timelineKnowledge.hourglass,
-      timelineComet: timelineKnowledge.comet,
-      orreryScrubSec: inSpace && this.state.loop.phase === 'ACTIVE' ? this.orreryScrubSec : null,
-      hasUnreadLog: this.log.hasUnread,
-      interactPrompt: labels.desktop,
-      secondaryPrompt: labels.secondary,
-      modalOpen,
-      spaceTelemetry: this.getSpaceTelemetry(),
-      spaceMatching: inSpace && this.ship.isMatchingVelocity,
-      beacon: hudBeacon,
-    });
+    const hd = this.hudDataOut;
+    hd.mode = this.state.mode;
+    hd.planetName = this.planet.def.shortName;
+    hd.planetSubStatus = planetSubStatus;
+    hd.oxygen = inSpace ? this.ship.oxygen : this.astronaut.oxygen;
+    hd.oxygenStatus = oxygenStatus;
+    hd.inSteamUpdraft = !inSpace && this.astronaut.inSteamUpdraft;
+    hd.fuel = inSpace ? this.ship.fuel : this.astronaut.fuel;
+    hd.sand = this.gun.sandStored;
+    hd.maxSand = this.gun.maxSand;
+    hd.gunMode = this.input.gunMode;
+    hd.audioMuted = this.sound.isMuted;
+    hd.loopPhase = this.state.loop.phase;
+    hd.loopProgress = this.state.loop.progress;
+    hd.loopRemainingText = this.state.loop.formatRemaining();
+    hd.loopCritical = this.state.loop.isCritical;
+    hd.loopCount = this.log.loopCount;
+    hd.timelineHourglass = timelineKnowledge.hourglass;
+    hd.timelineComet = timelineKnowledge.comet;
+    hd.orreryScrubSec = inSpace && this.state.loop.phase === 'ACTIVE' ? this.orreryScrubSec : null;
+    hd.hasUnreadLog = this.log.hasUnread;
+    hd.interactPrompt = labels.desktop;
+    hd.secondaryPrompt = labels.secondary;
+    hd.modalOpen = modalOpen;
+    hd.spaceTelemetry = this.getSpaceTelemetry();
+    hd.spaceMatching = inSpace && this.ship.isMatchingVelocity;
+    hd.beacon = hudBeacon;
+    this.hud.update(hd);
 
     this.hud.updateMicroTelemetry(
       this.state.mode === 'PLANET' && !modalOpen ? this.microTelemetryState : null
     );
 
-    this.touchUI.sync({
-      mode: this.state.mode,
-      gunMode: this.input.gunMode,
-      interactTouchLabel: labels.touch,
-      dozeTouchLabel: labels.touchDoze,
-      lockedTargetShortName: lockedPlanet ? lockedPlanet.shortName : null,
-      beaconActive: this.beacon.active,
-      beaconCooldown: this.beacon.cooldown > 0,
-    });
+    const ts = this.touchSyncOut;
+    ts.mode = this.state.mode;
+    ts.gunMode = this.input.gunMode;
+    ts.interactTouchLabel = labels.touch;
+    ts.dozeTouchLabel = labels.touchDoze;
+    ts.lockedTargetShortName = lockedPlanet ? lockedPlanet.shortName : null;
+    ts.beaconActive = this.beacon.active;
+    ts.beaconCooldown = this.beacon.cooldown > 0;
+    this.touchUI.sync(ts);
   }
 
   private render(alpha = 1): void {
@@ -2137,9 +2198,7 @@ class ElDoradoGame {
     const vpW = isPortrait ? this.layout.vpW : cw;
     const vpH = isPortrait ? this.layout.vpH : ch;
 
-    const scale = isPortrait
-      ? Math.max(1, Math.min(vpW / 320, vpH / 340))
-      : Math.max(1, Math.min(cw / 560, ch / 330));
+    const scale = this.computeSpaceScale(isPortrait, vpW, vpH);
     this.lastSpaceViewport.x = vpX;
     this.lastSpaceViewport.y = vpY;
     this.lastSpaceViewport.w = vpW;
@@ -2169,25 +2228,21 @@ class ElDoradoGame {
     let orreryPreview: OrreryPreviewState | null = null;
     if (this.orreryScrubSec !== null && this.state.loop.phase === 'ACTIVE') {
       this.spaceOrreryPreview.scrubSec = this.orreryScrubSec;
-      this.spaceOrreryPreview.knowledge = this.log.getOrreryKnowledge();
+      this.log.fillOrreryKnowledge(this.spaceOrreryPreview.knowledge);
       this.spaceOrreryPreview.beaconPlanetId = this.beacon.active ? this.beacon.planetId : null;
       orreryPreview = this.spaceOrreryPreview;
     }
 
-    // Render Space into compact viewport-sized offscreen canvas (eliminates portrait ctx.clip() & 4K vector fill-rate overhead!)
-    const { bufW, bufH } = this.ensureSpaceBuffer(vpW, vpH);
-    const sCtx = this.spaceCtx;
-    sCtx.setTransform(1, 0, 0, 1, 0, 0);
-    this.solar.drawBg(sCtx, bufW, bufH);
-    const bufScaleX = bufW / logicalW;
-    const bufScaleY = bufH / logicalH;
-    const bufScale = Math.min(bufScaleX, bufScaleY);
-    sCtx.setTransform(bufScaleX, 0, 0, bufScaleY, 0, 0);
+    // Single-pass direct rendering onto DPR-capped main canvas (eliminates offscreen spaceCanvas TBDR flush & double-blit!)
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.solar.drawBg(ctx, vpW, vpH, vpX, vpY);
+    ctx.imageSmoothingEnabled = true;
+    ctx.setTransform(scale, 0, 0, scale, vpX, vpY);
 
     const safeInsets = isPortrait ? this.portraitSpaceSafeInsets : undefined;
 
     this.solar.render(
-      sCtx,
+      ctx,
       logicalW,
       logicalH,
       camX,
@@ -2204,10 +2259,10 @@ class ElDoradoGame {
       orreryPreview,
       renderOrbitTime,
       safeInsets,
-      bufScale
+      scale
     );
     this.ship.render(
-      sCtx,
+      ctx,
       logicalW,
       logicalH,
       camX,
@@ -2216,20 +2271,17 @@ class ElDoradoGame {
       this.solar,
       t,
       renderOrbitTime,
-      bufScale
+      scale
     );
 
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (isPortrait) {
-      // Only fill top & bottom letterbox strips outside the viewport (zero overdraw & zero ctx.clip!)
+      // Mask top & bottom strips cleanly with 2 solid fillRects (zero ctx.clip() & zero offscreen buffer!)
       ctx.fillStyle = '#050814';
       if (vpY > 0) ctx.fillRect(0, 0, cw, vpY);
       const botY = vpY + vpH;
       if (botY < ch) ctx.fillRect(0, botY, cw, ch - botY);
     }
-
-    const needSmooth = bufW !== vpW || bufH !== vpH;
-    ctx.imageSmoothingEnabled = needSmooth;
-    ctx.drawImage(this.spaceCanvas, 0, 0, bufW, bufH, vpX, vpY, vpW, vpH);
     ctx.imageSmoothingEnabled = false;
   }
 }
