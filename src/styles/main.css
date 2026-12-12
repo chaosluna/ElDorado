@@ -593,7 +593,10 @@ body.space-mode #game-canvas {
   left: 50%;
   transform: translateX(-50%);
   width: min(560px, 90vw);
-  background: rgba(8, 14, 28, 0.93);
+  max-height: calc(100vh - 130px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: rgba(8, 14, 28, 0.94);
   border: 1px solid rgba(94, 230, 230, 0.55);
   border-radius: 10px;
   padding: 12px 16px;
@@ -601,10 +604,16 @@ body.space-mode #game-canvas {
   display: none;
   pointer-events: auto;
   cursor: pointer;
+  z-index: 26;
 }
 
 .dialogue-box.visible {
   display: block;
+}
+
+.dialogue-box.has-choices {
+  cursor: default;
+  border-color: rgba(245, 180, 84, 0.62);
 }
 
 .dialogue-speaker {
@@ -615,6 +624,7 @@ body.space-mode #game-canvas {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
 }
 
 .dialogue-text {
@@ -627,6 +637,128 @@ body.space-mode #game-canvas {
   font-size: 10px;
   color: var(--text-dim);
   font-weight: 400;
+}
+
+.dialogue-choices {
+  display: none;
+  margin-top: 10px;
+  gap: 7px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dialogue-box.has-choices .dialogue-choices {
+  display: grid;
+}
+
+.dialogue-choice-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(94, 230, 230, 0.42);
+  background: rgba(16, 30, 54, 0.9);
+  color: #e6f4ff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s;
+}
+
+.dialogue-choice-btn:hover {
+  background: rgba(24, 48, 82, 0.95);
+  border-color: rgba(120, 240, 248, 0.8);
+}
+
+.dialogue-choice-btn:active {
+  transform: scale(0.98);
+}
+
+.dialogue-choice-btn.active {
+  background: rgba(34, 52, 74, 0.96);
+  border-color: var(--accent-amber);
+  color: #fff2d4;
+}
+
+.dialogue-choice-btn.tone-doze {
+  border-color: rgba(176, 138, 255, 0.65);
+  background: rgba(32, 22, 58, 0.9);
+  color: #ebdeff;
+}
+
+.dialogue-choice-btn.tone-doze:hover {
+  border-color: rgba(206, 178, 255, 0.9);
+  background: rgba(46, 30, 82, 0.95);
+}
+
+.dialogue-choice-btn.tone-close {
+  border-color: rgba(154, 177, 204, 0.36);
+  background: rgba(12, 20, 36, 0.85);
+  color: var(--text-dim);
+}
+
+.dialogue-choice-btn.tone-close:hover {
+  border-color: rgba(200, 220, 240, 0.65);
+  color: var(--text-main);
+}
+
+.dialogue-choice-btn:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+  justify-content: center;
+}
+
+.dialogue-choice-key {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(94, 230, 230, 0.14);
+  border: 1px solid rgba(94, 230, 230, 0.36);
+  color: var(--accent-cyan);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dialogue-choice-btn.tone-doze .dialogue-choice-key {
+  color: #dcc6ff;
+  border-color: rgba(176, 138, 255, 0.45);
+  background: rgba(169, 127, 255, 0.16);
+}
+
+.dialogue-choice-btn.tone-close .dialogue-choice-key {
+  color: var(--text-dim);
+  border-color: rgba(154, 177, 204, 0.3);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.dialogue-choice-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.dialogue-choice-btn:last-child:nth-child(odd) .dialogue-choice-label {
+  flex: 0 1 auto;
+}
+
+.touch-active .dialogue-choice-key,
+.touch-active .dialogue-box.has-choices .dialogue-hint {
+  display: none;
+}
+
+/* Keep landscape touch dialogue strictly above bottom virtual joysticks */
+.touch-active:not(.is-portrait) .dialogue-box {
+  bottom: calc(158px + env(safe-area-inset-bottom, 0px));
+  max-height: calc(100vh - 240px);
+  max-height: calc(100dvh - 240px);
+  width: min(520px, calc(100vw - 24px));
 }
 
 /* Desktop prompt & footer hint */
@@ -1494,6 +1626,31 @@ body.space-mode #game-canvas {
     top: 84px;
     font-size: 11px;
     padding: 4px 12px;
+  }
+  .dialogue-box {
+    bottom: 42px;
+    padding: 8px 12px;
+    max-height: calc(100vh - 110px);
+    max-height: calc(100dvh - 110px);
+  }
+  .touch-active:not(.is-portrait) .dialogue-box {
+    bottom: calc(126px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100vh - 196px);
+    max-height: calc(100dvh - 196px);
+    width: min(520px, calc(100vw - 24px));
+  }
+  .dialogue-text {
+    font-size: 12px;
+    line-height: 1.42;
+  }
+  .dialogue-choices {
+    margin-top: 7px;
+    gap: 5px;
+  }
+  .dialogue-choice-btn {
+    min-height: 36px;
+    padding: 4px 10px;
+    font-size: 11.5px;
   }
   .joystick-zone {
     width: 108px;
@@ -2487,6 +2644,27 @@ body.is-portrait .dialogue-speaker {
 body.is-portrait .dialogue-text {
   font-size: 12.5px;
   line-height: 1.5;
+}
+
+body.is-portrait .dialogue-choices {
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+body.is-portrait .dialogue-choice-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 12px;
+  justify-content: flex-start;
+}
+
+body.is-portrait .dialogue-choice-btn.tone-close {
+  justify-content: center;
+}
+
+body.is-portrait .dialogue-choice-btn.tone-close .dialogue-choice-label {
+  flex: 0 1 auto;
 }
 
 body.is-portrait .micro-telemetry-pill {

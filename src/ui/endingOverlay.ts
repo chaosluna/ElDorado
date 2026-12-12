@@ -127,22 +127,22 @@ export class EndingOverlayUI {
     this.hollowPillEl.style.display = isTetrad ? 'inline-block' : 'none';
 
     if (isTetrad) {
-      this.endingTitleEl.textContent = '✦ 真终局 · 黄金乡的黎明（四频圆满谐振）';
+      this.endingTitleEl.textContent = '✦ 真终局 · 黄金乡的黎明';
       this.poemEl.textContent =
-        '焰脉、流沙、霜轨与碎空四频齐鸣！紫金引力虹吸桥将红巨星赫利俄斯的过载能量导入外环白洞归于平衡，超新星坍缩彻底平息，金青紫白四色「黄金乡新生星环」于深空永恒绽放。';
+        '三分钟的倒数终于停了下来。索伦与莱拉留在石碑上的遗憾，由你亲手画上了圆环——篝火不必再熄灭，明天真的来了。';
       this.endingBadgeEl.textContent = state.isOneLoopSpeedrun
         ? '⚡ 单循环四频真终局速通'
         : state.isFullLog
-          ? `✦ ${state.discoveredCount}/${state.totalCount} 全星图真终局圆满`
-          : '✦ 四频圆满谐振 · 真终局';
+          ? `✦ ${state.discoveredCount}/${state.totalCount} 全星图真终局`
+          : '✦ 四频齐鸣 · 真终局';
     } else {
-      this.endingTitleEl.textContent = '✦ 恒星回响已奏响';
+      this.endingTitleEl.textContent = '✦ 恒星回响 · 静止的黄昏';
       this.poemEl.textContent =
-        '焰脉、流沙与霜轨在寒核齐鸣，濒临坍缩的红巨星赫利俄斯暂时定格为金色回响星云——然外环碎空星的奇点仍在脉动，似乎还藏着第四段圆满和声……';
+        '焰脉、流沙与霜轨在最后一刻扣住了太阳的呼吸。星系赢得了喘息，可外环那粒沉默的奇点，仍在等待圆环归位。';
       this.endingBadgeEl.textContent = state.isOneLoopSpeedrun
         ? '⚡ 单循环纯知识速通达成'
         : state.isFullLog
-          ? `✦ ${state.discoveredCount}/${state.totalCount} 全线索探索圆满`
+          ? `✦ ${state.discoveredCount}/${state.totalCount} 全线索探索完成`
           : '三频普通终局 · 恒星回响';
     }
     this.endingBadgeEl.style.display = 'inline-block';
@@ -166,19 +166,19 @@ export class EndingOverlayUI {
       const isTetrad = this.currentKind === 'tetrad';
       if (stage === 0) {
         this.subtitleEl.textContent = isTetrad
-          ? '四段古代共鸣频率贯穿内外环，紫金引力虹吸桥正在连接赫利俄斯……'
-          : '三段古代共鸣频率跨越星海，汇向赫利俄斯……';
+          ? '四段频率连成完整的环，碎空奇点向太阳伸出紫金长桥……'
+          : '三段回响越过星海，轻轻碰到了发红的太阳……';
         this.subtitleEl.classList.add('visible');
       } else if (stage === 1) {
         this.subtitleEl.textContent = isTetrad
-          ? '超新星坍缩彻底平息——四色「黄金乡新生星环」于深空璀璨诞生！'
-          : '超新星坍缩被温柔定格——金色回响星云于深空绽放。';
+          ? '失控的余焰涌入白洞重归平静——新的星环在深空缓缓睁眼。'
+          : '坍缩被短暂摁在了这一秒，余烬化作安静的星云。';
         this.subtitleEl.classList.add('visible');
         this.panelEl.classList.add('revealed');
       } else {
         this.subtitleEl.textContent = isTetrad
-          ? '✦ 真终局 · 黄金乡的新纪元已启幕 · 感谢探索 ElDorado 太阳系 ✦'
-          : '✦ 恒星回响调谐完成 · 外环奇点仍在脉动，静候四频圆满 ✦';
+          ? '✦ 黄金乡的新纪元已启幕 · 感谢走完这片星系 ✦'
+          : '✦ 恒星回响已奏响 · 外环的奇点仍在黑暗里低鸣 ✦';
         this.subtitleEl.classList.add('visible');
         this.panelEl.classList.add('revealed');
       }

@@ -2,7 +2,7 @@ import './styles/main.css';
 import { SoundEngine } from './audio/soundEngine';
 import { GameStateMachine } from './core/gameState';
 import { ShipLog } from './core/shipLog';
-import { LAUNCH_CODE, LOOP_DURATION_SECONDS, OxygenStatus } from './core/types';
+import { DialogueChoice, LAUNCH_CODE, LOOP_DURATION_SECONDS, OxygenStatus } from './core/types';
 import { Astronaut } from './entities/astronaut';
 import { SamplingGun } from './entities/samplingGun';
 import { BeaconTelemetrySummary, ScoutBeacon } from './entities/scoutBeacon';
@@ -241,7 +241,14 @@ class ElDoradoGame {
         this.handleResize();
       },
       onToggleLog: () => {
-        if (this.keypad.isOpen || this.endgameConsole.isOpen || this.state.mode === 'ENDING') return;
+        if (
+          this.keypad.isOpen ||
+          this.endgameConsole.isOpen ||
+          this.hud.isChoiceDialogueOpen ||
+          this.state.mode === 'ENDING'
+        ) {
+          return;
+        }
         if (!this.logModal.isOpen) {
           this.resetInputAndTouches();
         }
@@ -252,7 +259,10 @@ class ElDoradoGame {
         if (this.keypad.isOpen) this.keypad.close();
         else if (this.endgameConsole.isOpen) this.endgameConsole.close();
         else if (this.logModal.isOpen) this.logModal.close();
-        else if (this.orreryScrubSec !== null) {
+        else if (this.hud.isChoiceDialogueOpen) {
+          this.hud.hideDialogue(true);
+          this.resetInputAndTouches();
+        } else if (this.orreryScrubSec !== null) {
           this.orreryScrubSec = null;
           this.hud.showToast('已退出星象推演，恢复实时循环时刻');
         } else if (this.state.mode === 'SPACE' && this.lockedPlanetId) {
@@ -265,6 +275,44 @@ class ElDoradoGame {
       onCanvasClick: (canvasX, canvasY) => {
         this.handleCanvasClick(canvasX, canvasY);
       },
+      onKeyDownIntercept: (e) => {
+        if (!this.hud.isChoiceDialogueOpen) return false;
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          this.sound.playUiClick(true);
+          this.hud.hideDialogue(true);
+          this.resetInputAndTouches();
+          return true;
+        }
+        if (!e.repeat) {
+          let idx = -1;
+          if (e.code === 'Digit1' || e.code === 'Numpad1' || e.key === '1') idx = 0;
+          else if (e.code === 'Digit2' || e.code === 'Numpad2' || e.key === '2') idx = 1;
+          else if (e.code === 'Digit3' || e.code === 'Numpad3' || e.key === '3') idx = 2;
+          else if (e.code === 'Digit4' || e.code === 'Numpad4' || e.key === '4') idx = 3;
+          else if (e.code === 'Digit5' || e.code === 'Numpad5' || e.key === '5') idx = 4;
+          if (idx >= 0 && this.hud.selectDialogueChoice(idx)) {
+            e.preventDefault();
+            return true;
+          }
+        }
+        if (
+          e.code === 'Tab' ||
+          e.code === 'Space' ||
+          e.code === 'ArrowUp' ||
+          e.code === 'ArrowDown' ||
+          e.code === 'ArrowLeft' ||
+          e.code === 'ArrowRight'
+        ) {
+          e.preventDefault();
+        }
+        return true;
+      },
+      isWheelBlocked: () =>
+        this.hud.isChoiceDialogueOpen ||
+        this.keypad.isOpen ||
+        this.endgameConsole.isOpen ||
+        this.logModal.isOpen,
     });
 
     this.hud = new HudUI(this.uiRoot, {
@@ -278,6 +326,9 @@ class ElDoradoGame {
       },
       onOpenLog: () => {
         if (this.keypad.isOpen || this.endgameConsole.isOpen || this.state.mode === 'ENDING') return;
+        if (this.hud.isChoiceDialogueOpen) {
+          this.hud.hideDialogue(true);
+        }
         if (!this.logModal.isOpen) {
           this.resetInputAndTouches();
         }
@@ -315,14 +366,14 @@ class ElDoradoGame {
         if (this.log.hasLinkedStatue) {
           this.hud.showToast('✦ 飞船已解锁！再次按交互键即可登船起飞');
           this.hud.showDialogue({
-            speaker: '飞船中控系统',
-            text: '发射权限已认证，记忆雕像回溯场已同步。现在可随时登船升空探索微型太阳系！',
+            speaker: '黄金乡号 · 飞控',
+            text: '权限已认证，回溯场在线。随时可以登船升空。',
           });
         } else {
           this.hud.showToast('✦ 密码已认证，请先激活观测站记忆雕像后再起飞');
           this.hud.showDialogue({
-            speaker: '飞船中控系统 · 安全起飞锁',
-            text: '发射密码已通过验证！但首次启航前必须先前往东侧村庄观测站密室，融化薄冰门并激活「古代记忆雕像」绑定时间回溯场。',
+            speaker: '黄金乡号 · 飞控',
+            text: '密码通过了。但主控还在等东侧观测站密室里那尊古代雕像的信号，先去激活它再起飞。',
           });
         }
       },
@@ -424,21 +475,12 @@ class ElDoradoGame {
     });
     window.visualViewport?.addEventListener('resize', () => this.handleResize());
 
-    // Welcome intro dialogue on first wake-up (respects persisted manual dismissal)
+    // Lightweight intro toast on first wake-up (guides player naturally to Ela)
     if (!this.log.hasLinkedStatue && !this.log.campIntroDismissed) {
-      const gunHint = this.input.isTouchDevice
-        ? '右侧摇杆瞄准发射、点按按钮切换吸/喷'
-        : '左键吸沙/融冰、右键喷沙';
-      this.hud.showDialogue(
-        {
-          speaker: '营地提示 · 时间静止中',
-          text: `你在壁炉星的篝火旁醒来（地表拥有可呼吸大气）。向右前行可查看上锁的飞船，再用便携式采样枪（${gunHint}）清理东侧村庄观测站西门的沙堆，寻找发射密码与记忆雕像！`,
-        },
-        9500,
-        () => this.log.markCampIntroDismissed()
-      );
+      this.hud.showToast('篝火旁醒来 · 右侧找艾拉聊聊');
+      this.log.markCampIntroDismissed();
     } else if (this.state.shipUnlocked) {
-      this.hud.showToast(`循环 #${this.log.loopCount} 已开始 · 密码已记录，可直接登船飞往沙漏星或冰彗星`);
+      this.hud.showToast(`循环 #${this.log.loopCount} 已开始 · 密码已记录，可直接登船`);
     }
 
     this.syncUI();
@@ -852,7 +894,11 @@ class ElDoradoGame {
   }
 
   private fixedUpdate(dt: number): void {
-    const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
+    const modalOpen =
+      this.keypad.isOpen ||
+      this.endgameConsole.isOpen ||
+      this.logModal.isOpen ||
+      this.hud.isChoiceDialogueOpen;
     const prevMode = this.state.mode;
     this.state.update(dt, modalOpen);
 
@@ -1418,15 +1464,15 @@ class ElDoradoGame {
         if (!debrisOpenNow) {
           this.sound.playUiClick(true);
           this.hud.showDialogue({
-            speaker: '飞船轨道扫描仪 · 外环奇点带',
-            text: '【微弱白洞引力残波】此处存在与碎空星奇点相连的外环白洞出口，但当前尚无实体残骸抛射。',
+            speaker: '飞船雷达 · 外环空域',
+            text: '雷达扫到一阵细弱的白洞引力波，但眼前只有零星尘埃，暂时什么也没吐出来。',
           });
         } else {
           const isNew = this.log.discover('hollow_debris');
           if (!isNew) this.sound.playFrequencyChord('●-61', false);
           this.hud.showDialogue({
-            speaker: '白洞漂流残骸 · 先民真钥档案',
-            text: '【先民真钥已入库 · 同步收录备份频率 ●-61】经白洞抛射摔裂的奇点封匣显露最终铭文：“壁炉、沙漏、冰彗星三处残碑皆指向外环奇点。三频齐鸣仅能暂缓坍缩；唯有在寒核调谐台展开第四谐振槽并接入碎空频率「●-61」，以紫金引力虹吸桥平衡赫利俄斯，方能平息超新星、重塑黄金乡新生星环！”',
+            speaker: '漂流残骸 · 索伦终卷',
+            text: '摔裂的石匣里静静躺着 碎空 ●-61 与索伦最后的字迹：“三段频率只能把爆炸摁住一瞬；若有人在寒核调谐台展开第四个圆环槽、借碎空奇点接住太阳的余焰，这一次，太阳系或许不必再重来。”',
           });
         }
       } else {
@@ -1437,16 +1483,16 @@ class ElDoradoGame {
           const heat = this.solar.getPlanetAmbientHeat('comet');
           const heatDesc =
             heat >= 0.65
-              ? '当前正处于恒星近星点高温窗口，表层万年玄冰剧烈融化！'
-              : '当前位于远星点，表层万年玄冰致密封锁；推算每轮 1:05–2:05 掠过近星点时将自融。';
+              ? '当前正擦过太阳近旁，北口冰壳正在剧烈融化。'
+              : '此刻尚在远星冻封；推算每轮 1:05–2:05 擦过太阳近旁时会自行化开。';
           this.hud.showDialogue({
-            speaker: '飞船轨道扫描仪 · 冰彗星',
-            text: `【轨道遥测已入库】${heatDesc}深层读数指向第三段共鸣频率「霜轨 ✦-82」与恒星回响调谐核心。`,
+            speaker: '飞船雷达 · 冰彗星',
+            text: `${heatDesc}深层读数指向第三段共鸣：霜轨 ✦-82。`,
           });
         } else {
           this.hud.showDialogue({
-            speaker: `飞船轨道扫描仪 · ${target.name}`,
-            text: '【轨道遥测已入库】检测到地壳深处存在沉眠中的强引力奇点与熔岩蚀桥活动，极强潮汐扰动使当前无法安全降落。相关轨迹已记入推理星图。',
+            speaker: `飞船雷达 · ${target.name}`,
+            text: '地壳深处存在沉眠中的强引力奇点与熔岩蚀桥，相关轨迹已记入日志。',
           });
         }
       }
@@ -1565,6 +1611,115 @@ class ElDoradoGame {
     );
   }
 
+  private openElaGuideDialogue(): void {
+    this.resetInputAndTouches();
+    this.sound.playUiClick(true);
+
+    const hasHomeFreq = this.log.has('homeworld_freq');
+    const hasHgFreq = this.log.has('hourglass_freq');
+    const hasCometFreq = this.log.has('comet_core_freq');
+    const hasHollowFreq = this.log.has('hollow_freq') || this.log.has('hollow_debris');
+    const hasThreeBaseFreqs = hasHomeFreq && hasHgFreq && hasCometFreq;
+    const hasAllFourFreqs = hasThreeBaseFreqs && hasHollowFreq;
+
+    let greeting: string;
+    if (!this.log.launchCodeKnown) {
+      greeting = '“醒了？柴火刚旺起来。飞船还泊在东边台子上，真要出远门前，先聊两句？”';
+    } else if (!this.log.hasLinkedStatue) {
+      greeting = '“刚才东边观测站挺安静嘛——密码到手了？别急着点火，还有件怪事没看呢。”';
+    } else if (hasAllFourFreqs) {
+      greeting = '“四段频率全齐了。冰彗星肚子里那个调谐台，是时候去敲响它了。”';
+    } else if (hasThreeBaseFreqs) {
+      greeting = '“风越来越烫了。前三段频率都在本子上了吧……外环那颗裂壳星，你还没去转转？”';
+    } else {
+      greeting = '“又回篝火边了。船壳上沾了不少异星灰，这趟出去顺不顺？”';
+    }
+
+    let nextStepReply: string;
+    if (!this.log.launchCodeKnown) {
+      nextStepReply = '“飞船锁着，启动码留在东边村庄观测站。昨夜滑坡把西门埋了，拿采样枪清开就行。”';
+    } else if (!this.log.hasLinkedStatue) {
+      nextStepReply = '“密码有了也别硬飞。观测站里间那扇薄冰后面，先民留了尊三眼石像，先去照个面。”';
+    } else if (!hasHomeFreq) {
+      nextStepReply = '“上天前不妨去东边溪底的地热洞瞧瞧。头顶结着薄冰、底下淌着岩浆，先民在那儿藏了个好东西。”';
+    } else if (!hasHgFreq) {
+      nextStepReply = '“内环那颗黄澄澄的沙漏星挺邪门，天上沙子一刻不停往神殿灌。早去和晚去，里头完全是两副光景。”';
+    } else if (!hasCometFreq) {
+      nextStepReply = '“椭圆轨上那颗冰彗星平时冻得铁板一块，可每过一分多钟贴近太阳时，冰壳会自己裂开一条缝。”';
+    } else if (!hasHollowFreq) {
+      nextStepReply =
+        '“三段频率够去冰彗星核心试试了。不过外环碎空星那几座快被岩浆咬断的旧桥，还有落进深坑的东西，兴许藏着最后一块拼图。”';
+    } else {
+      nextStepReply = '“四颗星的账都算清了。趁冰彗星近星融开北缝，冲进寒核调谐台，把四个槽一块点亮吧。”';
+    }
+
+    const toolsReply =
+      '“采样枪正着吸松沙、烤薄冰，翻过来能喷沙——别小看喷沙，垫脚、改沙路、往脆桥上铺一层挡岩浆都靠它。遇到黑洞洞又钻不进的小缝？甩颗探测信标进去，既当照明弹，屏上还能远远盯着里头的动静。”';
+
+    let loreReply: string;
+    if (!this.log.hasLinkedStatue) {
+      loreReply = '“太阳看着稳当，可老一辈总念叨它亮得发慌。你要是在观测站碰见什么古怪玩意，回来告诉我。”';
+    } else if (this.log.has('hollow_debris')) {
+      loreReply =
+        '“原来三段频率只能硬摁住爆炸，外环那粒奇点才是真正的泄压口。索伦和莱拉当年没走完最后一步，现在轮到我们了。”';
+    } else {
+      loreReply =
+        '“你是说每隔三分钟太阳就炸一次，只有你记着一切？听着像胡话……可你连旧飞船的启动码都背得出来，我信你。先民留下雕像和共鸣频率，八成就是为了拦住这一刻。”';
+    }
+
+    const choices: DialogueChoice[] = [
+      {
+        label: '下一步去哪逛逛？',
+        action: () => {
+          this.sound.playUiClick(true);
+          this.hud.updateDialogueText(nextStepReply);
+        },
+      },
+      {
+        label: '采样枪和信标怎么顺手？',
+        action: () => {
+          this.sound.playUiClick(true);
+          this.hud.updateDialogueText(toolsReply);
+        },
+      },
+      {
+        label: '太阳和循环是怎么回事？',
+        action: () => {
+          this.sound.playUiClick(true);
+          this.hud.updateDialogueText(loreReply);
+        },
+      },
+    ];
+
+    if (this.state.loop.phase === 'ACTIVE') {
+      choices.push({
+        label: '烤会儿火打个盹（+30s）',
+        tone: 'doze',
+        action: () => {
+          this.hud.hideDialogue(true);
+          this.resetInputAndTouches();
+          this.performDoze('篝火旁', this.planet.meta.spawnX, this.planet.meta.spawnY);
+        },
+      });
+    }
+
+    choices.push({
+      label: '先去忙了',
+      tone: 'close',
+      action: () => {
+        this.sound.playUiClick(true);
+        this.hud.hideDialogue(true);
+        this.resetInputAndTouches();
+      },
+    });
+
+    this.hud.showDialogue(
+      { speaker: '领航员 艾拉', text: greeting, choices },
+      0,
+      () => this.resetInputAndTouches()
+    );
+  }
+
   private handlePlanetInteract(item: PlanetInteractable): void {
     switch (item.kind) {
       case 'campfire':
@@ -1574,29 +1729,14 @@ class ElDoradoGame {
           this.performDoze('篝火旁', this.planet.meta.spawnX, this.planet.meta.spawnY);
         } else {
           this.hud.showDialogue({
-            speaker: '篝火营地',
-            text: '温暖的火光补满了你的喷气燃料。壁炉星地表自带可呼吸大气；一旦激活观测站记忆雕像开启 180 秒时间循环，还可在此打盹快进时间（+30 秒）！',
+            speaker: '营地篝火',
+            text: '火星噼啪作响，氧气和喷气燃料很快就补满了。顺着营地一直往东走，绕完一整圈还能回到这堆火边。',
           });
         }
         break;
 
       case 'npc_ela':
-        if (this.log.launchCodeKnown && this.log.hasLinkedStatue) {
-          this.hud.showDialogue({
-            speaker: '领航员 艾拉',
-            text: `你拿到发射密码 ${LAUNCH_CODE} 并且唤醒了古代雕像？快去发射台登船飞向沙漏星吧！对了，溪谷地下的地热腔里藏着先民留下的第一段共鸣频率，听说融化溪底薄冰就能借助水岩蒸汽飞上密龛！`,
-          });
-        } else if (this.log.launchCodeKnown) {
-          this.hud.showDialogue({
-            speaker: '领航员 艾拉',
-            text: `太棒了，密码就是 ${LAUNCH_CODE}！别忘了用采样枪融化观测站里面的薄冰门，先激活那尊古代记忆雕像，飞船安全锁才会放行起飞！`,
-          });
-        } else {
-          this.hud.showDialogue({
-            speaker: '领航员 艾拉',
-            text: '早安，探险家！飞船的发射密码锁在东边山坡的村庄观测站里，可入口被滑坡金沙彻底堵死了。用你的采样枪（吸沙/融冰）清出一条路吧——放心，先民的古代遗迹基岩坚不可摧。对了，壁炉星地表空气充足，但下到深层洞穴或飞去外星时一定要留意氧气表！',
-          });
-        }
+        this.openElaGuideDialogue();
         break;
 
       case 'ship':
@@ -1610,8 +1750,8 @@ class ElDoradoGame {
         if (this.state.shipUnlocked) {
           if (!this.log.hasLinkedStatue) {
             this.hud.showDialogue({
-              speaker: '飞船中控系统 · 首次启航安全锁',
-              text: '检测到尚未与东侧村庄观测站密室中的「古代记忆雕像」建立同步链接！请先清理西门沙堆进入观测站，融化薄冰激活记忆雕像后再登船起飞。',
+              speaker: '黄金乡号 · 飞控',
+              text: '密码通过了。但主控还在等东侧观测站密室里那尊古代雕像的信号，先去激活它再起飞。',
             });
             this.hud.showToast('请先激活观测站内的古代记忆雕像，再登船起飞');
             return;
@@ -1625,22 +1765,18 @@ class ElDoradoGame {
         }
         break;
 
-      case 'obs_sensor_stele': {
-        const lamp = this.planet.meta.sensors.find((s) => s.id === 'obs_sand_lamp');
+      case 'obs_sensor_stele':
         this.hud.showDialogue({
-          speaker: '试验感应皿短碑',
-          text: lamp?.active
-            ? '“金沙已盈石皿，穹顶星图灯应声而亮。沙漏星神殿中的压重光门亦循此理。”'
-            : '“以金沙注满脚下石皿，可点亮穹顶星图灯。”——试试切换采样枪为 [喷射模式]（右键或 Q 键），把刚吸进仓里的沙子喷入石槽吧！',
+          speaker: '观测站 · 莱拉短记',
+          text: '莱拉刻记：往脚下石槽灌满松沙，就能点亮头顶星灯。别急着把沙倒在门外，正好拿来试试手。',
         });
         break;
-      }
 
       case 'code_terminal': {
         const isNew = this.log.discover('launch_code');
         this.hud.showDialogue({
-          speaker: '村庄观测站 · 发射密码终端',
-          text: `【发射授权码：${LAUNCH_CODE}】已写入飞船推理日志！东侧隔间的薄冰后方供奉着「古代记忆雕像」，用采样枪的吸取/热流光束即可融化薄冰进入。`,
+          speaker: '观测站 · 发射终端',
+          text: `旧航行记录上留着发射码 ${LAUNCH_CODE}。东边薄冰门后面摆着从遗迹搬来的三眼雕像，烤化薄冰就能过去。`,
         });
         if (!isNew) {
           this.hud.showToast(`发射密码：${LAUNCH_CODE}（已记入日志）`);
@@ -1655,24 +1791,24 @@ class ElDoradoGame {
       case 'geothermal_stele':
         this.log.discover('geothermal_stele');
         this.hud.showDialogue({
-          speaker: '古代相变石碑',
-          text: '先民手记：“薄冰遇热化水，水触熔岩则凝为玄武岩桥，并激起足以托举身躯的炽热蒸汽。我们曾在熔池左上方凿出一间密龛，唯借蒸汽升力方可登临。”——抬头看看头顶溪底的薄冰吧！',
+          speaker: '地热腔 · 莱拉实验碑',
+          text: '莱拉刻记：溪水浇在熔岩上，结出的黑石刚好能落脚；蒸腾的热雾竟把我的工具箱托上了左上方那处高龛。下次别忘了先烤化头顶那片薄冰。',
         });
         break;
 
       case 'homeworld_freq':
         this.log.discover('homeworld_freq');
         this.hud.showDialogue({
-          speaker: '焰脉频率碑 · 共鸣符文 I',
-          text: '【古代共鸣频率 I · 焰脉：▲-04】已记入飞船日志！铭文附注：“若想踏足冰彗星深处的寒核圣殿，记住方才水与熔岩赋予你的玄武岩桥与蒸汽之翼——那是冰与火交汇的唯一阶梯。”',
+          speaker: '焰脉频率碑 · ▲-04',
+          text: '石面亮起温热的赤金刻纹：焰脉 ▲-04。底角小字：记住水与火搭出的黑石桥和热雾——去冰彗星腹地时，那是唯一的梯子。',
         });
         break;
 
       case 'ruin_chronicle':
         this.log.discover('ruin_chronicle');
         this.hud.showDialogue({
-          speaker: '太阳系星图残碑',
-          text: `恒星赫利俄斯每 ${LOOP_DURATION_SECONDS} 秒走向寂灭。先民在三处奇观埋下共鸣频率：壁炉星地热腔藏有「焰脉」、沙漏星流沙神殿封存「流沙」、冰彗星近星融开的寒核中藏有「霜轨」与终局调谐核心。至于外环的碎空星，其重力奇点仍在沉眠。继续向右前行，即可环绕星球回到篝火营地。`,
+          speaker: '遗迹高地 · 索伦星图',
+          text: '索伦刻记：太阳每隔三分钟就要崩塌。我们在壁炉地底、沙漏神殿与冰彗星寒核各留下一段共鸣；至于最外环的碎空星，它的地心还在沉睡。往东走就能绕回篝火。',
         });
         break;
 
@@ -1680,32 +1816,32 @@ class ElDoradoGame {
       case 'hg_obs_stele':
         this.log.discover('hourglass_surface');
         this.hud.showDialogue({
-          speaker: '沙漏星 · 先民观测碑',
-          text: '“无氧沙海之上，天穹裂隙每 180 秒倾泻不绝。早窗下殿畅通，中窗流沙筑坡可登高台，晚窗 1:55 后东侧巨沙丘抽空，逆向漏斗塔将重见天日。”（可在飞船舱内或中/上层安全补氧晶簇旁按 C 打盹快进，观察不同时间窗！）',
+          speaker: '沙漏星 · 索伦观测碑',
+          text: '索伦记：天穹裂缝的沙子停不下来。早一步能走通底层回廊，晚一点沙堆会替你垫起高坡；等东边大沙丘彻底抽空（约 1:55），埋在底下的漏斗尖塔才会探出头来。',
         });
         break;
 
       case 'hg_guide_stele':
         this.log.discover('hourglass_hall');
         this.hud.showDialogue({
-          speaker: '流沙神殿 · 导沙实验手记碑',
-          text: '“中殿正中立有不朽分流楔石，默认七成半沙流倾向右翼填埋下殿，唯余少量落入左秤感应皿。若在楔石右侧喷沙筑堤改道，或直接吸取右翼金沙注入左皿（满 420 粒），上殿古代光门便会洞开！”',
+          speaker: '流沙神殿 · 莱拉手记',
+          text: '莱拉记：中庭那块尖顶分流石把大半金沙拨去了右边。要是有人肯在右侧堆道沙堤，或者亲手把沙搬进左边秤皿，上殿光门早就开了。',
         });
         break;
 
       case 'hg_freq_stele':
         this.log.discover('hourglass_freq');
         this.hud.showDialogue({
-          speaker: '流沙频率碑 · 共鸣符文 II',
-          text: '【古代共鸣频率 II · 流沙：◆-19】已记入飞船日志！旁侧星象铭文刻道：“循大椭圆轨道巡行的冰彗星将于每轮 1:05–2:05 贴近赫利俄斯，炽热星光会自行融穿其北裂隙的万年玄冰。”',
+          speaker: '流沙频率碑 · ◆-19',
+          text: '金砂退尽，石柱浮现第二道刻纹：流沙 ◆-19。旁注：冰彗星每轮约 1:05 至 2:05 掠过太阳近旁，只有那时，它北口的万年玄冰才会自己化开。',
         });
         break;
 
       case 'hg_tower_scroll':
         this.log.discover('hourglass_tower');
         this.hud.showDialogue({
-          speaker: '逆向漏斗塔 · 先民时间回溯残卷',
-          text: '“巨沙丘抽空之时，这座尖塔便为迟来的探索者敞开。我们立下三段共鸣频率，正是为了在 180 秒坍缩之前于冰彗星寒核奏响回响、定格星云。”——沿西侧地下坡道可直抵上殿光门外侧回廊！',
+          speaker: '漏斗尖塔 · 索伦遗卷',
+          text: '索伦记：沙丘抽干时，这扇窗才为迟来的人敞开。我们留下三段共鸣，只盼有人赶在太阳熄灭前抵达冰彗星腹地，把坠落的星光暂且摁住。西边斜廊能抄近路回上殿。',
         });
         break;
 
@@ -1715,13 +1851,13 @@ class ElDoradoGame {
         const heat = this.solar.getPlanetAmbientHeat('comet');
         const statusNote =
           heat >= 0.65
-            ? '【当前已进入近星点融冰窗口】北裂隙万年玄冰正在融穿泄洪，快下入中层融开薄冰栓引水浇灭熔岩！'
+            ? '当前冰壳正剧烈融化。'
             : this.state.loop.elapsed > 125
-              ? '【近星点已过】北裂隙已融通且中层冰槽留有蓄水，可立即下入地核完成终局冲刺！'
-              : '【当前处于远星冰封态】可在飞船旁或东侧裂隙口补氧晶簇旁按 [C] 打盹快进至 1:05 左右，迎接近星点融冰窗口！';
+              ? '北裂隙已融通。'
+              : '此刻尚在远星冻封，可在船舱或晶簇旁小憩片刻。';
         this.hud.showDialogue({
-          speaker: '冰彗星 · 冰壳观测台终端',
-          text: `“北裂隙被致密的万年玄冰封锁，采样枪热束无法融化。唯待循环 1:05–2:05 掠过恒星近星点时，炽热星光方能融穿冰塞、灌满中层蓄水槽。切记融开中层薄冰栓，让冰水直浇地核熔岩海以凝出玄武岩桥与登顶蒸汽柱！”${statusNote}`,
+          speaker: '冰彗星 · 索伦观测台',
+          text: `索伦记：采样枪烘不动北口这层万年玄冰，唯有等彗星在 1:05–2:05 擦过太阳，强光才会把冰壳烤穿、把水灌进腹地。剩下的，就看下面那片熔岩海了。${statusNote}`,
         });
         break;
       }
@@ -1729,8 +1865,8 @@ class ElDoradoGame {
       case 'comet_freq_stele':
         this.log.discover('comet_core_freq');
         this.hud.showDialogue({
-          speaker: '霜轨频率碑 · 共鸣符文 III',
-          text: '【古代共鸣频率 III · 霜轨：✦-82】已记入飞船日志！你已乘水岩蒸汽之翼登临寒核圣殿——右侧即是汇聚三段共鸣频率的「恒星回响调谐核心」。若尚未集齐其他两段频率，可从东侧已解封的光门安全返回飞船！',
+          speaker: '霜轨频率碑 · ✦-82',
+          text: '冰蓝光晕散开，显出第三道刻纹：霜轨 ✦-82。右侧便是汇聚星系回响的调谐台，东侧返程光门也已解开。',
         });
         break;
 
@@ -1744,31 +1880,31 @@ class ElDoradoGame {
       case 'hw_hollow_tablet':
         this.log.discover('hollow_dormancy_log');
         this.hud.showDialogue({
-          speaker: '沉沙密室 · 碎空奇点残碑',
-          text: '【碎空星伏笔 I 已入库】碑文刻录着先民对外环碎空星的观测：“我们在碎空星地核监测到沉眠中的微型引力奇点。它与赫利俄斯 180 秒脉动同频，待红巨星潮汐临界，表层熔蚀古桥将松动崩塌。”',
+          speaker: '沉沙密室 · 索伦残碑',
+          text: '索伦记：外环碎空星的岩壳下藏着一粒沉睡的奇点，呼吸竟与太阳同拍。只怕太阳发红那刻，它表层那几座旧石桥撑不住潮汐。',
         });
         break;
 
       case 'comet_hollow_archive':
         this.log.discover('hollow_tidal_archive');
         this.hud.showDialogue({
-          speaker: '寒核密室 · 碎空潮汐档案碑',
-          text: '【碎空星伏笔 III 已入库】双联水汽光门后的密藏档案记载：“先民在冰彗星寒核布设回响场以缓冲外环潮汐。当奇点从休眠苏醒，碎空星的崩塌古桥将敞开通往奇点圣殿的裂隙。”',
+          speaker: '寒核暗室 · 索伦档案',
+          text: '索伦记：寒核回响只能帮外环多撑片刻。一旦潮汐抵达临界，碎空星那几座熔蚀旧桥会轰然断落——替后来者砸开直抵奇点圣殿的缺口。',
         });
         break;
 
       case 'hg_hollow_seal':
         this.log.discover('hollow_gravity_seal');
         this.hud.showDialogue({
-          speaker: '沙下秘室 · 碎空引力碑文',
-          text: '【碎空星伏笔 II 已入库】先民在此封存了外环重力测绘：“碎空星深层遗迹存在局部反重力奇点场，令行者与砂石倒悬于穹顶；控制台早已为它预留第四枚圆环符文（●）。”',
+          speaker: '沙下秘室 · 莱拉碑文',
+          text: '莱拉记：我们在碎空星深处测到一股怪力，连落石和尘埃都会往天上飘。我们在调谐台多留了一个圆环空位（●），万一奇点哪天醒了呢？',
         });
         break;
 
       case 'hw_sunwell_stele':
         this.hud.showDialogue({
-          speaker: '日晷密室 · 星光刻铭碑',
-          text: '“白昼拨去天窗金沙可引恒星直射，入夜则唯借探测信标强光替日开闸。若密室光门闭合，向门楣水晶窗内侧抛射信标即可重开。”——附注：地热腔东壁薄冰后方沉睡着一尊磷光残碑，唯有强光照射方显真容！',
+          speaker: '日井密室 · 莱拉杂记',
+          text: '莱拉记：白天拨开天窗上的沙，日光自己就能开门；入夜没了太阳，就得拿一颗亮灯的信标替它值班。另外，地热腔东壁薄冰后面那块石碑，黑灯瞎火里什么也看不见。',
         });
         break;
 
@@ -1776,24 +1912,24 @@ class ElDoradoGame {
       case 'hollow_surface_stele':
         this.log.discover('hollow_surface');
         this.hud.showDialogue({
-          speaker: '碎空星 · 熔核悬桥观测碑',
-          text: '“无氧碎壳之上，三跨脆蚀古岩悬桥正遭上方熔岩持续滴蚀，且将于每轮 1:45 潮汐脉冲中彻底崩落奇点、砸穿下方圣殿顶盖。若在桥面喷覆厚沙隔热（或融开桥头薄冰水囊凝出玄武岩盾），便可抢在崩塌前驰抵东侧熔核天文台！”',
+          speaker: '碎空星 · 莱拉警示碑',
+          text: '莱拉记：头顶滴落的岩浆正在咬穿东边三座旧桥，撑不过 1:45 就会连桥带匣一起塌进深渊。往桥面多铺点松沙隔热，或者用西头的冰水浇出黑石盾，兴许来得及抢进东边天文台。',
         });
         break;
 
       case 'hollow_obs_stele':
         this.log.discover('hollow_observatory');
         this.hud.showDialogue({
-          speaker: '熔核天文台 · 奇点抛射录',
-          text: '“天文台东端地板留有一道 6px 窄缝（足下安稳，唯探测信标可直落下方暗腔）。投入信标照亮暗腔薄冰水袋与熔岩铁栅，隔缝融冰起汽触发汽压皿，即可提前敞开西下方维护光门直抵奇点圣殿！另记：1:45 断桥时中跨焊死的奇点封匣将被黑洞吞噬并抛射向外环。”',
+          speaker: '熔核天文台 · 莱拉遗记',
+          text: '莱拉记：桥怕是撑不到三分钟。我在东角地板留了道人钻不进的小缝——底下暗腔里的冰水若能借热雾顶开西闸，就能早一步下圣殿。至于中跨那口焊死的石匣，落进奇点也未必会毁，或许会吐在外环某个角落。',
         });
         break;
 
       case 'hollow_freq_stele':
         this.log.discover('hollow_freq');
         this.hud.showDialogue({
-          speaker: '碎空频率碑 · 共鸣符文 IV',
-          text: '【古代共鸣频率 IV · 碎空：●-61】已记入飞船日志！你已借奇点中央反重力升流区无耗燃料登临圣殿西台。沿东侧阶梯可直通维护光门安全返回天文台与飞船。',
+          speaker: '碎空频率碑 · ●-61',
+          text: '紫金光环在失重微尘里荡开，显出第四道刻纹：碎空 ●-61。莱拉留字：不必害怕脚下这片深黑的奇点——它吞下去的东西，都在更外头的星海等着重逢。',
         });
         break;
     }
@@ -1821,19 +1957,19 @@ class ElDoradoGame {
         `✦ 记忆雕像已激活！${LOOP_DURATION_SECONDS} 秒时间循环启动 · 东侧光门已解封`
       );
       this.hud.showDialogue({
-        speaker: '古代记忆雕像 · 记忆同步完成',
-        text: `雕像的三只眼睛骤然亮起青紫色光芒，你的记忆被刻录进古代时间回溯场！恒星赫利俄斯 ${LOOP_DURATION_SECONDS} 秒倒计时正式启动——观测站东门也随之解封。每当超新星吞没星系，万物重置，唯有飞船日志中的知识伴你归来。`,
+        speaker: '古代记忆雕像',
+        text: '雕像的三只眼骤然亮起青光，记忆被拉进一阵遥远的回声里——头顶太阳开始倒数三分钟，观测站东门也随之敞开。',
       });
     } else if (gateOpened) {
       this.hud.showToast('✦ 观测站东侧古代光门已从内侧解封！');
       this.hud.showDialogue({
         speaker: '古代记忆雕像',
-        text: '雕像再次与你共鸣，观测站东侧古代光门已缓缓开启。你可以从东门直通星图残碑与环星步道。',
+        text: '三只石眼安静地注视着你。无论星系重来多少次，你写进日志的东西都不会散。',
       });
     } else {
       this.hud.showDialogue({
         speaker: '古代记忆雕像',
-        text: '雕像正与你的飞船日志保持共振。无论超新星重置世界多少次，你发现的密码、线索与共鸣频率都将伴随你归来。',
+        text: '三只石眼安静地注视着你。无论星系重来多少次，你写进日志的东西都不会散。',
       });
     }
   }
@@ -2173,7 +2309,11 @@ class ElDoradoGame {
       : null;
 
     const timelineKnowledge = this.log.getTimelineKnowledge();
-    const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
+    const modalOpen =
+      this.keypad.isOpen ||
+      this.endgameConsole.isOpen ||
+      this.logModal.isOpen ||
+      this.hud.isChoiceDialogueOpen;
 
     const hudBeacon = this.hudBeaconOut;
     hudBeacon.mode = 'hidden';
@@ -2236,8 +2376,8 @@ class ElDoradoGame {
     const ts = this.touchSyncOut;
     ts.mode = this.state.mode;
     ts.gunMode = this.input.gunMode;
-    ts.interactTouchLabel = labels.touch;
-    ts.dozeTouchLabel = labels.touchDoze;
+    ts.interactTouchLabel = modalOpen ? null : labels.touch;
+    ts.dozeTouchLabel = modalOpen ? null : labels.touchDoze;
     ts.lockedTargetShortName = lockedPlanet ? lockedPlanet.shortName : null;
     ts.beaconActive = this.beacon.active;
     ts.beaconCooldown = this.beacon.cooldown > 0;
