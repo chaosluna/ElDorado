@@ -140,6 +140,22 @@ export class PlanetManager {
   }
 
   /**
+   * Read-only access to a visited planet's cached state without running injectTimeSlice or CellularGrid.step().
+   * Used by 1Hz remote Scout Beacon telemetry in Space mode to prevent periodic simulation hitches.
+   */
+  public getCachedState(id: PlanetId): ActivePlanetState | null {
+    const entry = this.cache.get(id);
+    if (!entry || !entry.visitedInCurrentLoop) return null;
+    return {
+      def: entry.def,
+      grid: entry.liveGrid,
+      meta: entry.liveMeta,
+      visitedInCurrentLoop: entry.visitedInCurrentLoop,
+      lastSyncedElapsed: entry.lastSyncedElapsed,
+    };
+  }
+
+  /**
    * Idempotently advances a cached planet's macroscopic state to `elapsedSec` without double-injecting.
    * Used for lightweight 1Hz / +30s-doze remote telemetry when the Scout Beacon is deployed on another planet.
    */

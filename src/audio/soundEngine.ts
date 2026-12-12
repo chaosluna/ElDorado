@@ -55,6 +55,7 @@ export class SoundEngine {
   private lastChordMs = 0;
   private lastHoverChordMs = 0;
   private lastHoverChordCode: ResonanceCode | null = null;
+  private lastResumeAttemptMs = 0;
   private steamActiveSent = false;
   private lastThermalIntensity = -1;
   private lastTensionIntensity = -1;
@@ -234,7 +235,11 @@ export class SoundEngine {
       }
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      const nowMs = performance.now();
+      if (nowMs - this.lastResumeAttemptMs >= 500) {
+        this.lastResumeAttemptMs = nowMs;
+        this.ctx.resume().catch(() => {});
+      }
     }
     return this.ctx.state === 'running' ? this.ctx : null;
   }

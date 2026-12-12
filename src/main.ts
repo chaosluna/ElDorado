@@ -55,6 +55,8 @@ class ElDoradoGame {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly uiRoot: HTMLElement;
+  private readonly spaceCanvas: HTMLCanvasElement;
+  private readonly spaceCtx: CanvasRenderingContext2D;
 
   private readonly sound: SoundEngine;
   private readonly log: ShipLog;
@@ -118,6 +120,18 @@ class ElDoradoGame {
   private uiTick = 0;
   private cachedSpaceTelemetry: string | null = null;
   private cachedSpaceTelemetryKey = '';
+  private lastEndingClass = false;
+  private readonly spaceBeaconBadge: PlanetBeaconBadge = {
+    planetId: 'homeworld',
+    text: '',
+    alert: false,
+  };
+  private readonly spaceOrreryPreview: OrreryPreviewState = {
+    scrubSec: 0,
+    knowledge: { homeworld: true, hourglass: false, comet: false, hollow: false },
+    beaconPlanetId: null,
+  };
+  private readonly portraitSpaceSafeInsets = { top: 34, bottom: 20, left: 32, right: 32 };
   private readonly lightCtxState: DynamicLightContext = {
     loopPhase: 'PRELUDE',
     loopElapsed: 0,
@@ -155,6 +169,14 @@ class ElDoradoGame {
     if (!ctx) throw new Error('Unable to acquire 2D canvas context');
     ctx.imageSmoothingEnabled = false;
     this.ctx = ctx;
+
+    // Dedicated compact offscreen viewport buffer for Space mode (eliminates portrait ctx.clip() & 4K vector overdraw)
+    this.spaceCanvas = document.createElement('canvas');
+    this.spaceCanvas.width = 640;
+    this.spaceCanvas.height = 360;
+    const spaceCtx = this.spaceCanvas.getContext('2d', { alpha: false });
+    if (!spaceCtx) throw new Error('Unable to acquire 2D space buffer context');
+    this.spaceCtx = spaceCtx;
 
     // Core modules
     this.sound = new SoundEngine();
@@ -440,14 +462,43 @@ class ElDoradoGame {
     return { offsetX: vpX, offsetY: vpY, drawW: vpW, drawH: vpH, scale, logicalW, logicalH };
   }
 
+  private computeSpaceBufferSize(vpW: number, vpH: number): { bufW: number; bufH: number } {
+    const dpr = Math.max(1, this.layout.dpr);
+    const vpCssW = vpW / dpr;
+    const vpCssH = vpH / dpr;
+    const maxDpr = this.input.isTouchDevice || this.layout.isPortrait ? 1.25 : 1.5;
+    const effDpr = Math.min(dpr, maxDpr);
+    let bufW = Math.max(240, Math.round(vpCssW * effDpr));
+    let bufH = Math.max(160, Math.round(vpCssH * effDpr));
+    const maxPixels = this.input.isTouchDevice || this.layout.isPortrait ? 640 * 760 : 1440 * 810;
+    const pixels = bufW * bufH;
+    if (pixels > maxPixels) {
+      const k = Math.sqrt(maxPixels / pixels);
+      bufW = Math.max(240, Math.round(bufW * k));
+      bufH = Math.max(160, Math.round(bufH * k));
+    }
+    return { bufW, bufH };
+  }
+
+  private ensureSpaceBuffer(vpW: number, vpH: number): { bufW: number; bufH: number } {
+    const { bufW, bufH } = this.computeSpaceBufferSize(vpW, vpH);
+    if (this.spaceCanvas.width !== bufW || this.spaceCanvas.height !== bufH) {
+      this.spaceCanvas.width = bufW;
+      this.spaceCanvas.height = bufH;
+    }
+    return { bufW, bufH };
+  }
+
   private handleResize(): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const vw = Math.max(320, window.visualViewport?.width ?? window.innerWidth);
     const vh = Math.max(180, window.visualViewport?.height ?? window.innerHeight);
     const cw = Math.max(320, Math.floor(vw * dpr));
     const ch = Math.max(180, Math.floor(vh * dpr));
-    this.canvas.width = cw;
-    this.canvas.height = ch;
+    if (this.canvas.width !== cw || this.canvas.height !== ch) {
+      this.canvas.width = cw;
+      this.canvas.height = ch;
+    }
     this.ctx.imageSmoothingEnabled = false;
 
     const isPortrait = vh > vw;
@@ -526,7 +577,8 @@ class ElDoradoGame {
       pVp.logicalH
     );
 
-    this.solar.ensureBg(isPortrait ? vpW : cw, isPortrait ? vpH : ch);
+    const spaceBuf = this.ensureSpaceBuffer(isPortrait ? vpW : cw, isPortrait ? vpH : ch);
+    this.solar.ensureBg(spaceBuf.bufW, spaceBuf.bufH);
     this.input.refreshCanvasRect();
   }
 
@@ -631,7 +683,12 @@ class ElDoradoGame {
       this.spaceCamX = this.prevSpaceCamX = this.ship.x;
       this.spaceCamY = this.prevSpaceCamY = this.ship.y;
       this.cachedSpaceTelemetryKey = '';
-      // Defer remote beacon sync slightly past the swap frame to keep PLANET -> SPACE transition stutter-free
+      // Pre-warm compact space viewport buffer & starfield during transition midpoint so first space frame is stutter-free
+      const sVpW = this.layout.isPortrait ? this.layout.vpW : this.canvas.width;
+      const sVpH = this.layout.isPortrait ? this.layout.vpH : this.canvas.height;
+      const sBuf = this.ensureSpaceBuffer(sVpW, sVpH);
+      this.solar.ensureBg(sBuf.bufW, sBuf.bufH);
+      // Defer remote beacon sync slightly past the swap frame
       this.remoteSyncAccum = this.beacon.active ? 0.85 : 0;
     } else {
       this.ship.clearTrail();
@@ -1674,13 +1731,14 @@ class ElDoradoGame {
     if (!this.beacon.active || !this.beacon.planetId) return;
     const pid = this.beacon.planetId;
     const heat = this.solar.getPlanetAmbientHeat(pid);
-    const synced = this.planet.manager.syncPlanetToElapsed(pid, this.state.loop.elapsed, heat);
-    if (!synced) return;
-    this.beaconTelemetry = this.beacon.evaluateTelemetry(
-      synced.grid,
-      synced.meta,
+    const cached = this.planet.manager.getCachedState(pid);
+    if (!cached) return;
+    this.beaconTelemetry = this.beacon.evaluateRemoteTelemetry(
+      cached.grid,
+      cached.meta,
       heat,
-      this.state.loop.elapsed
+      this.state.loop.elapsed,
+      cached.lastSyncedElapsed
     );
   }
 
@@ -1763,11 +1821,11 @@ class ElDoradoGame {
       return null;
     }
     const stateKey = `${this.lockedPlanetId ?? ''}|${this.ship.isMatchingVelocity ? 1 : 0}|${this.input.isTouchDevice ? 1 : 0}`;
-    // Update numeric velocity/distance at 10Hz (every 6 ticks), or immediately on target/mode state changes
+    // Update numeric velocity/distance at 5Hz (every 12 ticks), or immediately on target/mode state changes
     if (
       this.cachedSpaceTelemetry !== null &&
       stateKey === this.cachedSpaceTelemetryKey &&
-      this.uiTick % 6 !== 0
+      this.uiTick % 12 !== 0
     ) {
       return this.cachedSpaceTelemetry;
     }
@@ -1788,7 +1846,10 @@ class ElDoradoGame {
 
   private syncUI(): void {
     const isEnding = this.state.mode === 'ENDING';
-    document.body.classList.toggle('ending-active', isEnding);
+    if (isEnding !== this.lastEndingClass) {
+      this.lastEndingClass = isEnding;
+      document.body.classList.toggle('ending-active', isEnding);
+    }
 
     const labels = this.getInteractLabels();
     const inSpace = this.state.mode === 'SPACE';
@@ -2079,7 +2140,11 @@ class ElDoradoGame {
     const scale = isPortrait
       ? Math.max(1, Math.min(vpW / 320, vpH / 340))
       : Math.max(1, Math.min(cw / 560, ch / 330));
-    this.lastSpaceViewport = { x: vpX, y: vpY, w: vpW, h: vpH, scale };
+    this.lastSpaceViewport.x = vpX;
+    this.lastSpaceViewport.y = vpY;
+    this.lastSpaceViewport.w = vpW;
+    this.lastSpaceViewport.h = vpH;
+    this.lastSpaceViewport.scale = scale;
     const logicalW = vpW / scale;
     const logicalH = vpH / scale;
     const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
@@ -2093,46 +2158,36 @@ class ElDoradoGame {
 
     const lockedPlanet = this.solar.getPlanetById(this.lockedPlanetId);
     const interactTarget = this.getSpaceInteractTarget();
-    const beaconBadge: PlanetBeaconBadge | null =
-      this.beacon.active && this.beacon.planetId && this.beaconTelemetry
-        ? {
-            planetId: this.beacon.planetId,
-            text: this.beaconTelemetry.spaceTag,
-            alert: this.beaconTelemetry.alert,
-          }
-        : null;
-
-    const orreryPreview: OrreryPreviewState | null =
-      this.orreryScrubSec !== null && this.state.loop.phase === 'ACTIVE'
-        ? {
-            scrubSec: this.orreryScrubSec,
-            knowledge: this.log.getOrreryKnowledge(),
-            beaconPlanetId: this.beacon.active ? this.beacon.planetId : null,
-          }
-        : null;
-
-    if (isPortrait) {
-      ctx.fillStyle = '#050814';
-      ctx.fillRect(0, 0, cw, ch);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(vpX, vpY, vpW, vpH);
-      ctx.clip();
-      ctx.translate(vpX, vpY);
-      this.solar.drawBg(ctx, vpW, vpH);
-      ctx.scale(scale, scale);
-    } else {
-      this.solar.drawBg(ctx, cw, ch);
-      ctx.save();
-      ctx.scale(scale, scale);
+    let beaconBadge: PlanetBeaconBadge | null = null;
+    if (this.beacon.active && this.beacon.planetId && this.beaconTelemetry) {
+      this.spaceBeaconBadge.planetId = this.beacon.planetId;
+      this.spaceBeaconBadge.text = this.beaconTelemetry.spaceTag;
+      this.spaceBeaconBadge.alert = this.beaconTelemetry.alert;
+      beaconBadge = this.spaceBeaconBadge;
     }
 
-    const safeInsets = isPortrait
-      ? { top: 34, bottom: 20, left: 32, right: 32 }
-      : undefined;
+    let orreryPreview: OrreryPreviewState | null = null;
+    if (this.orreryScrubSec !== null && this.state.loop.phase === 'ACTIVE') {
+      this.spaceOrreryPreview.scrubSec = this.orreryScrubSec;
+      this.spaceOrreryPreview.knowledge = this.log.getOrreryKnowledge();
+      this.spaceOrreryPreview.beaconPlanetId = this.beacon.active ? this.beacon.planetId : null;
+      orreryPreview = this.spaceOrreryPreview;
+    }
+
+    // Render Space into compact viewport-sized offscreen canvas (eliminates portrait ctx.clip() & 4K vector fill-rate overhead!)
+    const { bufW, bufH } = this.ensureSpaceBuffer(vpW, vpH);
+    const sCtx = this.spaceCtx;
+    sCtx.setTransform(1, 0, 0, 1, 0, 0);
+    this.solar.drawBg(sCtx, bufW, bufH);
+    const bufScaleX = bufW / logicalW;
+    const bufScaleY = bufH / logicalH;
+    const bufScale = Math.min(bufScaleX, bufScaleY);
+    sCtx.setTransform(bufScaleX, 0, 0, bufScaleY, 0, 0);
+
+    const safeInsets = isPortrait ? this.portraitSpaceSafeInsets : undefined;
 
     this.solar.render(
-      ctx,
+      sCtx,
       logicalW,
       logicalH,
       camX,
@@ -2148,10 +2203,11 @@ class ElDoradoGame {
       beaconBadge,
       orreryPreview,
       renderOrbitTime,
-      safeInsets
+      safeInsets,
+      bufScale
     );
     this.ship.render(
-      ctx,
+      sCtx,
       logicalW,
       logicalH,
       camX,
@@ -2159,9 +2215,22 @@ class ElDoradoGame {
       lockedPlanet,
       this.solar,
       t,
-      renderOrbitTime
+      renderOrbitTime,
+      bufScale
     );
-    ctx.restore();
+
+    if (isPortrait) {
+      // Only fill top & bottom letterbox strips outside the viewport (zero overdraw & zero ctx.clip!)
+      ctx.fillStyle = '#050814';
+      if (vpY > 0) ctx.fillRect(0, 0, cw, vpY);
+      const botY = vpY + vpH;
+      if (botY < ch) ctx.fillRect(0, botY, cw, ch - botY);
+    }
+
+    const needSmooth = bufW !== vpW || bufH !== vpH;
+    ctx.imageSmoothingEnabled = needSmooth;
+    ctx.drawImage(this.spaceCanvas, 0, 0, bufW, bufH, vpX, vpY, vpW, vpH);
+    ctx.imageSmoothingEnabled = false;
   }
 }
 

@@ -125,6 +125,7 @@ export class HudUI {
   private scrubEnabled = false;
   private scrubDraggingMouse = false;
   private scrubTouchId: number | null = null;
+  private scrubTrackRect: { left: number; width: number } | null = null;
   private lastUnreadLog: boolean | null = null;
   private lastInteractPrompt: string | null | undefined = undefined;
   private lastSecondaryPrompt: string | null | undefined = undefined;
@@ -414,6 +415,7 @@ export class HudUI {
     this.vpTopCss = vpTopCss;
     this.vpBottomCss = vpBottomCss;
     this.lastMicroPos = '';
+    this.scrubTrackRect = null;
 
     if (this.lastPortraitLayout === isPortrait) return;
     this.lastPortraitLayout = isPortrait;
@@ -806,9 +808,14 @@ export class HudUI {
   }
 
   private bindTimelineScrub(onScrub: (sec: number | null) => void): void {
+    const measureTrack = () => {
+      const r = this.timelineTrack.getBoundingClientRect();
+      this.scrubTrackRect = r.width > 1 ? { left: r.left, width: r.width } : null;
+    };
     const scrubAtClientX = (clientX: number) => {
-      const rect = this.timelineTrack.getBoundingClientRect();
-      if (rect.width <= 1) return;
+      if (!this.scrubTrackRect) measureTrack();
+      const rect = this.scrubTrackRect;
+      if (!rect || rect.width <= 1) return;
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       onScrub(Math.round(ratio * TIMELINE_WINDOWS.durationSec));
     };
@@ -827,12 +834,14 @@ export class HudUI {
       e.preventDefault();
       e.stopPropagation();
       this.scrubDraggingMouse = true;
+      measureTrack();
       scrubAtClientX(e.clientX);
     });
     window.addEventListener('mousemove', (e) => {
       if (!this.scrubDraggingMouse) return;
       if (!this.scrubEnabled) {
         this.scrubDraggingMouse = false;
+        this.scrubTrackRect = null;
         return;
       }
       e.preventDefault();
@@ -840,6 +849,7 @@ export class HudUI {
     });
     window.addEventListener('mouseup', () => {
       this.scrubDraggingMouse = false;
+      this.scrubTrackRect = null;
     });
 
     this.timelineEl.addEventListener(
@@ -851,6 +861,7 @@ export class HudUI {
         const t = e.changedTouches[0];
         if (!t) return;
         this.scrubTouchId = t.identifier;
+        measureTrack();
         scrubAtClientX(t.clientX);
       },
       { passive: false }
@@ -876,6 +887,7 @@ export class HudUI {
       for (let i = 0; i < e.changedTouches.length; i++) {
         if (e.changedTouches[i].identifier === this.scrubTouchId) {
           this.scrubTouchId = null;
+          this.scrubTrackRect = null;
           e.stopPropagation();
           break;
         }

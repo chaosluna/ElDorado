@@ -7,28 +7,17 @@ export interface SpaceShipInput {
   matchVelocityPressed: boolean;
 }
 
-interface ThrusterSpark {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  color: string;
-}
-
-const MAX_TRAIL_POINTS = 16;
+const MAX_TRAIL_POINTS = 16; // Power of 2 for bitmask ring-buffer indexing
+const TRAIL_MASK = MAX_TRAIL_POINTS - 1;
+const MAX_SPARKS = 40;
 const PREDICT_STEPS = 12;
 const PREDICT_STEP_DT = 0.25;
+const PREDICT_INTERVAL_SEC = 0.05; // 20Hz trajectory recompute when cruising
 const TRAIL_STYLES: ReadonlyArray<[string, number, number, number]> = [
   ['rgba(94,238,255,0.18)', 1.0, 0, 0.35],
   ['rgba(94,238,255,0.36)', 1.5, 0.35, 0.7],
   ['rgba(94,238,255,0.56)', 2.0, 0.7, 1],
 ];
-
-interface TrailPoint {
-  x: number;
-  y: number;
-}
 
 export class SpaceShip {
   public x = 0;
@@ -46,22 +35,70 @@ export class SpaceShip {
   public nearestPlanet: PlanetBody | null = null;
 
   private autoMatchActive = false;
-  private sparks: ThrusterSpark[] = [];
-  private trail: TrailPoint[] = [];
+  // Pre-allocated thruster spark pool (zero heap allocations / splice churn)
+  private readonly sparkX = new Float32Array(MAX_SPARKS);
+  private readonly sparkY = new Float32Array(MAX_SPARKS);
+  private readonly sparkVx = new Float32Array(MAX_SPARKS);
+  private readonly sparkVy = new Float32Array(MAX_SPARKS);
+  private readonly sparkLife = new Float32Array(MAX_SPARKS);
+  private readonly sparkKind = new Uint8Array(MAX_SPARKS); // 0 = thruster orange, 1 = retro cyan
+  private sparkCount = 0;
+
+  // Pre-allocated 16-point orbital breadcrumb ring buffer (zero allocations / shift churn)
+  private readonly trailX = new Float32Array(MAX_TRAIL_POINTS);
+  private readonly trailY = new Float32Array(MAX_TRAIL_POINTS);
+  private trailHead = 0;
+  private trailCount = 0;
   private trailAccum = 0;
+
+  // Pre-allocated intercept prediction buffers & 20Hz cache
+  private readonly predX = new Float32Array(PREDICT_STEPS + 1);
+  private readonly predY = new Float32Array(PREDICT_STEPS + 1);
+  private predValid = false;
+  private predTargetId: PlanetBody['id'] | null = null;
+  private predOrbitT = -1e9;
+  private predShipX = 0;
+  private predShipY = 0;
+  private predShipVx = 0;
+  private predShipVy = 0;
+  private predBestFound = false;
+  private predBestWx = 0;
+  private predBestWy = 0;
+  private predBestT = 0;
+
+  private readonly interpOut = { x: 0, y: 0, angle: 0 };
   private readonly tmpOrbitPos = { x: 0, y: 0 };
 
   public clearTrail(): void {
-    this.trail.length = 0;
+    this.trailHead = 0;
+    this.trailCount = 0;
     this.trailAccum = 0;
+    this.predValid = false;
   }
 
   public getTrailCount(): number {
-    return this.trail.length;
+    return this.trailCount;
+  }
+
+  private spawnSpark(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    life: number,
+    kind: 0 | 1
+  ): void {
+    const idx = this.sparkCount < MAX_SPARKS ? this.sparkCount++ : MAX_SPARKS - 1;
+    this.sparkX[idx] = x;
+    this.sparkY[idx] = y;
+    this.sparkVx[idx] = vx;
+    this.sparkVy[idx] = vy;
+    this.sparkLife[idx] = life;
+    this.sparkKind[idx] = kind;
   }
 
   public launchFrom(planet: PlanetBody): void {
-    const dist = Math.hypot(planet.x, planet.y) || 1;
+    const dist = Math.sqrt(planet.x * planet.x + planet.y * planet.y) || 1;
     const outX = planet.x / dist;
     const outY = planet.y / dist;
     this.x = planet.x + outX * (planet.radius + 18);
@@ -77,21 +114,24 @@ export class SpaceShip {
     this.oxygen = 100;
     this.isMatchingVelocity = false;
     this.autoMatchActive = false;
-    this.sparks = [];
-    this.trail = [{ x: this.x, y: this.y }];
+    this.sparkCount = 0;
+    this.trailHead = 0;
+    this.trailCount = 1;
+    this.trailX[0] = this.x;
+    this.trailY[0] = this.y;
     this.trailAccum = 0;
+    this.predValid = false;
   }
 
   public getInterpolated(alpha: number): { x: number; y: number; angle: number } {
-    const t = Math.max(0, Math.min(1, alpha));
+    const t = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
     let da = this.angle - this.prevAngle;
     while (da > Math.PI) da -= Math.PI * 2;
     while (da < -Math.PI) da += Math.PI * 2;
-    return {
-      x: this.prevX + (this.x - this.prevX) * t,
-      y: this.prevY + (this.y - this.prevY) * t,
-      angle: this.prevAngle + da * t,
-    };
+    this.interpOut.x = this.prevX + (this.x - this.prevX) * t;
+    this.interpOut.y = this.prevY + (this.y - this.prevY) * t;
+    this.interpOut.angle = this.prevAngle + da * t;
+    return this.interpOut;
   }
 
   public update(
@@ -104,7 +144,7 @@ export class SpaceShip {
     this.prevX = this.x;
     this.prevY = this.y;
     this.prevAngle = this.angle;
-    const thrustMag = Math.min(1, Math.hypot(input.thrustX, input.thrustY));
+    const thrustMag = Math.min(1, Math.sqrt(input.thrustX * input.thrustX + input.thrustY * input.thrustY));
     this.isThrusting = false;
     this.isMatchingVelocity = false;
 
@@ -129,18 +169,18 @@ export class SpaceShip {
       this.vy += (input.thrustY / thrustMag) * thrustMag * accel * dt;
       this.fuel = Math.max(0, this.fuel - 3.2 * dt);
 
-      // Thruster exhaust
+      // Thruster exhaust (pooled -> zero GC!)
       if (Math.random() < 0.75) {
         const backX = -Math.cos(this.angle);
         const backY = -Math.sin(this.angle);
-        this.sparks.push({
-          x: this.x + backX * 7,
-          y: this.y + backY * 7,
-          vx: this.vx + backX * 48 + (Math.random() - 0.5) * 16,
-          vy: this.vy + backY * 48 + (Math.random() - 0.5) * 16,
-          life: 0.25 + Math.random() * 0.15,
-          color: '#ffbc47',
-        });
+        this.spawnSpark(
+          this.x + backX * 7,
+          this.y + backY * 7,
+          this.vx + backX * 48 + (Math.random() - 0.5) * 16,
+          this.vy + backY * 48 + (Math.random() - 0.5) * 16,
+          0.25 + Math.random() * 0.15,
+          0
+        );
       }
     }
 
@@ -156,7 +196,7 @@ export class SpaceShip {
       const refVy = refBody ? refBody.vy : 0;
       const dvx = refVx - this.vx;
       const dvy = refVy - this.vy;
-      const dMag = Math.hypot(dvx, dvy);
+      const dMag = Math.sqrt(dvx * dvx + dvy * dvy);
       if (dMag > 0.6) {
         this.isMatchingVelocity = true;
         const decel = Math.min(dMag, 165 * dt);
@@ -167,14 +207,14 @@ export class SpaceShip {
         if (Math.random() < 0.65) {
           const rx = -(dvx / dMag);
           const ry = -(dvy / dMag);
-          this.sparks.push({
-            x: this.x + rx * 5,
-            y: this.y + ry * 5,
-            vx: this.vx + rx * 38 + (Math.random() - 0.5) * 10,
-            vy: this.vy + ry * 38 + (Math.random() - 0.5) * 10,
-            life: 0.2 + Math.random() * 0.1,
-            color: '#6ef2ff',
-          });
+          this.spawnSpark(
+            this.x + rx * 5,
+            this.y + ry * 5,
+            this.vx + rx * 38 + (Math.random() - 0.5) * 10,
+            this.vy + ry * 38 + (Math.random() - 0.5) * 10,
+            0.2 + Math.random() * 0.1,
+            1
+          );
         }
       } else {
         this.vx = refVx;
@@ -184,13 +224,14 @@ export class SpaceShip {
     }
 
     // 3. Subtle central solar gravity (keeps space authentic without feeling punishing)
-    const distSun = Math.hypot(this.x, this.y);
+    const distSunSq = this.x * this.x + this.y * this.y;
+    const distSun = Math.sqrt(distSunSq);
     const sunRadius = solar.getSunRadius(loopProgress);
     if (distSun <= sunRadius + 3) {
       return '飞船坠入恒星赫利俄斯 — 记忆紧急回溯';
     }
     if (distSun > 20) {
-      const pull = Math.min(34, 240000 / (distSun * distSun + 3500)) + (distSun > 390 ? 65 : 0);
+      const pull = Math.min(34, 240000 / (distSunSq + 3500)) + (distSun > 390 ? 65 : 0);
       this.vx -= (this.x / distSun) * pull * dt;
       this.vy -= (this.y / distSun) * pull * dt;
     }
@@ -199,37 +240,61 @@ export class SpaceShip {
     this.x += this.vx * dt;
     this.y += this.vy * dt;
 
-    // Record up to 16 orbital breadcrumb trail points
+    // Record up to 16 orbital breadcrumb trail points in ring buffer (zero GC!)
     this.trailAccum += dt;
     if (this.trailAccum >= 0.08) {
-      const last = this.trail[this.trail.length - 1];
-      if (!last || Math.hypot(this.x - last.x, this.y - last.y) >= 2.2) {
-        this.trail.push({ x: this.x, y: this.y });
-        if (this.trail.length > MAX_TRAIL_POINTS) {
-          this.trail.shift();
+      let shouldPush = this.trailCount === 0;
+      if (!shouldPush) {
+        const lastIdx = (this.trailHead + this.trailCount - 1) & TRAIL_MASK;
+        const tdx = this.x - this.trailX[lastIdx];
+        const tdy = this.y - this.trailY[lastIdx];
+        shouldPush = tdx * tdx + tdy * tdy >= 4.84; // 2.2^2
+      }
+      if (shouldPush) {
+        if (this.trailCount < MAX_TRAIL_POINTS) {
+          const idx = (this.trailHead + this.trailCount) & TRAIL_MASK;
+          this.trailX[idx] = this.x;
+          this.trailY[idx] = this.y;
+          this.trailCount++;
+        } else {
+          this.trailX[this.trailHead] = this.x;
+          this.trailY[this.trailHead] = this.y;
+          this.trailHead = (this.trailHead + 1) & TRAIL_MASK;
         }
         this.trailAccum = 0;
       }
     }
 
-    // 4. Find nearest planet within orbit interaction zone
+    // 4. Find nearest planet within orbit interaction zone (squared distance comparisons!)
     this.nearestPlanet = null;
-    let bestD = Infinity;
-    for (const p of solar.planets) {
-      const d = Math.hypot(this.x - p.x, this.y - p.y);
-      if (d <= p.interactRadius && d < bestD) {
-        bestD = d;
+    let bestD2 = Infinity;
+    for (let i = 0; i < solar.planets.length; i++) {
+      const p = solar.planets[i];
+      const dx = this.x - p.x;
+      const dy = this.y - p.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= p.interactRadius * p.interactRadius && d2 < bestD2) {
+        bestD2 = d2;
         this.nearestPlanet = p;
       }
     }
 
-    // Update exhaust sparks
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const s = this.sparks[i];
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      s.life -= dt;
-      if (s.life <= 0) this.sparks.splice(i, 1);
+    // Update exhaust sparks in-place with O(1) swap-remove
+    for (let i = this.sparkCount - 1; i >= 0; i--) {
+      this.sparkX[i] += this.sparkVx[i] * dt;
+      this.sparkY[i] += this.sparkVy[i] * dt;
+      this.sparkLife[i] -= dt;
+      if (this.sparkLife[i] <= 0) {
+        const last = --this.sparkCount;
+        if (i !== last) {
+          this.sparkX[i] = this.sparkX[last];
+          this.sparkY[i] = this.sparkY[last];
+          this.sparkVx[i] = this.sparkVx[last];
+          this.sparkVy[i] = this.sparkVy[last];
+          this.sparkLife[i] = this.sparkLife[last];
+          this.sparkKind[i] = this.sparkKind[last];
+        }
+      }
     }
 
     return null;
@@ -244,17 +309,18 @@ export class SpaceShip {
     lockedPlanet: PlanetBody | null,
     solar?: SolarSystem,
     alpha = 1,
-    renderOrbitTime?: number
+    renderOrbitTime?: number,
+    renderScale = 1
   ): void {
     const offX = viewW * 0.5 - camX;
     const offY = viewH * 0.5 - camY;
     const interp = this.getInterpolated(alpha);
     const orbitT = renderOrbitTime ?? solar?.orbitTime ?? 0;
 
-    const tLen = this.trail.length;
+    const tLen = this.trailCount;
     if (tLen >= 2) {
-      ctx.save();
-      for (const [style, width, f0, f1] of TRAIL_STYLES) {
+      for (let st = 0; st < TRAIL_STYLES.length; st++) {
+        const [style, width, f0, f1] = TRAIL_STYLES[st];
         const s0 = Math.max(1, (tLen * f0) | 0);
         const s1 = Math.max(1, (tLen * f1) | 0);
         if (s0 >= s1) continue;
@@ -262,69 +328,109 @@ export class SpaceShip {
         ctx.lineWidth = width;
         ctx.beginPath();
         for (let i = s0; i < s1; i++) {
-          ctx.moveTo(offX + this.trail[i - 1].x, offY + this.trail[i - 1].y);
-          ctx.lineTo(offX + this.trail[i].x, offY + this.trail[i].y);
+          const iPrev = (this.trailHead + i - 1) & TRAIL_MASK;
+          const iCur = (this.trailHead + i) & TRAIL_MASK;
+          ctx.moveTo(offX + this.trailX[iPrev], offY + this.trailY[iPrev]);
+          ctx.lineTo(offX + this.trailX[iCur], offY + this.trailY[iCur]);
         }
         ctx.stroke();
         for (let i = s0; i < s1; i++) {
-          ctx.fillRect(offX + this.trail[i].x - 1, offY + this.trail[i].y - 1, 2, 2);
+          const iCur = (this.trailHead + i) & TRAIL_MASK;
+          ctx.fillRect(offX + this.trailX[iCur] - 1, offY + this.trailY[iCur] - 1, 2, 2);
         }
       }
-      ctx.restore();
     }
 
-    // 2. 3.0s future intercept prediction (12 steps x 0.25s, zero heap allocations!)
+    // 2. 3.0s future intercept prediction (12 steps x 0.25s, pre-allocated buffers + 20Hz cruise cache, zero setLineDash!)
     if (lockedPlanet && solar) {
-      let px = interp.x;
-      let py = interp.y;
-      let pvx = this.vx;
-      let pvy = this.vy;
-      let bestFound = false;
-      let bestSx = 0;
-      let bestSy = 0;
-      let bestT = 0;
-      let bestDist = Infinity;
-      const tmpPos = this.tmpOrbitPos;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(offX + px, offY + py);
-      const hs = PREDICT_STEP_DT * 0.5;
-      for (let step = 1; step <= PREDICT_STEPS; step++) {
-        for (let sub = 0; sub < 2; sub++) {
-          const dSun = Math.hypot(px, py);
-          if (dSun > 20) {
-            const pull = Math.min(34, 240000 / (dSun * dSun + 3500));
-            pvx -= (px / dSun) * pull * hs;
-            pvy -= (py / dSun) * pull * hs;
-          }
-          if (dSun > 390) {
-            pvx -= (px / dSun) * 65 * hs;
-            pvy -= (py / dSun) * 65 * hs;
-          }
-          px += pvx * hs;
-          py += pvy * hs;
-        }
-        const sxp = offX + px;
-        const syp = offY + py;
-        ctx.lineTo(sxp, syp);
-        const t = step * PREDICT_STEP_DT;
-        solar.orbitXY(lockedPlanet, orbitT + t, tmpPos);
-        const dist = Math.hypot(px - tmpPos.x, py - tmpPos.y);
-        if (dist <= lockedPlanet.interactRadius && dist < bestDist) {
-          bestFound = true;
-          bestSx = sxp;
-          bestSy = syp;
-          bestT = t;
-          bestDist = dist;
-        }
-      }
-      ctx.strokeStyle = bestFound ? 'rgba(105,244,188,0.86)' : 'rgba(126,240,255,0.58)';
-      ctx.lineWidth = 1.3;
-      ctx.setLineDash([4, 3]);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      const needRecompute =
+        !this.predValid ||
+        this.predTargetId !== lockedPlanet.id ||
+        this.isThrusting ||
+        this.isMatchingVelocity ||
+        Math.abs(orbitT - this.predOrbitT) >= PREDICT_INTERVAL_SEC ||
+        Math.abs(this.vx - this.predShipVx) > 0.4 ||
+        Math.abs(this.vy - this.predShipVy) > 0.4 ||
+        Math.abs(interp.x - this.predShipX) > 2.5 ||
+        Math.abs(interp.y - this.predShipY) > 2.5;
 
-      if (bestFound) {
+      if (needRecompute) {
+        this.predValid = true;
+        this.predTargetId = lockedPlanet.id;
+        this.predOrbitT = orbitT;
+        this.predShipX = interp.x;
+        this.predShipY = interp.y;
+        this.predShipVx = this.vx;
+        this.predShipVy = this.vy;
+
+        let px = interp.x;
+        let py = interp.y;
+        let pvx = this.vx;
+        let pvy = this.vy;
+        let bestFound = false;
+        let bestWx = 0;
+        let bestWy = 0;
+        let bestT = 0;
+        let bestDistSq = Infinity;
+        const interactRSq = lockedPlanet.interactRadius * lockedPlanet.interactRadius;
+        const tmpPos = this.tmpOrbitPos;
+        const hs = PREDICT_STEP_DT * 0.5;
+        this.predX[0] = px;
+        this.predY[0] = py;
+
+        for (let step = 1; step <= PREDICT_STEPS; step++) {
+          for (let sub = 0; sub < 2; sub++) {
+            const dSunSq = px * px + py * py;
+            if (dSunSq > 400) {
+              const dSun = Math.sqrt(dSunSq);
+              const invSun = 1 / dSun;
+              const pull = Math.min(34, 240000 / (dSunSq + 3500)) + (dSun > 390 ? 65 : 0);
+              pvx -= px * invSun * pull * hs;
+              pvy -= py * invSun * pull * hs;
+            }
+            px += pvx * hs;
+            py += pvy * hs;
+          }
+          this.predX[step] = px;
+          this.predY[step] = py;
+          const t = step * PREDICT_STEP_DT;
+          solar.orbitXY(lockedPlanet, orbitT + t, tmpPos);
+          const dx = px - tmpPos.x;
+          const dy = py - tmpPos.y;
+          const distSq = dx * dx + dy * dy;
+          if (distSq <= interactRSq && distSq < bestDistSq) {
+            bestFound = true;
+            bestWx = px;
+            bestWy = py;
+            bestT = t;
+            bestDistSq = distSq;
+          }
+        }
+        this.predBestFound = bestFound;
+        this.predBestWx = bestWx;
+        this.predBestWy = bestWy;
+        this.predBestT = bestT;
+      }
+
+      // Draw smoothly anchored to live interpolated ship pos with manual dash segments (zero ctx.setLineDash!)
+      const shiftX = interp.x - this.predShipX;
+      const shiftY = interp.y - this.predShipY;
+      ctx.strokeStyle = this.predBestFound ? 'rgba(105,244,188,0.86)' : 'rgba(126,240,255,0.58)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      for (let i = 0; i < PREDICT_STEPS; i++) {
+        const x0 = offX + this.predX[i] + shiftX;
+        const y0 = offY + this.predY[i] + shiftY;
+        const x1 = offX + this.predX[i + 1] + shiftX;
+        const y1 = offY + this.predY[i + 1] + shiftY;
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x0 + (x1 - x0) * 0.64, y0 + (y1 - y0) * 0.64);
+      }
+      ctx.stroke();
+
+      if (this.predBestFound) {
+        const bestSx = offX + this.predBestWx + shiftX;
+        const bestSy = offY + this.predBestWy + shiftY;
         const pulse = 1 + Math.sin(orbitT * 8) * 0.14;
         ctx.strokeStyle = '#5ef7c2';
         ctx.lineWidth = 1.7;
@@ -336,18 +442,33 @@ export class SpaceShip {
         ctx.arc(bestSx, bestSy, 2, 0, Math.PI * 2);
         ctx.fill();
         if (bestSx >= 34 && bestSx <= viewW - 34 && bestSy >= 24 && bestSy <= viewH - 20) {
-          ctx.font = 'bold 7.5px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(`可切入着陆 +${bestT.toFixed(1)}s`, bestSx, bestSy - 13);
+          solar.drawCachedLabel(
+            ctx,
+            bestSx,
+            bestSy - 13,
+            `可切入着陆 +${this.predBestT.toFixed(1)}s`,
+            'bold 7.5px sans-serif',
+            '#9effde',
+            renderScale
+          );
         }
       }
-      ctx.restore();
     }
 
-    // Exhaust particles
-    for (const s of this.sparks) {
-      ctx.fillStyle = s.color;
-      ctx.fillRect(Math.floor(offX + s.x), Math.floor(offY + s.y), 2, 2);
+    // Batched exhaust particles (max 2 fillStyle changes regardless of spark count!)
+    if (this.sparkCount > 0) {
+      ctx.fillStyle = '#ffbc47';
+      for (let i = 0; i < this.sparkCount; i++) {
+        if (this.sparkKind[i] === 0) {
+          ctx.fillRect((offX + this.sparkX[i]) | 0, (offY + this.sparkY[i]) | 0, 2, 2);
+        }
+      }
+      ctx.fillStyle = '#6ef2ff';
+      for (let i = 0; i < this.sparkCount; i++) {
+        if (this.sparkKind[i] === 1) {
+          ctx.fillRect((offX + this.sparkX[i]) | 0, (offY + this.sparkY[i]) | 0, 2, 2);
+        }
+      }
     }
 
     const sx = offX + interp.x;
@@ -356,8 +477,7 @@ export class SpaceShip {
     // Velocity vector line (relative to locked target if locked, otherwise heliocentric)
     const relVx = lockedPlanet ? this.vx - lockedPlanet.vx : this.vx;
     const relVy = lockedPlanet ? this.vy - lockedPlanet.vy : this.vy;
-    const speed = Math.hypot(relVx, relVy);
-    if (speed > 3) {
+    if (relVx * relVx + relVy * relVy > 9) {
       ctx.strokeStyle = lockedPlanet ? 'rgba(255, 214, 110, 0.55)' : 'rgba(94, 230, 230, 0.45)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
