@@ -940,7 +940,7 @@ export class CellularGrid {
       botB = atmosphere.skyBotB;
       starVis = atmosphere.starVisibility;
     } else {
-      const danger = Math.max(0, (loopProgress - 0.65) / 0.35);
+      const danger = Math.max(0, (loopProgress - 0.8) / 0.2);
       topR = theme.skyTopRGB[0] + danger * theme.skyDangerTopDeltaRGB[0];
       topG = theme.skyTopRGB[1] + danger * theme.skyDangerTopDeltaRGB[1];
       topB = theme.skyTopRGB[2] + danger * theme.skyDangerTopDeltaRGB[2];

@@ -103,7 +103,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '记忆雕像',
     lockedTitle: '观测站密室 · 遗物',
     description:
-      '雕像把我的记忆锚进了 180 秒时间循环，观测站东门也随之打开。超新星会重置万物，只有日志留得下来。',
+      '雕像把我的记忆锚进了 210 秒时间循环，观测站东门也随之打开。超新星会重置万物，只有日志留得下来。',
     links: ['ruin_chronicle'],
     keyClue: true,
     graphX: 215,
@@ -249,7 +249,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '奇点休眠录',
     lockedTitle: '壁炉星地下 · 水感密室',
     description:
-      '沉沙密室的索伦残碑：碎空星地心奇点与太阳 180 秒脉动同拍，太阳发红时表层旧石桥恐难撑住潮汐。',
+      '沉沙密室的索伦残碑：碎空星地心奇点与太阳 210 秒脉动同拍，太阳发红时表层旧石桥恐难撑住潮汐。',
     links: ['orbit_hollow'],
     graphX: 96,
     graphY: 372,

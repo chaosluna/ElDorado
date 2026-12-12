@@ -1,8 +1,8 @@
 import './styles/main.css';
 import { SoundEngine } from './audio/soundEngine';
-import { GameStateMachine } from './core/gameState';
+import { DETACHED_REWIND_MSG, GameStateMachine } from './core/gameState';
 import { ShipLog } from './core/shipLog';
-import { DialogueChoice, LAUNCH_CODE, LOOP_DURATION_SECONDS, OxygenStatus } from './core/types';
+import { ClueId, DialogueChoice, LAUNCH_CODE, LOOP_DURATION_SECONDS, OxygenStatus, RelicId, TIMELINE_WINDOWS } from './core/types';
 import { Astronaut } from './entities/astronaut';
 import { SamplingGun } from './entities/samplingGun';
 import { BeaconTelemetrySummary, ScoutBeacon } from './entities/scoutBeacon';
@@ -95,6 +95,7 @@ class ElDoradoGame {
   };
   private lastVentId: string | null = null;
   private lowO2WarnCooldown = 0;
+  private cameraShakeTimer = 0;
   private dozeOverlayTimer = 0;
   private dozeOverlayLabel = '';
   private lastCountdownPulseSec = -1;
@@ -146,7 +147,7 @@ class ElDoradoGame {
     audioMuted: false,
     loopPhase: 'PRELUDE',
     loopProgress: 0,
-    loopRemainingText: '03:00',
+    loopRemainingText: '03:30',
     loopCritical: false,
     loopCount: 1,
     timelineHourglass: false,
@@ -161,6 +162,9 @@ class ElDoradoGame {
     spaceTelemetry: null,
     spaceMatching: false,
     beacon: { mode: 'hidden' },
+    relicMask: 0,
+    showRelics: false,
+    anchorDetached: false,
   };
   private readonly touchSyncOut: TouchSyncData = {
     mode: 'PLANET',
@@ -190,6 +194,7 @@ class ElDoradoGame {
     shipUnlocked: false,
     statueLinked: false,
     memoryPulse: 0,
+    relicMask: 0,
     astroX: 0,
     astroY: 0,
     astroFacing: 1,
@@ -241,14 +246,7 @@ class ElDoradoGame {
         this.handleResize();
       },
       onToggleLog: () => {
-        if (
-          this.keypad.isOpen ||
-          this.endgameConsole.isOpen ||
-          this.hud.isChoiceDialogueOpen ||
-          this.state.mode === 'ENDING'
-        ) {
-          return;
-        }
+        if (this.isAnyModalOpen() || this.state.mode === 'ENDING') return;
         if (!this.logModal.isOpen) {
           this.resetInputAndTouches();
         }
@@ -308,11 +306,7 @@ class ElDoradoGame {
         }
         return true;
       },
-      isWheelBlocked: () =>
-        this.hud.isChoiceDialogueOpen ||
-        this.keypad.isOpen ||
-        this.endgameConsole.isOpen ||
-        this.logModal.isOpen,
+      isWheelBlocked: () => this.isAnyModalOpen(),
     });
 
     this.hud = new HudUI(this.uiRoot, {
@@ -365,16 +359,10 @@ class ElDoradoGame {
         this.log.markShipUnlocked();
         if (this.log.hasLinkedStatue) {
           this.hud.showToast('✦ 飞船已解锁！再次按交互键即可登船起飞');
-          this.hud.showDialogue({
-            speaker: '黄金乡号 · 飞控',
-            text: '权限已认证，回溯场在线。随时可以登船升空。',
-          });
+          this.say('黄金乡号 · 飞控', '权限已认证，回溯场在线。随时可以登船升空。');
         } else {
           this.hud.showToast('✦ 密码已认证，请先激活观测站记忆雕像后再起飞');
-          this.hud.showDialogue({
-            speaker: '黄金乡号 · 飞控',
-            text: '密码通过了。但主控还在等东侧观测站密室里那尊古代雕像的信号，先去激活它再起飞。',
-          });
+          this.say('黄金乡号 · 飞控', '密码通过了。但主控还在等东侧观测站密室里那尊古代雕像的信号，先去激活它再起飞。');
         }
       },
       onClose: () => {
@@ -498,6 +486,43 @@ class ElDoradoGame {
       hollow: this.log.getRegionExplorationStatus('hollow'),
       debris: { hasMoreToExplore: !debrisDone, completed: debrisDone },
     };
+  }
+
+  private isAnyModalOpen(includeChoice = true): boolean {
+    return (
+      this.keypad.isOpen ||
+      this.endgameConsole.isOpen ||
+      this.logModal.isOpen ||
+      (includeChoice && this.hud.isChoiceDialogueOpen)
+    );
+  }
+
+  private hasAllFourFreqs(): boolean {
+    return (
+      this.log.has('homeworld_freq') &&
+      this.log.has('hourglass_freq') &&
+      this.log.has('comet_core_freq') &&
+      (this.log.has('hollow_freq') || this.log.has('hollow_debris'))
+    );
+  }
+
+  private say(speaker: string, text: string): void {
+    this.hud.showDialogue({ speaker, text });
+  }
+
+  private syncPlanetLight(ambientHeat: number, bx = this.beacon.x, by = this.beacon.y): void {
+    const onPlanet = this.beacon.active && this.beacon.planetId === this.planet.planetId;
+    this.planet.syncStrongLightState(
+      this.state.loop.phase,
+      this.state.loop.elapsed,
+      this.state.loop.progress,
+      ambientHeat,
+      this.beacon.active,
+      onPlanet,
+      bx,
+      by,
+      this.beacon.state
+    );
   }
 
   private resetInputAndTouches(): void {
@@ -654,14 +679,7 @@ class ElDoradoGame {
   }
 
   private handleCanvasClick(canvasX: number, canvasY: number): void {
-    if (
-      this.state.mode !== 'SPACE' ||
-      this.keypad.isOpen ||
-      this.endgameConsole.isOpen ||
-      this.logModal.isOpen
-    ) {
-      return;
-    }
+    if (this.state.mode !== 'SPACE' || this.isAnyModalOpen(false)) return;
     const vp = this.lastSpaceViewport;
     if (
       canvasX < vp.x ||
@@ -729,14 +747,10 @@ class ElDoradoGame {
     this.clearMicroTelemetry();
     this.solar.reset();
     this.lockedPlanetId = null;
-    this.cachedSpaceTelemetry = null;
-    this.lastSpaceTelLockedId = undefined;
-    this.lastSpaceTelMatching = null;
-    this.lastSpaceTelSoiSync = null;
-    this.lastSpaceTelSoiId = null;
     this.activeOxygenVent = null;
     this.lastVentId = null;
     this.lowO2WarnCooldown = 0;
+    this.cameraShakeTimer = 0;
     this.dozeOverlayTimer = 0;
     this.lastCountdownPulseSec = -1;
     this.supernovaBoomPlayed = false;
@@ -748,7 +762,10 @@ class ElDoradoGame {
     this.hud.clearOxygenWarningToast();
     this.resetInputAndTouches();
 
-    if (this.state.shipUnlocked && this.log.hasLinkedStatue) {
+    if (this.state.lastResetHadDetachedAnchor) {
+      this.state.lastResetHadDetachedAnchor = false;
+      this.hud.showToast(`${DETACHED_REWIND_MSG}（日志已保留）`);
+    } else if (this.state.shipUnlocked && this.log.hasLinkedStatue) {
       this.hud.showToast(`记忆已回溯（循环 #${this.log.loopCount}）· 密码已保存，可直接登船`);
     } else if (this.log.hasLinkedStatue) {
       this.hud.showToast(
@@ -894,11 +911,7 @@ class ElDoradoGame {
   }
 
   private fixedUpdate(dt: number): void {
-    const modalOpen =
-      this.keypad.isOpen ||
-      this.endgameConsole.isOpen ||
-      this.logModal.isOpen ||
-      this.hud.isChoiceDialogueOpen;
+    const modalOpen = this.isAnyModalOpen();
     const prevMode = this.state.mode;
     this.state.update(dt, modalOpen);
 
@@ -932,7 +945,10 @@ class ElDoradoGame {
       this.sound.setCometThermalAmbient(0);
     } else {
       const elapsed = this.state.loop.elapsed;
-      const tension = elapsed >= 150 ? Math.min(1, (elapsed - 150) / 20) : 0;
+      const tension =
+        elapsed >= TIMELINE_WINDOWS.redGiantStartSec
+          ? Math.min(1, (elapsed - TIMELINE_WINDOWS.redGiantStartSec) / 20)
+          : 0;
       this.sound.setLoopTensionPad(tension);
 
       let thermalIntensity = 0;
@@ -974,6 +990,9 @@ class ElDoradoGame {
     }
     if (this.lowO2WarnCooldown > 0) {
       this.lowO2WarnCooldown = Math.max(0, this.lowO2WarnCooldown - dt);
+    }
+    if (this.cameraShakeTimer > 0) {
+      this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - dt);
     }
 
     // Keep solar system orbiting continuously during active loop
@@ -1229,18 +1248,7 @@ class ElDoradoGame {
     }
 
     // Sync strong-light state before 10Hz mechanism evaluation so LightSensors see live beacon & skylight
-    const beaconOnPlanetPre = this.beacon.active && this.beacon.planetId === def.id;
-    this.planet.syncStrongLightState(
-      this.state.loop.phase,
-      this.state.loop.elapsed,
-      this.state.loop.progress,
-      ambientHeat,
-      this.beacon.active,
-      beaconOnPlanetPre,
-      this.beacon.x,
-      this.beacon.y,
-      this.beacon.state
-    );
+    this.syncPlanetLight(ambientHeat);
 
     const mechEvents = this.planet.update(
       this.state.loop.phase === 'ACTIVE',
@@ -1308,24 +1316,13 @@ class ElDoradoGame {
     this.updateMicroTelemetry(dt, updatedShoulder.x, updatedShoulder.y, snap.aimAngle, snap.touchRightActive);
 
     // Sync strong-light context (atmosphere + Scout Beacon) before interactable checks
-    // so hidden Hollow steles only activate when illuminated by strong light
-    const beaconOnPlanet = this.beacon.active && this.beacon.planetId === def.id;
-    this.planet.syncStrongLightState(
-      this.state.loop.phase,
-      this.state.loop.elapsed,
-      this.state.loop.progress,
-      ambientHeat,
-      this.beacon.active,
-      beaconOnPlanet,
-      this.beacon.x,
-      this.beacon.y,
-      this.beacon.state
-    );
+    this.syncPlanetLight(ambientHeat);
 
     // Check nearby interactables
     this.currentInteractable = this.planet.findNearestInteractable(
       this.astronaut.x,
-      this.astronaut.y
+      this.astronaut.y,
+      this.state.inventory.bitmask
     );
 
     // Outer-Wilds-style auto-resonance on Homeworld Memory Statue
@@ -1463,17 +1460,11 @@ class ElDoradoGame {
       } else if (target.id === 'debris') {
         if (!debrisOpenNow) {
           this.sound.playUiClick(true);
-          this.hud.showDialogue({
-            speaker: '飞船雷达 · 外环空域',
-            text: '雷达扫到一阵细弱的白洞引力波，但眼前只有零星尘埃，暂时什么也没吐出来。',
-          });
+          this.say('飞船雷达 · 外环空域', '雷达扫到一阵细弱的白洞引力波，但眼前只有零星尘埃，暂时什么也没吐出来。');
         } else {
           const isNew = this.log.discover('hollow_debris');
           if (!isNew) this.sound.playFrequencyChord('●-61', false);
-          this.hud.showDialogue({
-            speaker: '漂流残骸 · 索伦终卷',
-            text: '摔裂的石匣里静静躺着 碎空 ●-61 与索伦最后的字迹：“三段频率只能把爆炸摁住一瞬；若有人在寒核调谐台展开第四个圆环槽、借碎空奇点接住太阳的余焰，这一次，太阳系或许不必再重来。”',
-          });
+          this.say('漂流残骸 · 索伦终卷', '摔裂的石匣里静静躺着 碎空 ●-61 与索伦最后的字迹：“三段频率只能把爆炸摁住一瞬；若有人在寒核调谐台展开第四个圆环槽、借碎空奇点接住太阳的余焰，这一次，太阳系或许不必再重来。”');
         }
       } else {
         if (target.scanClue) {
@@ -1485,15 +1476,9 @@ class ElDoradoGame {
             heat >= 0.65
               ? '当前正擦过太阳近旁，北口冰壳正在剧烈融化。'
               : '此刻尚在远星冻封；推算每轮 1:05–2:05 擦过太阳近旁时会自行化开。';
-          this.hud.showDialogue({
-            speaker: '飞船雷达 · 冰彗星',
-            text: `${heatDesc}深层读数指向第三段共鸣：霜轨 ✦-82。`,
-          });
+          this.say('飞船雷达 · 冰彗星', `${heatDesc}深层读数指向第三段共鸣：霜轨 ✦-82。`);
         } else {
-          this.hud.showDialogue({
-            speaker: `飞船雷达 · ${target.name}`,
-            text: '地壳深处存在沉眠中的强引力奇点与熔岩蚀桥，相关轨迹已记入日志。',
-          });
+          this.say(`飞船雷达 · ${target.name}`, '地壳深处存在沉眠中的强引力奇点与熔岩蚀桥，相关轨迹已记入日志。');
         }
       }
     }
@@ -1621,14 +1606,21 @@ class ElDoradoGame {
     const hasHollowFreq = this.log.has('hollow_freq') || this.log.has('hollow_debris');
     const hasThreeBaseFreqs = hasHomeFreq && hasHgFreq && hasCometFreq;
     const hasAllFourFreqs = hasThreeBaseFreqs && hasHollowFreq;
+    const hasAllRelics = this.state.inventory.hasAll;
+    const relicCount = this.state.inventory.count;
+    const readyForTrueRite = hasAllFourFreqs || this.log.has('echo_core');
 
     let greeting: string;
     if (!this.log.launchCodeKnown) {
       greeting = '“醒了？柴火刚旺起来。飞船还泊在东边台子上，真要出远门前，先聊两句？”';
     } else if (!this.log.hasLinkedStatue) {
       greeting = '“刚才东边观测站挺安静嘛——密码到手了？别急着点火，还有件怪事没看呢。”';
+    } else if (hasAllRelics && hasAllFourFreqs) {
+      greeting = '“三核全齐了？快飞冰彗星寒核——这一回，把循环画上句号。”';
+    } else if (relicCount > 0) {
+      greeting = '“核心已经揣在兜里了。趁太阳还没炸，抓紧收齐剩下的直奔冰彗星。”';
     } else if (hasAllFourFreqs) {
-      greeting = '“四段频率全齐了。冰彗星肚子里那个调谐台，是时候去敲响它了。”';
+      greeting = '“四段频率全齐了。可想彻底停下循环，光靠纸上的频率还差一口气。”';
     } else if (hasThreeBaseFreqs) {
       greeting = '“风越来越烫了。前三段频率都在本子上了吧……外环那颗裂壳星，你还没去转转？”';
     } else {
@@ -1646,11 +1638,14 @@ class ElDoradoGame {
       nextStepReply = '“内环那颗黄澄澄的沙漏星挺邪门，天上沙子一刻不停往神殿灌。早去和晚去，里头完全是两副光景。”';
     } else if (!hasCometFreq) {
       nextStepReply = '“椭圆轨上那颗冰彗星平时冻得铁板一块，可每过一分多钟贴近太阳时，冰壳会自己裂开一条缝。”';
-    } else if (!hasHollowFreq) {
+    } else if (!readyForTrueRite) {
       nextStepReply =
         '“三段频率够去冰彗星核心试试了。不过外环碎空星那几座快被岩浆咬断的旧桥，还有落进深坑的东西，兴许藏着最后一块拼图。”';
+    } else if (!hasAllRelics) {
+      nextStepReply =
+        '“光把四段频率记在纸上，最多只能暂时摁住太阳。索伦的旧账里写过，想彻底停下循环，得在同一轮里凑齐三件活着的实体核心——观测站雕像里的「记忆锚芯」、沙漏上殿的「时砂棱芯」、还有碎空圣殿的「奇点星核」——一口气背进冰彗星寒核。记住，时间一重来，口袋就空了。”';
     } else {
-      nextStepReply = '“四颗星的账都算清了。趁冰彗星近星融开北缝，冲进寒核调谐台，把四个槽一块点亮吧。”';
+      nextStepReply = '“三枚核心和四段频率全齐了！趁冰彗星近星融通北裂隙，冲进寒核调谐台彻底终结循环吧。”';
     }
 
     const toolsReply =
@@ -1664,7 +1659,7 @@ class ElDoradoGame {
         '“原来三段频率只能硬摁住爆炸，外环那粒奇点才是真正的泄压口。索伦和莱拉当年没走完最后一步，现在轮到我们了。”';
     } else {
       loreReply =
-        '“你是说每隔三分钟太阳就炸一次，只有你记着一切？听着像胡话……可你连旧飞船的启动码都背得出来，我信你。先民留下雕像和共鸣频率，八成就是为了拦住这一刻。”';
+        '“你是说每隔三分半太阳就炸一次，只有你记着一切？听着像胡话……可你连旧飞船的启动码都背得出来，我信你。先民留下雕像和共鸣频率，八成就是为了拦住这一刻。”';
     }
 
     const choices: DialogueChoice[] = [
@@ -1728,10 +1723,7 @@ class ElDoradoGame {
         if (this.state.loop.phase === 'ACTIVE') {
           this.performDoze('篝火旁', this.planet.meta.spawnX, this.planet.meta.spawnY);
         } else {
-          this.hud.showDialogue({
-            speaker: '营地篝火',
-            text: '火星噼啪作响，氧气和喷气燃料很快就补满了。顺着营地一直往东走，绕完一整圈还能回到这堆火边。',
-          });
+          this.say('营地篝火', '火星噼啪作响，氧气和喷气燃料很快就补满了。顺着营地一直往东走，绕完一整圈还能回到这堆火边。');
         }
         break;
 
@@ -1749,10 +1741,7 @@ class ElDoradoGame {
         }
         if (this.state.shipUnlocked) {
           if (!this.log.hasLinkedStatue) {
-            this.hud.showDialogue({
-              speaker: '黄金乡号 · 飞控',
-              text: '密码通过了。但主控还在等东侧观测站密室里那尊古代雕像的信号，先去激活它再起飞。',
-            });
+            this.say('黄金乡号 · 飞控', '密码通过了。但主控还在等东侧观测站密室里那尊古代雕像的信号，先去激活它再起飞。');
             this.hud.showToast('请先激活观测站内的古代记忆雕像，再登船起飞');
             return;
           }
@@ -1765,22 +1754,10 @@ class ElDoradoGame {
         }
         break;
 
-      case 'obs_sensor_stele':
-        this.hud.showDialogue({
-          speaker: '观测站 · 莱拉短记',
-          text: '莱拉刻记：往脚下石槽灌满松沙，就能点亮头顶星灯。别急着把沙倒在门外，正好拿来试试手。',
-        });
-        break;
-
       case 'code_terminal': {
         const isNew = this.log.discover('launch_code');
-        this.hud.showDialogue({
-          speaker: '观测站 · 发射终端',
-          text: `旧航行记录上留着发射码 ${LAUNCH_CODE}。东边薄冰门后面摆着从遗迹搬来的三眼雕像，烤化薄冰就能过去。`,
-        });
-        if (!isNew) {
-          this.hud.showToast(`发射密码：${LAUNCH_CODE}（已记入日志）`);
-        }
+        this.say('观测站 · 发射终端', `旧航行记录上留着发射码 ${LAUNCH_CODE}。东边薄冰门后面摆着从遗迹搬来的三眼雕像，烤化薄冰就能过去。`);
+        if (!isNew) this.hud.showToast(`发射密码：${LAUNCH_CODE}（已记入日志）`);
         break;
       }
 
@@ -1788,64 +1765,6 @@ class ElDoradoGame {
         this.activateMemoryStatue();
         break;
 
-      case 'geothermal_stele':
-        this.log.discover('geothermal_stele');
-        this.hud.showDialogue({
-          speaker: '地热腔 · 莱拉实验碑',
-          text: '莱拉刻记：溪水浇在熔岩上，结出的黑石刚好能落脚；蒸腾的热雾竟把我的工具箱托上了左上方那处高龛。下次别忘了先烤化头顶那片薄冰。',
-        });
-        break;
-
-      case 'homeworld_freq':
-        this.log.discover('homeworld_freq');
-        this.hud.showDialogue({
-          speaker: '焰脉频率碑 · ▲-04',
-          text: '石面亮起温热的赤金刻纹：焰脉 ▲-04。底角小字：记住水与火搭出的黑石桥和热雾——去冰彗星腹地时，那是唯一的梯子。',
-        });
-        break;
-
-      case 'ruin_chronicle':
-        this.log.discover('ruin_chronicle');
-        this.hud.showDialogue({
-          speaker: '遗迹高地 · 索伦星图',
-          text: '索伦刻记：太阳每隔三分钟就要崩塌。我们在壁炉地底、沙漏神殿与冰彗星寒核各留下一段共鸣；至于最外环的碎空星，它的地心还在沉睡。往东走就能绕回篝火。',
-        });
-        break;
-
-      // ===== Hourglass Planet Interactables =====
-      case 'hg_obs_stele':
-        this.log.discover('hourglass_surface');
-        this.hud.showDialogue({
-          speaker: '沙漏星 · 索伦观测碑',
-          text: '索伦记：天穹裂缝的沙子停不下来。早一步能走通底层回廊，晚一点沙堆会替你垫起高坡；等东边大沙丘彻底抽空（约 1:55），埋在底下的漏斗尖塔才会探出头来。',
-        });
-        break;
-
-      case 'hg_guide_stele':
-        this.log.discover('hourglass_hall');
-        this.hud.showDialogue({
-          speaker: '流沙神殿 · 莱拉手记',
-          text: '莱拉记：中庭那块尖顶分流石把大半金沙拨去了右边。要是有人肯在右侧堆道沙堤，或者亲手把沙搬进左边秤皿，上殿光门早就开了。',
-        });
-        break;
-
-      case 'hg_freq_stele':
-        this.log.discover('hourglass_freq');
-        this.hud.showDialogue({
-          speaker: '流沙频率碑 · ◆-19',
-          text: '金砂退尽，石柱浮现第二道刻纹：流沙 ◆-19。旁注：冰彗星每轮约 1:05 至 2:05 掠过太阳近旁，只有那时，它北口的万年玄冰才会自己化开。',
-        });
-        break;
-
-      case 'hg_tower_scroll':
-        this.log.discover('hourglass_tower');
-        this.hud.showDialogue({
-          speaker: '漏斗尖塔 · 索伦遗卷',
-          text: '索伦记：沙丘抽干时，这扇窗才为迟来的人敞开。我们留下三段共鸣，只盼有人赶在太阳熄灭前抵达冰彗星腹地，把坠落的星光暂且摁住。西边斜廊能抄近路回上殿。',
-        });
-        break;
-
-      // ===== Ice Comet Interactables =====
       case 'comet_obs_stele': {
         this.log.discover('comet_surface');
         const heat = this.solar.getPlanetAmbientHeat('comet');
@@ -1855,20 +1774,9 @@ class ElDoradoGame {
             : this.state.loop.elapsed > 125
               ? '北裂隙已融通。'
               : '此刻尚在远星冻封，可在船舱或晶簇旁小憩片刻。';
-        this.hud.showDialogue({
-          speaker: '冰彗星 · 索伦观测台',
-          text: `索伦记：采样枪烘不动北口这层万年玄冰，唯有等彗星在 1:05–2:05 擦过太阳，强光才会把冰壳烤穿、把水灌进腹地。剩下的，就看下面那片熔岩海了。${statusNote}`,
-        });
+        this.say('冰彗星 · 索伦观测台', `索伦记：采样枪烘不动北口这层万年玄冰，唯有等彗星在 1:05–2:05 擦过太阳，强光才会把冰壳烤穿、把水灌进腹地。剩下的，就看下面那片熔岩海了。${statusNote}`);
         break;
       }
-
-      case 'comet_freq_stele':
-        this.log.discover('comet_core_freq');
-        this.hud.showDialogue({
-          speaker: '霜轨频率碑 · ✦-82',
-          text: '冰蓝光晕散开，显出第三道刻纹：霜轨 ✦-82。右侧便是汇聚星系回响的调谐台，东侧返程光门也已解开。',
-        });
-        break;
 
       case 'echo_core_console':
         this.log.discover('echo_core');
@@ -1877,62 +1785,33 @@ class ElDoradoGame {
         this.endgameConsole.open();
         break;
 
-      case 'hw_hollow_tablet':
-        this.log.discover('hollow_dormancy_log');
-        this.hud.showDialogue({
-          speaker: '沉沙密室 · 索伦残碑',
-          text: '索伦记：外环碎空星的岩壳下藏着一粒沉睡的奇点，呼吸竟与太阳同拍。只怕太阳发红那刻，它表层那几座旧石桥撑不住潮汐。',
-        });
+      case 'relic_sand_prism':
+        this.collectRelic('sand_prism', 'sandSurge', '◫ 已拾取「时砂棱芯」', '沙漏失衡，神殿正在加速淹没！');
         break;
 
-      case 'comet_hollow_archive':
-        this.log.discover('hollow_tidal_archive');
-        this.hud.showDialogue({
-          speaker: '寒核暗室 · 索伦档案',
-          text: '索伦记：寒核回响只能帮外环多撑片刻。一旦潮汐抵达临界，碎空星那几座熔蚀旧桥会轰然断落——替后来者砸开直抵奇点圣殿的缺口。',
-        });
+      case 'relic_singularity_core':
+        this.collectRelic('singularity_core', 'singularitySurge', '◎ 已拾取「奇点星核」', '奇点失去约束——纵身跃入底心可借白洞直抵外环！');
         break;
 
-      case 'hg_hollow_seal':
-        this.log.discover('hollow_gravity_seal');
-        this.hud.showDialogue({
-          speaker: '沙下秘室 · 莱拉碑文',
-          text: '莱拉记：我们在碎空星深处测到一股怪力，连落石和尘埃都会往天上飘。我们在调谐台多留了一个圆环空位（●），万一奇点哪天醒了呢？',
-        });
+      default: {
+        const stele = STELE_DIALOGUES[item.kind];
+        if (stele) {
+          if (stele[0]) this.log.discover(stele[0]);
+          this.say(stele[1], stele[2]);
+        }
         break;
-
-      case 'hw_sunwell_stele':
-        this.hud.showDialogue({
-          speaker: '日井密室 · 莱拉杂记',
-          text: '莱拉记：白天拨开天窗上的沙，日光自己就能开门；入夜没了太阳，就得拿一颗亮灯的信标替它值班。另外，地热腔东壁薄冰后面那块石碑，黑灯瞎火里什么也看不见。',
-        });
-        break;
-
-      // ===== Hollow Planet Interactables =====
-      case 'hollow_surface_stele':
-        this.log.discover('hollow_surface');
-        this.hud.showDialogue({
-          speaker: '碎空星 · 莱拉警示碑',
-          text: '莱拉记：头顶滴落的岩浆正在咬穿东边三座旧桥，撑不过 1:45 就会连桥带匣一起塌进深渊。往桥面多铺点松沙隔热，或者用西头的冰水浇出黑石盾，兴许来得及抢进东边天文台。',
-        });
-        break;
-
-      case 'hollow_obs_stele':
-        this.log.discover('hollow_observatory');
-        this.hud.showDialogue({
-          speaker: '熔核天文台 · 莱拉遗记',
-          text: '莱拉记：桥怕是撑不到三分钟。我在东角地板留了道人钻不进的小缝——底下暗腔里的冰水若能借热雾顶开西闸，就能早一步下圣殿。至于中跨那口焊死的石匣，落进奇点也未必会毁，或许会吐在外环某个角落。',
-        });
-        break;
-
-      case 'hollow_freq_stele':
-        this.log.discover('hollow_freq');
-        this.hud.showDialogue({
-          speaker: '碎空频率碑 · ●-61',
-          text: '紫金光环在失重微尘里荡开，显出第四道刻纹：碎空 ●-61。莱拉留字：不必害怕脚下这片深黑的奇点——它吞下去的东西，都在更外头的星海等着重逢。',
-        });
-        break;
+      }
     }
+  }
+
+  private collectRelic(id: RelicId, extraFlag: string, prefix: string, effect: string): void {
+    if (!this.state.inventory.add(id)) return;
+    this.planet.meta.extras[extraFlag] = true;
+    this.cameraShakeTimer = 0.45;
+    this.sound.playClueChime(true);
+    if (id === 'sand_prism') this.sound.playSandSpray();
+    else this.sound.playFrequencyChord('●-61', false);
+    this.hud.showToast(`${prefix}（${this.state.inventory.count}/3）· ${effect}`);
   }
 
   private handleSingularityContact(): void {
@@ -1956,22 +1835,49 @@ class ElDoradoGame {
       this.hud.showToast(
         `✦ 记忆雕像已激活！${LOOP_DURATION_SECONDS} 秒时间循环启动 · 东侧光门已解封`
       );
-      this.hud.showDialogue({
-        speaker: '古代记忆雕像',
-        text: '雕像的三只眼骤然亮起青光，记忆被拉进一阵遥远的回声里——头顶太阳开始倒数三分钟，观测站东门也随之敞开。',
-      });
-    } else if (gateOpened) {
-      this.hud.showToast('✦ 观测站东侧古代光门已从内侧解封！');
-      this.hud.showDialogue({
-        speaker: '古代记忆雕像',
-        text: '三只石眼安静地注视着你。无论星系重来多少次，你写进日志的东西都不会散。',
-      });
-    } else {
-      this.hud.showDialogue({
-        speaker: '古代记忆雕像',
-        text: '三只石眼安静地注视着你。无论星系重来多少次，你写进日志的东西都不会散。',
-      });
+      this.say('古代记忆雕像', '雕像的三只眼骤然亮起青光，记忆被拉进一阵遥远的回声里——头顶太阳开始倒数三分半，观测站东门也随之敞开。');
+      return;
     }
+    if (this.state.inventory.has('memory_core')) {
+      this.say('古代记忆雕像', '石像三眼已熄灭，「记忆锚芯」正贴在你的行囊里。');
+      return;
+    }
+    this.resetInputAndTouches();
+    this.sound.playUiClick(true);
+    this.hud.showDialogue(
+      {
+        speaker: '古代记忆雕像',
+        text: '三只石眼浮着幽青微光，胸腔里嵌着一枚实体核心。拔出它会断开本轮回溯场。',
+        choices: [
+          {
+            label: '拔出「记忆锚芯」（断开本轮回溯场）',
+            action: () => {
+              this.hud.hideDialogue(true);
+              this.resetInputAndTouches();
+              if (this.state.inventory.add('memory_core')) {
+                this.planet.openObservatoryEastGate();
+                this.sound.playGateToggle(false);
+                this.hud.showToast(
+                  `◈ 已拔出「记忆锚芯」（${this.state.inventory.count}/3）· 回溯场已断开，东门已解封`
+                );
+              }
+            },
+          },
+          {
+            label: '静静凝视',
+            tone: 'close',
+            action: () => {
+              this.sound.playUiClick(true);
+              this.hud.hideDialogue(true);
+              this.resetInputAndTouches();
+              this.say('古代记忆雕像', '三只石眼安静地注视着你。无论星系重来多少次，你写进日志的东西都不会散。');
+            },
+          },
+        ],
+      },
+      0,
+      () => this.resetInputAndTouches()
+    );
   }
 
   private getSpaceInteractTarget(): PlanetBody | null {
@@ -2052,36 +1958,20 @@ class ElDoradoGame {
         : this.setInteractLabels('靠近篝火（补满燃料）', null, '篝火', null);
     }
 
-    let desktop: string;
-    let touch: string;
-    switch (kind) {
-      case 'npc_ela': desktop = '与 领航员艾拉 对话'; touch = '对话'; break;
-      case 'obs_sensor_stele': desktop = '阅读 试验感应皿短碑'; touch = '阅读'; break;
-      case 'code_terminal': desktop = '扫描 发射密码终端'; touch = '扫描'; break;
-      case 'memory_statue':
-        desktop = this.log.hasLinkedStatue ? '观察 古代记忆雕像' : '激活 古代记忆雕像';
-        touch = this.log.hasLinkedStatue ? '扫描' : '激活雕像';
-        break;
-      case 'geothermal_stele': desktop = '扫描 古代相变石碑'; touch = '扫描'; break;
-      case 'homeworld_freq': desktop = '扫描 焰脉频率碑（▲-04）'; touch = '收录频率'; break;
-      case 'ruin_chronicle': desktop = '扫描 太阳系星图残碑'; touch = '扫描'; break;
-      case 'hg_obs_stele': desktop = '扫描 沙漏星观测碑'; touch = '扫描'; break;
-      case 'hg_guide_stele': desktop = '扫描 导沙实验手记碑'; touch = '扫描'; break;
-      case 'hg_freq_stele': desktop = '扫描 流沙频率碑（◆-19）'; touch = '收录频率'; break;
-      case 'hg_tower_scroll': desktop = '阅读 先民时间回溯残卷'; touch = '阅读'; break;
-      case 'comet_obs_stele': desktop = '扫描 冰壳观测台终端'; touch = '扫描'; break;
-      case 'comet_freq_stele': desktop = '扫描 霜轨频率碑（✦-82）'; touch = '收录频率'; break;
-      case 'echo_core_console': desktop = '激活 恒星回响调谐核心'; touch = '调谐核心'; break;
-      case 'comet_exit_switch': desktop = '开启 圣殿返程光门'; touch = '开光门'; break;
-      case 'hw_hollow_tablet': desktop = '扫描 碎空奇点残碑'; touch = '扫描'; break;
-      case 'comet_hollow_archive': desktop = '扫描 碎空潮汐档案碑'; touch = '扫描'; break;
-      case 'hg_hollow_seal': desktop = '扫描 碎空引力碑文'; touch = '扫描'; break;
-      case 'hw_sunwell_stele': desktop = '阅读 星光刻铭碑'; touch = '阅读'; break;
-      case 'hollow_surface_stele': desktop = '扫描 熔核悬桥观测碑'; touch = '扫描'; break;
-      case 'hollow_obs_stele': desktop = '扫描 熔核天文台档案碑'; touch = '扫描'; break;
-      case 'hollow_freq_stele': desktop = '扫描 碎空频率碑（●-61）'; touch = '收录频率'; break;
+    if (kind === 'memory_statue') {
+      return this.state.inventory.has('memory_core')
+        ? this.setInteractLabels('查看 熄灭的记忆雕像', secondary, '查看', touchDoze)
+        : this.setInteractLabels(
+            this.log.hasLinkedStatue ? '检查 古代记忆雕像' : '激活 古代记忆雕像',
+            secondary,
+            this.log.hasLinkedStatue ? '雕像' : '激活雕像',
+            touchDoze
+          );
     }
-    return this.setInteractLabels(desktop, secondary, touch, touchDoze);
+    const pair = STATIC_INTERACT_LABELS[kind];
+    return pair
+      ? this.setInteractLabels(pair[0], secondary, pair[1], touchDoze)
+      : this.setInteractLabels(null, secondary, null, touchDoze);
   }
 
   private clearMicroTelemetry(): void {
@@ -2309,11 +2199,7 @@ class ElDoradoGame {
       : null;
 
     const timelineKnowledge = this.log.getTimelineKnowledge();
-    const modalOpen =
-      this.keypad.isOpen ||
-      this.endgameConsole.isOpen ||
-      this.logModal.isOpen ||
-      this.hud.isChoiceDialogueOpen;
+    const modalOpen = this.isAnyModalOpen();
 
     const hudBeacon = this.hudBeaconOut;
     hudBeacon.mode = 'hidden';
@@ -2367,6 +2253,10 @@ class ElDoradoGame {
     hd.spaceTelemetry = this.getSpaceTelemetry();
     hd.spaceMatching = inSpace && this.ship.isMatchingVelocity;
     hd.beacon = hudBeacon;
+    const relicMask = this.state.inventory.bitmask;
+    hd.relicMask = relicMask;
+    hd.showRelics = relicMask > 0 || this.hasAllFourFreqs() || this.log.has('echo_core');
+    hd.anchorDetached = (relicMask & 1) !== 0;
     this.hud.update(hd);
 
     this.hud.updateMicroTelemetry(
@@ -2521,7 +2411,7 @@ class ElDoradoGame {
 
   private renderPlanetView(ctx: CanvasRenderingContext2D, cw: number, ch: number, alpha: number): void {
     const aimAngle = this.input.getCurrentAimAngle();
-    const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
+    const modalOpen = this.isAnyModalOpen(false);
     const interpAlpha = modalOpen || this.state.mode !== 'PLANET' ? 1 : alpha;
 
     const vp = this.computePlanetViewport(cw, ch);
@@ -2538,18 +2428,9 @@ class ElDoradoGame {
     const interpBeaconY = beaconOnPlanet
       ? this.beacon.prevY + (this.beacon.y - this.beacon.prevY) * interpAlpha
       : this.beacon.y;
-    this.planet.syncStrongLightState(
-      this.state.loop.phase,
-      this.state.loop.elapsed,
-      this.state.loop.progress,
-      ambientHeat,
-      this.beacon.active,
-      beaconOnPlanet,
-      interpBeaconX,
-      interpBeaconY,
-      this.beacon.state
-    );
+    this.syncPlanetLight(ambientHeat, interpBeaconX, interpBeaconY);
     this.planet.updateRenderCamera(interpAlpha);
+    const relicMask = this.state.inventory.bitmask;
     const frame = this.planet.renderToOffscreen(
       this.state.loop.progress,
       this.state.loop.elapsed,
@@ -2557,16 +2438,22 @@ class ElDoradoGame {
       this.log.hasLinkedStatue,
       this.state.memoryPulseTimer,
       this.state.loop.phase,
-      ambientHeat
+      ambientHeat,
+      relicMask
     );
 
     ctx.fillStyle = '#050811';
     ctx.fillRect(0, 0, cw, ch);
 
-    const { offsetX, offsetY, drawW, drawH, scale } = vp;
+    const { offsetX: baseOffX, offsetY: baseOffY, drawW, drawH, scale } = vp;
+    const shakeMag = this.cameraShakeTimer > 0 ? this.cameraShakeTimer * 4.5 * scale : 0;
+    const offsetX =
+      shakeMag > 0 ? baseOffX + Math.round(Math.sin(this.cameraShakeTimer * 85) * shakeMag) : baseOffX;
+    const offsetY =
+      shakeMag > 0 ? baseOffY + Math.round(Math.cos(this.cameraShakeTimer * 68) * shakeMag * 0.7) : baseOffY;
     this.input.setViewportRect(
-      offsetX,
-      offsetY,
+      baseOffX,
+      baseOffY,
       drawW,
       drawH,
       this.planet.viewW,
@@ -2615,6 +2502,7 @@ class ElDoradoGame {
     lcs.shipUnlocked = this.state.shipUnlocked;
     lcs.statueLinked = this.log.hasLinkedStatue;
     lcs.memoryPulse = this.state.memoryPulseTimer;
+    lcs.relicMask = relicMask;
     lcs.astroX = interpAstro.x;
     lcs.astroY = interpAstro.y;
     lcs.astroFacing = this.astronaut.facing;
@@ -2654,7 +2542,7 @@ class ElDoradoGame {
     this.lastSpaceViewport.scale = scale;
     const logicalW = vpW / scale;
     const logicalH = vpH / scale;
-    const modalOpen = this.keypad.isOpen || this.endgameConsole.isOpen || this.logModal.isOpen;
+    const modalOpen = this.isAnyModalOpen(false);
     const t = modalOpen || this.state.mode !== 'SPACE' ? 1 : alpha;
 
     const camX = this.prevSpaceCamX + (this.spaceCamX - this.prevSpaceCamX) * t;
@@ -2733,5 +2621,50 @@ class ElDoradoGame {
     ctx.imageSmoothingEnabled = false;
   }
 }
+
+const STATIC_INTERACT_LABELS: Record<string, readonly [string, string]> = {
+  npc_ela: ['与 领航员艾拉 对话', '对话'],
+  obs_sensor_stele: ['阅读 试验感应皿短碑', '阅读'],
+  code_terminal: ['扫描 发射密码终端', '扫描'],
+  geothermal_stele: ['扫描 古代相变石碑', '扫描'],
+  homeworld_freq: ['扫描 焰脉频率碑（▲-04）', '收录频率'],
+  ruin_chronicle: ['扫描 太阳系星图残碑', '扫描'],
+  hg_obs_stele: ['扫描 沙漏星观测碑', '扫描'],
+  hg_guide_stele: ['扫描 导沙实验手记碑', '扫描'],
+  hg_freq_stele: ['扫描 流沙频率碑（◆-19）', '收录频率'],
+  hg_tower_scroll: ['阅读 先民时间回溯残卷', '阅读'],
+  comet_obs_stele: ['扫描 冰壳观测台终端', '扫描'],
+  comet_freq_stele: ['扫描 霜轨频率碑（✦-82）', '收录频率'],
+  echo_core_console: ['激活 恒星回响调谐核心', '调谐核心'],
+  comet_exit_switch: ['开启 圣殿返程光门', '开光门'],
+  hw_hollow_tablet: ['扫描 碎空奇点残碑', '扫描'],
+  comet_hollow_archive: ['扫描 碎空潮汐档案碑', '扫描'],
+  hg_hollow_seal: ['扫描 碎空引力碑文', '扫描'],
+  hw_sunwell_stele: ['阅读 星光刻铭碑', '阅读'],
+  hollow_surface_stele: ['扫描 熔核悬桥观测碑', '扫描'],
+  hollow_obs_stele: ['扫描 熔核天文台档案碑', '扫描'],
+  hollow_freq_stele: ['扫描 碎空频率碑（●-61）', '收录频率'],
+  relic_sand_prism: ['拾取 时砂棱芯', '拾取棱芯'],
+  relic_singularity_core: ['拾取 奇点星核', '拾取星核'],
+};
+
+const STELE_DIALOGUES: Record<string, readonly [ClueId | null, string, string]> = {
+  obs_sensor_stele: [null, '观测站 · 莱拉短记', '莱拉刻记：往脚下石槽灌满松沙，就能点亮头顶星灯。别急着把沙倒在门外，正好拿来试试手。'],
+  geothermal_stele: ['geothermal_stele', '地热腔 · 莱拉实验碑', '莱拉刻记：溪水浇在熔岩上，结出的黑石刚好能落脚；蒸腾的热雾竟把我的工具箱托上了左上方那处高龛。下次别忘了先烤化头顶那片薄冰。'],
+  homeworld_freq: ['homeworld_freq', '焰脉频率碑 · ▲-04', '石面亮起温热的赤金刻纹：焰脉 ▲-04。底角小字：记住水与火搭出的黑石桥和热雾——去冰彗星腹地时，那是唯一的梯子。'],
+  ruin_chronicle: ['ruin_chronicle', '遗迹高地 · 索伦星图', '索伦刻记：太阳每隔三分半就要崩塌。我们在壁炉地底、沙漏神殿与冰彗星寒核各留下一段共鸣；至于最外环的碎空星，它的地心还在沉睡。往东走就能绕回篝火。'],
+  hg_obs_stele: ['hourglass_surface', '沙漏星 · 索伦观测碑', '索伦记：天穹裂缝的沙子停不下来。早一步能走通底层回廊，晚一点沙堆会替你垫起高坡；等东边大沙丘彻底抽空（约 1:55），埋在底下的漏斗尖塔才会探出头来。'],
+  hg_guide_stele: ['hourglass_hall', '流沙神殿 · 莱拉手记', '莱拉记：中庭那块尖顶分流石把大半金沙拨去了右边。要是有人肯在右侧堆道沙堤，或者亲手把沙搬进左边秤皿，上殿光门早就开了。'],
+  hg_freq_stele: ['hourglass_freq', '流沙频率碑 · ◆-19', '金砂退尽，石柱浮现第二道刻纹：流沙 ◆-19。旁注：冰彗星每轮约 1:05 至 2:05 掠过太阳近旁，只有那时，它北口的万年玄冰才会自己化开。'],
+  hg_tower_scroll: ['hourglass_tower', '漏斗尖塔 · 索伦遗卷', '索伦记：沙丘抽干时，这扇窗才为迟来的人敞开。我们留下三段共鸣，只盼有人赶在太阳熄灭前抵达冰彗星腹地，把坠落的星光暂且摁住。西边斜廊能抄近路回上殿。'],
+  comet_freq_stele: ['comet_core_freq', '霜轨频率碑 · ✦-82', '冰蓝光晕散开，显出第三道刻纹：霜轨 ✦-82。右侧便是汇聚星系回响的调谐台，东侧返程光门也已解开。'],
+  hw_hollow_tablet: ['hollow_dormancy_log', '沉沙密室 · 索伦残碑', '索伦记：外环碎空星的岩壳下藏着一粒沉睡的奇点，呼吸竟与太阳同拍。只怕太阳发红那刻，它表层那几座旧石桥撑不住潮汐。'],
+  comet_hollow_archive: ['hollow_tidal_archive', '寒核暗室 · 索伦档案', '索伦记：寒核回响只能帮外环多撑片刻。一旦潮汐抵达临界，碎空星那几座熔蚀旧桥会轰然断落——替后来者砸开直抵奇点圣殿的缺口。'],
+  hg_hollow_seal: ['hollow_gravity_seal', '沙下秘室 · 莱拉碑文', '莱拉记：我们在碎空星深处测到一股怪力，连落石和尘埃都会往天上飘。我们在调谐台多留了一个圆环空位（●），万一奇点哪天醒了呢？'],
+  hw_sunwell_stele: [null, '日井密室 · 莱拉杂记', '莱拉记：白天拨开天窗上的沙，日光自己就能开门；入夜没了太阳，就得拿一颗亮灯的信标替它值班。另外，地热腔东壁薄冰后面那块石碑，黑灯瞎火里什么也看不见。'],
+  hollow_surface_stele: ['hollow_surface', '碎空星 · 莱拉警示碑', '莱拉记：头顶滴落的岩浆正在咬穿东边三座旧桥，撑不过 1:45 就会连桥带匣一起塌进深渊。往桥面多铺点松沙隔热，或者用西头的冰水浇出黑石盾，兴许来得及抢进东边天文台。'],
+  hollow_obs_stele: ['hollow_observatory', '熔核天文台 · 莱拉遗记', '莱拉记：桥怕是撑不到三分半。我在东角地板留了道人钻不进的小缝——底下暗腔里的冰水若能借热雾顶开西闸，就能早一步下圣殿。至于中跨那口焊死的石匣，落进奇点也未必会毁，或许会吐在外环某个角落。'],
+  hollow_freq_stele: ['hollow_freq', '碎空频率碑 · ●-61', '紫金光环在失重微尘里荡开，显出第四道刻纹：碎空 ●-61。莱拉留字：不必害怕脚下这片深黑的奇点——它吞下去的东西，都在更外头的星海等着重逢。'],
+};
 
 new ElDoradoGame();

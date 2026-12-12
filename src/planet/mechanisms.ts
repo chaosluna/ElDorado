@@ -102,6 +102,34 @@ export function drawRadialGlow(
   ctx.fillRect(x - r1, y - r1, r1 * 2, r1 * 2);
 }
 
+export function drawRelicPedestal(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  animTick: number,
+  taken: boolean,
+  hi: string,
+  mid: string,
+  glow0: string,
+  glow1: string
+): void {
+  ctx.fillStyle = '#48506a';
+  ctx.fillRect(sx - 5, sy - 6, 10, 6);
+  ctx.fillStyle = '#6c7799';
+  ctx.fillRect(sx - 6, sy - 7, 12, 2);
+  if (taken) return;
+  const bob = Math.round(Math.sin(animTick * 0.12) * 1.4);
+  const cy = sy - 13 + bob;
+  drawRadialGlow(ctx, sx, cy, 1, 14 + Math.sin(animTick * 0.14) * 2, glow0, glow1);
+  ctx.fillStyle = mid;
+  ctx.fillRect(sx - 2, cy - 2, 5, 5);
+  ctx.fillStyle = (animTick & 15) < 8 ? hi : mid;
+  ctx.fillRect(sx, cy - 4, 1, 9);
+  ctx.fillRect(sx - 3, cy, 7, 1);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(sx, cy, 1, 1);
+}
+
 export function getSensorKind(sensor: PixelSensorRegion): SensorMediumKind {
   if (sensor.sensorKind === 'light') return 'light';
   if (sensor.targetMaterials.includes(Material.STEAM)) return 'steam';

@@ -1,4 +1,5 @@
 import { TIMELINE_WINDOWS } from '../core/types';
+import { LOOP_DURATION_SECONDS } from '../core/types';
 import { CellularGrid, PlanetRenderTheme } from '../planet/cellularGrid';
 import type { SkyAtmosphereState } from '../planet/lighting';
 import { isSolidForActor, Material, packABGR } from '../planet/materials';
@@ -285,8 +286,8 @@ export class ScoutBeacon {
       let estCount = s.count;
       let estActive = s.active;
       if (meta.planetId === 'hourglass' && s.id === 'hg_sand_scale' && elapsed > lastSyncedElapsed) {
-        const clampedPrev = Math.max(0, Math.min(180, lastSyncedElapsed));
-        const clampedNow = Math.max(0, Math.min(180, elapsed));
+        const clampedPrev = Math.max(0, Math.min(LOOP_DURATION_SECONDS, lastSyncedElapsed));
+        const clampedNow = Math.max(0, Math.min(LOOP_DURATION_SECONDS, elapsed));
         const prevNatural = Math.min(310, Math.floor(Math.floor(clampedPrev * 28) * 0.085));
         const nowNatural = Math.min(310, Math.floor(Math.floor(clampedNow * 28) * 0.085));
         estCount = Math.min(s.threshold, s.count + Math.max(0, nowNatural - prevNatural));

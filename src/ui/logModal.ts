@@ -480,7 +480,7 @@ export class LogModal {
     track.append(fill, cometSeg, dangerSeg, hgMid, hgLate, hollowCollapse, debrisOpen, liveNeedle, scrubNeedle);
     const endSpan = document.createElement('span');
     endSpan.className = 'tl-end';
-    endSpan.textContent = '3:00';
+    endSpan.textContent = '3:30';
     tl.append(startSpan, track, endSpan);
 
     const previewBox = document.createElement('div');
@@ -497,7 +497,7 @@ export class LogModal {
       if (this.scrubSec === null) {
         tl.classList.remove('scrubbing');
         delete tl.dataset.scrubSec;
-        label.textContent = '星象推演时间轴（点击或滑动预测 0:00–3:00 轨道与已知时间窗）';
+        label.textContent = '星象推演时间轴（点击或滑动预测 0:00–3:30 轨道与已知时间窗）';
         scrubDisplay.classList.remove('visible');
         previewBox.classList.remove('visible');
         return;

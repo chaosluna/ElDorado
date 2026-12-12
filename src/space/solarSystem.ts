@@ -642,13 +642,7 @@ export class SolarSystem {
         const first = this.labelSprites.keys().next().value;
         if (first !== undefined) this.labelSprites.delete(first);
       }
-      const mc = (this.measureCtx ??= document.createElement('canvas').getContext('2d'));
-      let tw = text.length * 7;
-      if (mc) {
-        mc.font = font;
-        tw = mc.measureText(text).width;
-      }
-      const w = Math.ceil(tw + 6);
+      const w = Math.ceil(this.measureTextW(font, text, 7) + 6);
       const h = 16;
       const c = document.createElement('canvas');
       c.width = Math.max(2, Math.ceil(w * qScale));
@@ -774,27 +768,17 @@ export class SolarSystem {
    * Single source of truth shared by live simulation, locked lead-arc prediction, and thermal arc sampling.
    */
   public computeOrbitState(p: PlanetBody, timeSec: number): OrbitStatePoint {
-    const a = p.initialAngle + p.angularSpeed * timeSec;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const ex = ca * p.orbitRx;
-    const ey = sa * p.orbitRy;
-    const dex = -sa * p.orbitRx * p.angularSpeed;
-    const dey = ca * p.orbitRy * p.angularSpeed;
-    const ct = Math.cos(p.orbitTilt);
-    const st = Math.sin(p.orbitTilt);
-    const x = ex * ct - ey * st;
-    const y = ex * st + ey * ct;
-    const negW2 = -(p.angularSpeed * p.angularSpeed);
-    return {
-      x,
-      y,
-      vx: dex * ct - dey * st,
-      vy: dex * st + dey * ct,
-      ax: x * negW2,
-      ay: y * negW2,
-      angle: a,
+    const out: OrbitStatePoint = {
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      ax: 0,
+      ay: 0,
+      angle: p.initialAngle + p.angularSpeed * timeSec,
     };
+    this.orbitKinematics(p, timeSec, out);
+    return out;
   }
 
   public getAmbientHeatAt(x: number, y: number): number {
@@ -926,41 +910,19 @@ export class SolarSystem {
     const t = this.orbitTime;
     for (let i = 0; i < this.planets.length; i++) {
       const p = this.planets[i];
-      const a = p.initialAngle + p.angularSpeed * t;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const ex = ca * p.orbitRx;
-      const ey = sa * p.orbitRy;
-      const dex = -sa * p.orbitRx * p.angularSpeed;
-      const dey = ca * p.orbitRy * p.angularSpeed;
-      if (p.orbitTilt === 0) {
-        p.x = ex;
-        p.y = ey;
-        p.vx = dex;
-        p.vy = dey;
-      } else {
-        const ct = Math.cos(p.orbitTilt);
-        const st = Math.sin(p.orbitTilt);
-        p.x = ex * ct - ey * st;
-        p.y = ex * st + ey * ct;
-        p.vx = dex * ct - dey * st;
-        p.vy = dex * st + dey * ct;
-      }
-      const negW2 = -(p.angularSpeed * p.angularSpeed);
-      p.ax = p.x * negW2;
-      p.ay = p.y * negW2;
-      p.angle = a;
+      this.orbitKinematics(p, t, p);
+      p.angle = p.initialAngle + p.angularSpeed * t;
     }
   }
 
   public getSunRadius(loopProgress: number): number {
-    // Swells as a red giant near end of loop, then contracts sharply right before supernova
-    if (loopProgress < 0.65) return 26;
-    if (loopProgress < 0.94) {
-      const t = (loopProgress - 0.65) / 0.29;
+    // Swells as a red giant near end of 210s loop, then contracts sharply right before supernova
+    if (loopProgress < 0.7) return 26;
+    if (loopProgress < 0.95) {
+      const t = (loopProgress - 0.7) / 0.25;
       return 26 + t * 18;
     }
-    const collapse = (loopProgress - 0.94) / 0.06;
+    const collapse = (loopProgress - 0.95) / 0.05;
     return Math.max(10, 44 - collapse * 32);
   }
 
@@ -1013,28 +975,6 @@ export class SolarSystem {
       if (omX + ORBIT_MAP_W > 0 && omX < viewW && omY + ORBIT_MAP_H > 0 && omY < viewH) {
         ctx.drawImage(orbitMap, omX, omY, ORBIT_MAP_W, ORBIT_MAP_H);
       }
-    } else {
-      ctx.save();
-      for (let pi = 0; pi < this.planets.length; pi++) {
-        const p = this.planets[pi];
-        const poly = this.orbits[pi];
-        const isLocked = p.id === lockedId;
-        ctx.strokeStyle = isLocked
-          ? 'rgba(110, 245, 255, 0.42)'
-          : p.id === 'homeworld'
-            ? 'rgba(105, 226, 156, 0.22)'
-            : 'rgba(130, 175, 225, 0.16)';
-        ctx.lineWidth = isLocked ? 1.4 : 1;
-        ctx.beginPath();
-        for (let i = 0; i < poly.length; i += 2) {
-          const sx = offX + poly[i];
-          const sy = offY + poly[i + 1];
-          if (i === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
     }
 
     if (thermalArc && thermalArc.points.length >= 2) {
@@ -1106,8 +1046,10 @@ export class SolarSystem {
     const sunSX = offX;
     const sunSY = offY;
     const sunR = this.getSunRadius(loopProgress);
-    const collapsing = loopProgress >= 0.94;
-    const redGiant = loopProgress >= 0.65 && !collapsing;
+    const collapsing = loopProgress >= 0.95;
+    const redGiant =
+      loopProgress >= TIMELINE_WINDOWS.redGiantStartSec / TIMELINE_WINDOWS.durationSec &&
+      !collapsing;
 
     const coronaR = sunR * 2.4;
     if (
@@ -1675,11 +1617,41 @@ export class SolarSystem {
     ctx.restore();
   }
 
-  /**
-   * Reusable grow-only offscreen canvas pill for dynamic off-screen planet waypoints.
-   * Quantizes distance to 2m steps and checks integer state BEFORE any string formatting,
-   * eliminating per-frame CJK ctx.fillText() rasterization and canvas reallocation churn.
-   */
+  private prepDynSlot(
+    slot: { canvas: HTMLCanvasElement | null; ctx: CanvasRenderingContext2D | null; pw: number; ph: number; usedPW: number; usedPH: number; w: number; h: number },
+    wLog: number,
+    hLog: number,
+    qScale: number
+  ): CanvasRenderingContext2D | null {
+    const usedPW = Math.max(2, Math.ceil(wLog * qScale));
+    const usedPH = Math.max(2, Math.ceil(hLog * qScale));
+    if (!slot.canvas) slot.canvas = document.createElement('canvas');
+    if (usedPW > slot.pw || usedPH > slot.ph || !slot.ctx) {
+      slot.pw = Math.max(slot.pw, (usedPW + 31) & ~15);
+      slot.ph = Math.max(slot.ph, (usedPH + 15) & ~7);
+      slot.canvas.width = slot.pw;
+      slot.canvas.height = slot.ph;
+      slot.ctx = slot.canvas.getContext('2d');
+    }
+    const g = slot.ctx;
+    if (!g) return null;
+    slot.usedPW = usedPW;
+    slot.usedPH = usedPH;
+    slot.w = usedPW / qScale;
+    slot.h = usedPH / qScale;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, usedPW, usedPH);
+    g.setTransform(qScale, 0, 0, qScale, 0, 0);
+    return g;
+  }
+
+  private measureTextW(font: string, text: string, fallbackCharW = 6): number {
+    const mc = (this.measureCtx ??= document.createElement('canvas').getContext('2d'));
+    if (!mc) return text.length * fallbackCharW;
+    mc.font = font;
+    return mc.measureText(text).width;
+  }
+
   private drawOffscreenWaypointPill(
     ctx: CanvasRenderingContext2D,
     planetIdx: number,
@@ -1698,101 +1670,42 @@ export class SolarSystem {
     if (typeof document === 'undefined' || !slot) {
       const statusGlyph = statusCode === 2 ? ' ✓' : statusCode === 1 ? ' ✦' : '';
       this.drawTagPill(
-        ctx,
-        cx,
-        cy,
-        `${isLocked ? '◎ ' : ''}${p.shortName}${statusGlyph} ${distQ}m`,
-        isLocked ? 'bold 8.5px sans-serif' : '8px sans-serif',
-        13,
+        ctx, cx, cy, `${isLocked ? '◎ ' : ''}${p.shortName}${statusGlyph} ${distQ}m`,
+        isLocked ? 'bold 8.5px sans-serif' : '8px sans-serif', 13,
         isLocked ? 'rgba(10, 32, 52, 0.92)' : 'rgba(7, 13, 26, 0.84)',
-        isLocked ? '#6ef2ff' : p.colorCore,
-        isLocked ? '#b8fbff' : '#e6f0ff',
-        isLocked ? 1.2 : 0.8,
-        false,
-        qScale
+        isLocked ? '#6ef2ff' : p.colorCore, isLocked ? '#b8fbff' : '#e6f0ff',
+        isLocked ? 1.2 : 0.8, false, qScale
       );
       return;
     }
 
-    if (
-      !slot.canvas ||
-      !slot.ctx ||
-      slot.distQ !== distQ ||
-      slot.flags !== flags ||
-      slot.qScale !== qScale
-    ) {
+    if (!slot.canvas || !slot.ctx || slot.distQ !== distQ || slot.flags !== flags || slot.qScale !== qScale) {
       const font = isLocked ? 'bold 8.5px sans-serif' : '8px sans-serif';
       const statusGlyph = statusCode === 2 ? ' ✓' : statusCode === 1 ? ' ✦' : '';
       const text = `${isLocked ? '◎ ' : ''}${p.shortName}${statusGlyph} ${distQ}m`;
-      const mc = (this.measureCtx ??= document.createElement('canvas').getContext('2d'));
-      let tw = text.length * 6;
-      if (mc) {
-        mc.font = font;
-        tw = mc.measureText(text).width;
-      }
-      const h = 13;
-      const pw = tw + 8;
-      const pad = 2;
-      const usedPW = Math.max(2, Math.ceil((pw + pad * 2) * qScale));
-      const usedPH = Math.max(2, Math.ceil((h + pad * 2) * qScale));
-      if (!slot.canvas) {
-        slot.canvas = document.createElement('canvas');
-      }
-      if (usedPW > slot.pw || usedPH > slot.ph || !slot.ctx) {
-        slot.pw = Math.max(slot.pw, (usedPW + 31) & ~15);
-        slot.ph = Math.max(slot.ph, (usedPH + 15) & ~7);
-        slot.canvas.width = slot.pw;
-        slot.canvas.height = slot.ph;
-        slot.ctx = slot.canvas.getContext('2d');
-      }
-      const g = slot.ctx;
+      const pw = this.measureTextW(font, text) + 8;
+      const g = this.prepDynSlot(slot, pw + 4, 17, qScale);
       if (!g) return;
-
-      const sw = usedPW / qScale;
-      const sh = usedPH / qScale;
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      g.clearRect(0, 0, usedPW, usedPH);
-      g.setTransform(qScale, 0, 0, qScale, 0, 0);
-
-      const rx = (sw - pw) * 0.5;
-      const ry = (sh - h) * 0.5;
+      const rx = (slot.w - pw) * 0.5;
+      const ry = (slot.h - 13) * 0.5;
       g.fillStyle = isLocked ? 'rgba(10, 32, 52, 0.92)' : 'rgba(7, 13, 26, 0.84)';
-      g.fillRect(rx, ry, pw, h);
+      g.fillRect(rx, ry, pw, 13);
       g.strokeStyle = isLocked ? '#6ef2ff' : p.colorCore;
       g.lineWidth = isLocked ? 1.2 : 0.8;
-      g.strokeRect(rx, ry, pw, h);
+      g.strokeRect(rx, ry, pw, 13);
       g.font = font;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillStyle = isLocked ? '#b8fbff' : '#e6f0ff';
-      g.fillText(text, sw * 0.5, sh * 0.5 + 0.5);
-
-      slot.usedPW = usedPW;
-      slot.usedPH = usedPH;
-      slot.w = sw;
-      slot.h = sh;
+      g.fillText(text, slot.w * 0.5, slot.h * 0.5 + 0.5);
       slot.distQ = distQ;
       slot.flags = flags;
       slot.qScale = qScale;
     }
 
-    ctx.drawImage(
-      slot.canvas,
-      0,
-      0,
-      slot.usedPW,
-      slot.usedPH,
-      cx - slot.w * 0.5,
-      cy - slot.h * 0.5,
-      slot.w,
-      slot.h
-    );
+    ctx.drawImage(slot.canvas!, 0, 0, slot.usedPW, slot.usedPH, cx - slot.w * 0.5, cy - slot.h * 0.5, slot.w, slot.h);
   }
 
-  /**
-   * Reusable grow-only offscreen sprite for on-screen locked target telemetry (`dist · Δv`).
-   * Quantizes distance (2m) and relative speed (0.2 m/s) to eliminate 120Hz ctx.fillText() churn.
-   */
   private drawLockedTelemetrySprite(
     ctx: CanvasRenderingContext2D,
     cx: number,
@@ -1803,7 +1716,7 @@ export class SolarSystem {
     qScale: number
   ): void {
     const distQ = Math.round(dist * 0.5) * 2;
-    const relVQ = Math.round(relV * 5); // 0.2 m/s steps
+    const relVQ = Math.round(relV * 5);
     const slot = this.lockedTelemetrySlot;
 
     if (typeof document === 'undefined') {
@@ -1814,71 +1727,23 @@ export class SolarSystem {
       return;
     }
 
-    if (
-      !slot.canvas ||
-      !slot.ctx ||
-      slot.planetId !== planetId ||
-      slot.distQ !== distQ ||
-      slot.relVQ !== relVQ ||
-      slot.qScale !== qScale
-    ) {
+    if (!slot.canvas || !slot.ctx || slot.planetId !== planetId || slot.distQ !== distQ || slot.relVQ !== relVQ || slot.qScale !== qScale) {
       const font = 'bold 8.5px monospace';
       const text = `${distQ}m · Δv ${(relVQ * 0.2).toFixed(1)}`;
-      const mc = (this.measureCtx ??= document.createElement('canvas').getContext('2d'));
-      let tw = text.length * 6;
-      if (mc) {
-        mc.font = font;
-        tw = mc.measureText(text).width;
-      }
-      const wLog = Math.ceil(tw + 6);
-      const hLog = 15;
-      const usedPW = Math.max(2, Math.ceil(wLog * qScale));
-      const usedPH = Math.max(2, Math.ceil(hLog * qScale));
-      if (!slot.canvas) {
-        slot.canvas = document.createElement('canvas');
-      }
-      if (usedPW > slot.pw || usedPH > slot.ph || !slot.ctx) {
-        slot.pw = Math.max(slot.pw, (usedPW + 31) & ~15);
-        slot.ph = Math.max(slot.ph, (usedPH + 15) & ~7);
-        slot.canvas.width = slot.pw;
-        slot.canvas.height = slot.ph;
-        slot.ctx = slot.canvas.getContext('2d');
-      }
-      const g = slot.ctx;
+      const g = this.prepDynSlot(slot, Math.ceil(this.measureTextW(font, text) + 6), 15, qScale);
       if (!g) return;
-
-      const sw = usedPW / qScale;
-      const sh = usedPH / qScale;
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      g.clearRect(0, 0, usedPW, usedPH);
-      g.setTransform(qScale, 0, 0, qScale, 0, 0);
       g.font = font;
       g.textAlign = 'center';
       g.textBaseline = 'alphabetic';
       g.fillStyle = '#ffd880';
-      g.fillText(text, sw * 0.5, 11.5);
-
-      slot.usedPW = usedPW;
-      slot.usedPH = usedPH;
-      slot.w = sw;
-      slot.h = sh;
+      g.fillText(text, slot.w * 0.5, 11.5);
       slot.planetId = planetId;
       slot.distQ = distQ;
       slot.relVQ = relVQ;
       slot.qScale = qScale;
     }
 
-    ctx.drawImage(
-      slot.canvas,
-      0,
-      0,
-      slot.usedPW,
-      slot.usedPH,
-      cx - slot.w * 0.5,
-      baselineY - 11.5,
-      slot.w,
-      slot.h
-    );
+    ctx.drawImage(slot.canvas!, 0, 0, slot.usedPW, slot.usedPH, cx - slot.w * 0.5, baselineY - 11.5, slot.w, slot.h);
   }
 
   private drawTagPill(
@@ -1903,13 +1768,7 @@ export class SolarSystem {
           const first = this.pillSprites.keys().next().value;
           if (first !== undefined) this.pillSprites.delete(first);
         }
-        const mc = (this.measureCtx ??= document.createElement('canvas').getContext('2d'));
-        let tw = text.length * 6;
-        if (mc) {
-          mc.font = font;
-          tw = mc.measureText(text).width;
-        }
-        const pw = tw + 8;
+        const pw = this.measureTextW(font, text) + 8;
         const pad = 2;
         const sw = Math.ceil(pw + pad * 2);
         const sh = Math.ceil(h + pad * 2);
