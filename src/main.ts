@@ -810,11 +810,14 @@ class ElDoradoGame {
         this.hud.showToast('冰彗星渐离近星点 · 已融通的寒核裂隙与蓄水保持畅通');
       }
 
-      // Auto-unlock Sanctuary East One-Way Return Gate once astronaut reaches inside Frost Core Sanctuary!
+      // Auto-unlock Sanctuary East One-Way Return Gate once astronaut is truly inside Frost Core Sanctuary
+      // (interior chamber in cometBuilder.ts: x = 336..481, y = 68..103; roof slab y = 62..67, floor y = 104, east gate x = 482..485)
+      const astroHeadY = this.astronaut.y - this.astronaut.height;
       if (
         this.astronaut.x >= 384 &&
         this.astronaut.x <= 480 &&
-        this.astronaut.y <= 106
+        astroHeadY >= 68 &&
+        this.astronaut.y <= 105
       ) {
         if (this.planet.openDoorById('comet_sanctuary_exit')) {
           this.sound.playGateToggle(true);
