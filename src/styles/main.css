@@ -233,16 +233,18 @@ body.space-mode #game-canvas {
 /* Single-loop 3-slot relic bar (20x20px pixel micro-slots) */
 .relic-bar { display: none; align-items: center; gap: 4px; margin-top: 2px; }
 .relic-bar.visible { display: flex; }
-.relic-slot {
-  width: 20px; height: 20px; padding: 0; border-radius: 4px;
+.relic-slot, .console-relic-slot {
   border: 1px dashed rgba(120, 178, 226, 0.36); background: rgba(8, 16, 32, 0.72);
-  color: rgba(130, 164, 204, 0.42); font-size: 11px; line-height: 1;
+  color: rgba(130, 164, 204, 0.48);
+}
+.relic-slot {
+  width: 20px; height: 20px; padding: 0; border-radius: 4px; font-size: 11px; line-height: 1;
   display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
-.relic-slot.owned { border-style: solid; }
-.relic-slot.r-mem.owned { border-color: #6ef4ff; background: rgba(46, 175, 198, 0.24); color: #9cfcff; }
-.relic-slot.r-sand.owned { border-color: #ffd466; background: rgba(215, 156, 46, 0.24); color: #ffe89c; }
-.relic-slot.r-sing.owned { border-color: #cc96ff; background: rgba(154, 92, 232, 0.26); color: #ebd6ff; }
+.relic-slot.owned, .console-relic-slot.owned { border-style: solid; }
+.relic-slot.r-mem.owned, .console-relic-slot.r-mem.owned { border-color: #6ef4ff; background: rgba(46, 175, 198, 0.24); color: #9cfcff; }
+.relic-slot.r-sand.owned, .console-relic-slot.r-sand.owned { border-color: #ffd466; background: rgba(215, 156, 46, 0.24); color: #ffe89c; }
+.relic-slot.r-sing.owned, .console-relic-slot.r-sing.owned { border-color: #cc96ff; background: rgba(154, 92, 232, 0.26); color: #ebd6ff; }
 
 /* Timer center pill */
 .hud-center-col {
@@ -1789,6 +1791,26 @@ body.space-mode #game-canvas {
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.84), 0 0 36px rgba(190, 134, 255, 0.24);
 }
 
+.endgame-console-card.true-mode,
+.ending-panel.true-ending {
+  border-color: rgba(176, 240, 255, 0.85);
+  box-shadow: 0 20px 64px rgba(0, 0, 0, 0.82), 0 0 46px rgba(128, 224, 255, 0.32);
+}
+
+.console-relics {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border-radius: 8px; border: 1px solid rgba(120, 178, 226, 0.3);
+  background: rgba(8, 16, 34, 0.88);
+}
+.console-relics.all-ready { border-color: rgba(176, 240, 255, 0.72); background: rgba(14, 34, 54, 0.9); }
+.console-relic-tag { font-size: 11px; font-weight: 700; color: var(--text-dim); white-space: nowrap; }
+.console-relics.all-ready .console-relic-tag { color: #c8f8ff; }
+.console-relic-list { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; min-width: 0; }
+.console-relic-slot {
+  text-align: center; font-size: 11px; font-weight: 700; padding: 4px 5px; border-radius: 6px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
 .endgame-console-body {
   display: flex;
   flex-direction: column;
@@ -2056,6 +2078,12 @@ body.space-mode #game-canvas {
   color: #e6ffff;
   box-shadow: 0 0 18px rgba(94, 230, 230, 0.28);
 }
+.console-btn.primary.true-mode {
+  border-color: #ffe39c;
+  background: linear-gradient(135deg, rgba(42, 132, 168, 0.96), rgba(168, 112, 42, 0.95));
+  color: #fffdf2;
+  box-shadow: 0 0 22px rgba(255, 212, 112, 0.38);
+}
 
 .console-btn:hover {
   filter: brightness(1.12);
@@ -2158,6 +2186,10 @@ body.space-mode #game-canvas {
 .ending-panel.tetrad {
   border-color: rgba(210, 156, 255, 0.76);
   box-shadow: 0 20px 64px rgba(0, 0, 0, 0.76), 0 0 46px rgba(196, 138, 255, 0.28);
+}
+.ending-panel.true-ending .ending-title { color: #e2f8ff; }
+.ending-panel.true-ending .ending-badge {
+  background: rgba(255, 196, 92, 0.2); border-color: rgba(255, 214, 128, 0.75); color: #ffecc2;
 }
 
 .ending-freq-row {
@@ -2273,8 +2305,11 @@ body.space-mode #game-canvas {
 /* Compact overrides for landscape mobile (844x390) */
 @media (max-height: 460px) {
   .endgame-console-body {
-    gap: 6px;
+    gap: 5px;
   }
+  .console-relics { padding: 3px 6px; gap: 6px; }
+  .console-relic-tag, .console-relic-slot { font-size: 9.5px; }
+  .console-relic-slot { padding: 2px 4px; }
   .console-intro {
     font-size: 10.5px;
     line-height: 1.3;
@@ -2956,6 +2991,9 @@ body.is-portrait .touch-portrait-space-col .touch-action-btn.brake {
   }
 
   /* Endgame Resonance Console portrait stack */
+  .console-relics { flex-direction: column; align-items: stretch; gap: 4px; padding: 5px 7px; }
+  .console-relic-tag { text-align: center; font-size: 10.5px; }
+  .console-relic-slot { font-size: 10px; padding: 4px 2px; }
   .console-slots-grid,
   .console-slots-grid.has-four {
     grid-template-columns: 1fr;

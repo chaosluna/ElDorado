@@ -121,8 +121,10 @@ export class SoundEngine {
     disconnectables: AudioNode[]
   ): void {
     const ctx = this.ctx;
-    if (ctx && ctx.state === 'running') {
-      const now = ctx.currentTime;
+    const running = Boolean(ctx && ctx.state === 'running');
+    const stopAt = running ? ctx!.currentTime + 0.085 : undefined;
+    if (running) {
+      const now = ctx!.currentTime;
       try {
         gain.gain.cancelScheduledValues(now);
         gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
@@ -130,38 +132,25 @@ export class SoundEngine {
       } catch {
         // Ignore ramp edge cases
       }
-      for (const s of stoppables) {
-        try {
-          s.stop(now + 0.085);
-        } catch {
-          // Already stopped
-        }
-      }
-      window.setTimeout(() => {
-        for (const n of disconnectables) {
-          try {
-            n.disconnect();
-          } catch {
-            // Already disconnected
-          }
-        }
-      }, 120);
-      return;
     }
     for (const s of stoppables) {
       try {
-        s.stop();
+        s.stop(stopAt);
       } catch {
-        // Ignore
+        // Already stopped
       }
     }
-    for (const n of disconnectables) {
-      try {
-        n.disconnect();
-      } catch {
-        // Ignore
+    const disconnectAll = () => {
+      for (const n of disconnectables) {
+        try {
+          n.disconnect();
+        } catch {
+          // Already disconnected
+        }
       }
-    }
+    };
+    if (running) window.setTimeout(disconnectAll, 120);
+    else disconnectAll();
   }
 
   private disposeSteamLoop(): void {
@@ -258,6 +247,21 @@ export class SoundEngine {
     return buf;
   }
 
+  private mkOsc(ctx: AudioContext, type: OscillatorType, freq: number, t: number): OscillatorNode {
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    return o;
+  }
+
+  private mkFilter(ctx: AudioContext, type: BiquadFilterType, freq: number, q: number, t: number): BiquadFilterNode {
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.setValueAtTime(freq, t);
+    if (q > 0) f.Q.value = q;
+    return f;
+  }
+
   private playTone(
     ctx: AudioContext,
     type: OscillatorType,
@@ -269,9 +273,7 @@ export class SoundEngine {
     t: number,
     dest: AudioNode = this.masterGain!
   ): void {
-    const osc = ctx.createOscillator();
-    osc.type = type;
-    osc.frequency.setValueAtTime(f0, t);
+    const osc = this.mkOsc(ctx, type, f0, t);
     if (f1 !== null) osc.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.85);
     const g = this.envGain(ctx, t, peak, attack, dur, dest);
     osc.connect(g);
@@ -301,10 +303,7 @@ export class SoundEngine {
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const f = ctx.createBiquadFilter();
-    f.type = type;
-    f.frequency.setValueAtTime(freq, t);
-    if (q > 0) f.Q.value = q;
+    const f = this.mkFilter(ctx, type, freq, q, t);
     const g = this.envGain(ctx, t, peak, attack, dur);
     src.connect(f);
     f.connect(g);
@@ -397,30 +396,18 @@ export class SoundEngine {
 
     if (!this.thermalLoop) {
       const t = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(58, t);
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(190, t);
-      filter.Q.value = 1.6;
-
+      const osc = this.mkOsc(ctx, 'triangle', 58, t);
+      const filter = this.mkFilter(ctx, 'lowpass', 190, 1.6, t);
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.0001, t);
-
-      const lfo = ctx.createOscillator();
-      lfo.type = 'sine';
-      lfo.frequency.setValueAtTime(1.2, t);
+      const lfo = this.mkOsc(ctx, 'sine', 1.2, t);
       const lfoGain = ctx.createGain();
       lfoGain.gain.setValueAtTime(18, t);
-
       lfo.connect(lfoGain);
       lfoGain.connect(filter.frequency);
       osc.connect(filter);
       filter.connect(gain);
       gain.connect(this.masterGain);
-
       osc.start(t);
       lfo.start(t);
       this.thermalLoop = { osc, lfo, lfoGain, filter, gain };
@@ -456,27 +443,15 @@ export class SoundEngine {
 
     if (!this.tensionLoop) {
       const t = ctx.currentTime;
-      const oscA = ctx.createOscillator();
-      oscA.type = 'sine';
-      oscA.frequency.setValueAtTime(146.83, t); // D3
-
-      const oscB = ctx.createOscillator();
-      oscB.type = 'triangle';
-      oscB.frequency.setValueAtTime(155.56, t); // Eb3 (tense minor second / dual-scale suspense)
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(240, t);
-      filter.Q.value = 1.2;
-
+      const oscA = this.mkOsc(ctx, 'sine', 146.83, t);
+      const oscB = this.mkOsc(ctx, 'triangle', 155.56, t);
+      const filter = this.mkFilter(ctx, 'lowpass', 240, 1.2, t);
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.0001, t);
-
       oscA.connect(filter);
       oscB.connect(filter);
       filter.connect(gain);
       gain.connect(this.masterGain);
-
       oscA.start(t);
       oscB.start(t);
       this.tensionLoop = { oscA, oscB, filter, gain };
@@ -515,20 +490,20 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
-    const chordMap: Record<ResonanceCode, { notes: number[]; wave: OscillatorType }> = {
-      '▲-04': { notes: [220.0, 277.18, 329.63], wave: 'triangle' }, // Flame Vein: warm A-major triad
-      '◆-19': { notes: [293.66, 392.0, 440.0], wave: 'triangle' }, // Quicksand: golden D-sus4 triad
-      '✦-82': { notes: [523.25, 659.25, 783.99], wave: 'sine' }, // Frost Orbit: crystalline C5 triad
-      '●-61': { notes: [196.0, 293.66, 369.99, 440.0], wave: 'sine' }, // Hollow Singularity: deep violet-gold Gmaj9
+    const chordMap: Record<ResonanceCode, readonly [readonly number[], OscillatorType]> = {
+      '▲-04': [[220, 277.18, 329.63], 'triangle'],
+      '◆-19': [[293.66, 392, 440], 'triangle'],
+      '✦-82': [[523.25, 659.25, 783.99], 'sine'],
+      '●-61': [[196, 293.66, 369.99, 440], 'sine'],
     };
-    const spec = chordMap[code];
+    const [notes, wave] = chordMap[code];
     const t0 = ctx.currentTime;
     const peak = isHover ? 0.075 : 0.13;
     const dur = isHover ? 0.36 : 0.62;
 
-    spec.notes.forEach((freq, idx) => {
+    notes.forEach((freq, idx) => {
       const start = t0 + idx * (isHover ? 0.032 : 0.045);
-      this.playTone(ctx, idx >= 2 ? 'sine' : spec.wave, freq, null, peak * (1 - idx * 0.12), 0.02, dur, start);
+      this.playTone(ctx, idx >= 2 ? 'sine' : wave, freq, null, peak * (1 - idx * 0.12), 0.02, dur, start);
     });
   }
 
@@ -548,14 +523,13 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
-    const scale =
-      kind === 'light'
-        ? [587.33, 659.25, 783.99, 880, 1046.5, 1174.66]
-        : kind === 'water'
-          ? [440, 493.88, 587.33, 659.25, 783.99, 880]
-          : kind === 'steam'
-            ? [523.25, 587.33, 698.46, 783.99, 932.33, 1046.5]
-            : [392, 440, 523.25, 587.33, 659.25, 783.99];
+    const scales: Record<'sand' | 'water' | 'steam' | 'light', readonly number[]> = {
+      light: [587.33, 659.25, 783.99, 880, 1046.5, 1174.66],
+      water: [440, 493.88, 587.33, 659.25, 783.99, 880],
+      steam: [523.25, 587.33, 698.46, 783.99, 932.33, 1046.5],
+      sand: [392, 440, 523.25, 587.33, 659.25, 783.99],
+    };
+    const scale = scales[kind];
     const idx = Math.min(scale.length - 1, Math.max(0, Math.floor(ratio * 5)));
     const freq = scale[idx];
 
@@ -663,75 +637,76 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
 
-    const isTetrad = kind === 'tetrad';
+    const isTrue = kind === 'true';
+    const isFour = kind !== 'triad';
     const t0 = ctx.currentTime + 0.04;
     const bus = ctx.createGain();
     bus.gain.setValueAtTime(0.001, t0);
-    bus.gain.linearRampToValueAtTime(isTetrad ? 0.84 : 0.75, t0 + 0.35);
+    bus.gain.linearRampToValueAtTime(isFour ? 0.84 : 0.75, t0 + 0.35);
     bus.connect(this.masterGain);
     this.endingGain = bus;
 
     const tracked: AudioNode[] = [bus];
-
-    // 1. Planetary resonance chimes (3-planet triad or 4-planet violet-gold Lydian tetrad)
-    const chimes = isTetrad ? [261.63, 392.0, 587.33, 739.99] : [261.63, 392.0, 587.33];
-    chimes.forEach((freq, idx) => {
-      const start = t0 + idx * (isTetrad ? 0.34 : 0.42);
-      const osc = ctx.createOscillator();
-      osc.type = idx === 3 ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(freq, start);
-      const g = this.envGain(ctx, start, idx === 3 ? 0.2 : 0.18, 0.08, isTetrad ? 2.8 : 2.4, bus);
+    const addNote = (type: OscillatorType, freq: number, peak: number, att: number, dur: number, start: number) => {
+      const osc = this.mkOsc(ctx, type, freq, start);
+      const g = this.envGain(ctx, start, peak, att, dur, bus);
       osc.connect(g);
       osc.start(start);
-      osc.stop(start + (isTetrad ? 2.85 : 2.45));
+      osc.stop(start + dur + 0.05);
       tracked.push(osc, g);
+    };
+
+    // 1. Planetary resonance chimes (3-planet triad or 4-planet resonance)
+    const chimes = isFour ? [261.63, 392, 587.33, 739.99] : [261.63, 392, 587.33];
+    chimes.forEach((freq, idx) => {
+      addNote(idx === 3 ? 'sine' : 'triangle', freq, idx === 3 ? 0.2 : 0.18, 0.08, isTrue ? 1.55 : isFour ? 2.8 : 2.4, t0 + idx * (isFour ? 0.34 : 0.42));
     });
 
-    // 2. Blooming golden/violet-gold cosmic nebula pad
-    const padNotes = isTetrad
-      ? [65.41, 130.81, 196.0, 246.94, 293.66, 369.99, 493.88]
-      : [130.81, 196.0, 246.94, 293.66, 329.63, 392.0];
+    // 2. Blooming cosmic nebula pad (True Ending holds breath through 0.4s whiteout, then blooms in warm Cmaj9)
+    const padStart = t0 + (isTrue ? 2.02 : 1.2);
+    const padNotes = isTrue
+      ? [130.81, 196, 261.63, 329.63, 392, 493.88, 587.33]
+      : isFour
+        ? [65.41, 130.81, 196, 246.94, 293.66, 369.99, 493.88]
+        : [130.81, 196, 246.94, 293.66, 329.63, 392];
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(420, t0 + 1.2);
-    lp.frequency.exponentialRampToValueAtTime(isTetrad ? 2800 : 2200, t0 + 4.4);
-    lp.frequency.exponentialRampToValueAtTime(isTetrad ? 1280 : 980, t0 + 13.5);
+    lp.frequency.setValueAtTime(420, padStart);
+    lp.frequency.exponentialRampToValueAtTime(isFour ? 2800 : 2200, padStart + 3.2);
+    lp.frequency.exponentialRampToValueAtTime(isFour ? 1280 : 980, padStart + 12.3);
     lp.connect(bus);
     tracked.push(lp);
 
     padNotes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      osc.type = i < 2 ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(freq, t0 + 1.2);
-      osc.detune.setValueAtTime((i % 2 === 0 ? -4 : 4) * (1 + i * 0.2), t0 + 1.2);
-
+      const osc = this.mkOsc(ctx, i < 2 ? 'sine' : 'triangle', freq, padStart);
+      osc.detune.setValueAtTime((i % 2 === 0 ? -4 : 4) * (1 + i * 0.2), padStart);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.001, t0 + 1.2);
-      g.gain.linearRampToValueAtTime(i < 2 ? 0.14 : 0.075, t0 + 3.2);
-      g.gain.setValueAtTime(i < 2 ? 0.12 : 0.065, t0 + (isTetrad ? 9.5 : 8.5));
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + (isTetrad ? 15.5 : 14.0));
-
+      g.gain.setValueAtTime(0.001, padStart);
+      g.gain.linearRampToValueAtTime(i < 2 ? 0.14 : 0.075, padStart + 2);
+      g.gain.setValueAtTime(i < 2 ? 0.12 : 0.065, padStart + (isFour ? 8.3 : 7.3));
+      g.gain.exponentialRampToValueAtTime(0.001, padStart + (isFour ? 14.3 : 12.8));
       osc.connect(g);
       g.connect(lp);
-      osc.start(t0 + 1.2);
-      osc.stop(t0 + (isTetrad ? 15.7 : 14.2));
+      osc.start(padStart);
+      osc.stop(padStart + (isFour ? 14.5 : 13));
       tracked.push(osc, g);
     });
 
-    // 3. Delicate crystalline nebula starlight arpeggio (soaring Lydian shimmer for tetrad)
-    const arpNotes = isTetrad
-      ? [523.25, 659.25, 739.99, 987.77, 1174.66, 1479.98, 1318.51, 1174.66, 1567.98, 1479.98, 1975.53]
-      : [523.25, 659.25, 783.99, 987.77, 1174.66, 1046.5, 987.77, 783.99, 1318.51, 1174.66, 1567.98];
+    // 3. Delicate starlight / True Ending gentle Campfire Major Finale Arpeggio
+    const arpNotes = isTrue
+      ? [261.63, 329.63, 392, 493.88, 523.25, 659.25, 783.99, 659.25, 587.33, 659.25, 783.99, 1046.5, 1318.51, 1046.5]
+      : isFour
+        ? [523.25, 659.25, 739.99, 987.77, 1174.66, 1479.98, 1318.51, 1174.66, 1567.98, 1479.98, 1975.53]
+        : [523.25, 659.25, 783.99, 987.77, 1174.66, 1046.5, 987.77, 783.99, 1318.51, 1174.66, 1567.98];
     arpNotes.forEach((freq, i) => {
-      const start = t0 + 2.4 + i * (isTetrad ? 0.56 : 0.62);
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
-      const g = this.envGain(ctx, start, isTetrad ? 0.095 : 0.085, 0.04, 1.55, bus);
-      osc.connect(g);
-      osc.start(start);
-      osc.stop(start + 1.6);
-      tracked.push(osc, g);
+      addNote(
+        isTrue && (i & 1) === 0 ? 'triangle' : 'sine',
+        freq,
+        isTrue ? 0.1 : isFour ? 0.095 : 0.085,
+        0.035,
+        isTrue ? 1.85 : 1.55,
+        t0 + (isTrue ? 2.25 : 2.4) + i * (isTrue ? 0.46 : isFour ? 0.56 : 0.62)
+      );
     });
 
     this.endingNodes = tracked;
