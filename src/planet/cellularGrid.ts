@@ -260,6 +260,21 @@ export class CellularGrid {
       if (y > 0 && this.get(wx, y - 1) === Material.EMPTY && Math.random() < 0.35) {
         this.set(wx, y - 1, Material.STEAM, undefined, 55 + ((Math.random() * 35) | 0));
       }
+      // Conduct melt warmth to 4-adjacent THIN_ICE cells so stray 1-2px slivers melt cleanly without snagging
+      const adj: Array<[number, number]> = [
+        [wx, y - 1],
+        [wx, y + 1],
+        [this.wrapX(wx - 1), y],
+        [this.wrapX(wx + 1), y],
+      ];
+      for (const [nx, ny] of adj) {
+        if (ny < 0 || ny >= this.height) continue;
+        const nIdx = ny * this.width + nx;
+        if (this.cells[nIdx] === Material.THIN_ICE) {
+          this.life[nIdx] = Math.min(99, this.life[nIdx] + 24);
+          this.wakeCell(nx, ny);
+        }
+      }
       return true;
     }
     this.life[idx] = next;

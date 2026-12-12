@@ -362,16 +362,17 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   // High East Observation Balcony (x = 329..496, y = 98..125)
   fillRect(grid, 329, 98, 167, 28, Material.EMPTY);
   fillRect(grid, 329, 94, 175, 4, Material.RUIN_STONE);
-  // Balcony floor sections (y = 126..131):
+  // Balcony floor sections (y = 126..128):
   // - West of sandfall: x = 329..344
   // - Sandfall skylight slit: x = 345..352 (8px slit, sand falls straight from y=90 -> Mid Hall wedge!)
-  // - Central balcony: x = 353..416
-  // - Sand-ramp ascent opening: x = 417..447 (31px wide, 58px above Mid Hall floor y=184!)
-  // - Far-east tower landing: x = 448..498 (holds O2 crystal #3)
+  // - Central balcony: x = 353..405 (3px deck -> extra Mid Hall headroom!)
+  // - Sand-ramp ascent opening: x = 406..454 (49px wide, 58px above Mid Hall floor y=184!)
+  // - Far-east tower landing: x = 455..499 (holds O2 crystal #3)
   fillRect(grid, 329, 126, 16, 6, Material.RUIN_STONE);
-  fillRect(grid, 353, 126, 64, 6, Material.RUIN_STONE);
-  fillRect(grid, 417, 126, 31, 6, Material.EMPTY); // Open 31px ascent shaft for Mid Window sand ramp!
-  fillRect(grid, 448, 126, 52, 6, Material.RUIN_STONE);
+  fillRect(grid, 353, 129, 144, 3, Material.EMPTY); // Trim underside y=129..131 for generous Mid Hall headroom
+  fillRect(grid, 353, 126, 53, 3, Material.RUIN_STONE);
+  fillRect(grid, 406, 126, 49, 6, Material.EMPTY); // Open 49px ascent shaft for Mid Window sand ramp!
+  fillRect(grid, 455, 126, 45, 3, Material.RUIN_STONE);
 
   // Carve Main Sandfall Skylight from desert surface straight through balcony slit (x = 346..351, y = 86..132)
   fillRect(grid, 346, 86, 6, 46, Material.EMPTY);
@@ -398,14 +399,12 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
   // Lower Hall West Entry (y = 192..223 -> 32px headroom; stops at x=223 to preserve vent_hg_lower west step x=224..227!)
   fillRect(grid, 196, 192, 28, 32, Material.EMPTY);
 
-  // Climbable stone terrace steps along the west wall of the shaft (10px wide x 2px thick -> 14px headroom & 21px clear shaft!)
-  fillRect(grid, 168, 108, 10, 2, Material.RUIN_STONE);
-  fillRect(grid, 174, 124, 10, 2, Material.RUIN_STONE); // 18px jump across open shaft to Upper West Landing (x=202, y=126)
-  fillRect(grid, 180, 140, 10, 2, Material.RUIN_STONE);
-  fillRect(grid, 185, 156, 10, 2, Material.RUIN_STONE);
-  fillRect(grid, 190, 172, 10, 2, Material.RUIN_STONE);
-  fillRect(grid, 194, 188, 10, 2, Material.RUIN_STONE);
-  fillRect(grid, 198, 206, 10, 2, Material.RUIN_STONE);
+  // Climbable stone terrace steps along the west wall of the shaft (9px wide x 2px thick -> >=20px headroom & >=22px clear shaft!)
+  fillRect(grid, 169, 110, 9, 2, Material.RUIN_STONE); // 18px below surface rim (open sky above!)
+  fillRect(grid, 175, 132, 9, 2, Material.RUIN_STONE); // 20px headroom below step 1; 19px jump across to Upper West Landing (x=202, y=126)
+  fillRect(grid, 180, 154, 9, 2, Material.RUIN_STONE); // 20px headroom below step 2
+  fillRect(grid, 186, 176, 9, 2, Material.RUIN_STONE); // 20px headroom below step 3 (8px above Mid Hall floor y=184)
+  fillRect(grid, 191, 198, 9, 2, Material.RUIN_STONE); // 20px headroom below step 4 (20px above Lower Hall vent platform y=218)
 
   // 8. Surface East — Reverse Funnel Tower ("逆向漏斗塔", x = 545..645, y = 62..116)
   // Indestructible ancient spire shell
@@ -558,17 +557,20 @@ export function injectHourglassTimeSlice(
   }
 
   // 3. Mid Hall Right Wing Natural Climbable Sand Ramp (grows dramatically in Mid Window 55..115s!)
-  // Forms a gentle climbable slope from Mid Hall floor (y=183) up to y=134 right under the High East Balcony opening (x=417..447)!
+  // Forms a climbable slope peaking inside the widened opening (x=406..454) while keeping >=20px headroom under both balcony lips!
   if (clampedTarget > 40) {
     const rampPrevP = Math.max(0, Math.min(1, (clampedFrom - 40) / 55));
     const rampNextP = Math.max(0, Math.min(1, (clampedTarget - 40) / 55));
     if (rampNextP > rampPrevP) {
-      const targetCrestY = Math.round(183 - rampNextP * 54); // reaches y=132 by t=95s (effortless climb onto y=126 balcony!)
-      for (let x = 358; x <= 488; x++) {
-        // Gentle ramp peaking at x=428 (right beneath the High East Balcony opening x=417..447)
-        const distFromPeak = Math.abs(x - 428);
-        const slopeDrop = Math.floor(distFromPeak * 0.52);
-        const colTopY = Math.min(184, targetCrestY + slopeDrop);
+      const targetCrestY = Math.round(183 - rampNextP * 57); // reaches y=126..128 by t=95s (flush with y=126 balcony!)
+      for (let x = 368; x <= 492; x++) {
+        // Centered at x=430 inside the open shaft x=406..454; stays >=20px below balcony underside (y=128) outside opening!
+        const distFromPeak = Math.abs(x - 430);
+        const slopeDrop = Math.floor(distFromPeak * 0.96);
+        let colTopY = Math.min(184, targetCrestY + slopeDrop);
+        if (x <= 405 || x >= 455) {
+          colTopY = Math.max(colTopY, 149);
+        }
         for (let y = colTopY; y <= 183; y++) {
           if (grid.get(x, y) === Material.EMPTY) {
             grid.set(x, y, Material.SAND);
