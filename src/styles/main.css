@@ -56,6 +56,11 @@ body {
   image-rendering: crisp-edges;
   touch-action: none;
   cursor: crosshair;
+  transform: translateZ(0);
+}
+
+body.space-mode #game-canvas {
+  image-rendering: auto;
 }
 
 #ui-root {
@@ -139,6 +144,7 @@ body {
   border-color: rgba(255, 92, 108, 0.8);
   color: #ffd0d6;
   animation: pulseWarn 0.7s ease-in-out infinite;
+  will-change: transform, opacity;
 }
 
 .gauge-row {
@@ -167,7 +173,9 @@ body {
 .gauge-fill {
   height: 100%;
   width: 100%;
-  transition: width 0.08s linear;
+  transform-origin: left center;
+  transform: scaleX(1);
+  will-change: transform;
 }
 
 .gauge-fill.o2 {
@@ -284,6 +292,7 @@ body {
 .timer-main.critical {
   color: var(--accent-danger);
   animation: pulseWarn 0.7s ease-in-out infinite;
+  will-change: transform, opacity;
 }
 
 .timer-sub {
@@ -325,15 +334,26 @@ body {
   border-radius: 999px;
 }
 .tl-fill { left: 0; width: 0%; background: rgba(245, 180, 84, 0.42); }
+.tl-fill.gpu-fill { width: 100%; transform-origin: left center; transform: scaleX(0); will-change: transform; }
 .tl-seg { pointer-events: auto; z-index: 1; }
 .tl-comet {
   display: none;
   background: linear-gradient(90deg, #ff9e42eb, #6ef4fff5, #ff9e42eb);
-  box-shadow: 0 0 6px rgba(110, 244, 255, 0.45);
 }
 .hud-timeline.has-comet .tl-comet,
 .hud-timeline.has-hourglass .tl-mark { display: block; }
 .tl-danger { background: rgba(255, 82, 104, 0.8); }
+.tl-needle-rail,
+.tl-scrub-rail {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translate3d(0%, 0, 0);
+  will-change: transform;
+}
+.tl-needle-rail { z-index: 3; }
+.tl-scrub-rail { display: none; z-index: 4; }
+.hud-timeline.scrubbing .tl-scrub-rail { display: block; }
 .tl-mark,
 .tl-needle {
   position: absolute;
@@ -346,7 +366,6 @@ body {
   width: 2px;
   height: 8px;
   background: #ffd36e;
-  box-shadow: 0 0 5px rgba(245, 180, 84, 0.85);
 }
 .tl-hg-late {
   width: 5px;
@@ -354,19 +373,16 @@ body {
   transform: translate(-50%, -50%) rotate(45deg);
   background: #ffe99e;
   border: 1px solid #d48cff;
-  box-shadow: 0 0 6px rgba(212, 140, 255, 0.85);
 }
 .tl-needle {
   left: 0%;
   width: 2px;
   height: 9px;
   background: #fff;
-  box-shadow: 0 0 6px rgba(255, 240, 180, 0.95);
   z-index: 3;
 }
 .hud-timeline.critical .tl-needle {
   background: #ff98a4;
-  box-shadow: 0 0 7px rgba(255, 82, 104, 0.95);
 }
 .hud-timeline.scrubbable {
   pointer-events: auto;
@@ -391,11 +407,11 @@ body {
   transform: translate(-50%, -50%);
   background: #84f7ff;
   border: 1.5px solid #ffffff;
-  box-shadow: 0 0 8px rgba(110, 242, 255, 0.95);
   z-index: 4;
   pointer-events: none;
 }
-.hud-timeline.scrubbing .tl-scrub-needle { display: block; }
+.hud-timeline.scrubbing .tl-scrub-needle,
+.tl-scrub-rail .tl-scrub-needle { display: block; }
 .tl-scrub-pill {
   display: none;
   pointer-events: auto;
@@ -1258,17 +1274,16 @@ body {
   width: 50px;
   height: 50px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, rgba(168, 240, 255, 0.75), rgba(62, 134, 186, 0.65));
-  border: 2px solid rgba(220, 248, 255, 0.72);
-  box-shadow: 0 0 14px rgba(94, 230, 230, 0.35);
+  background: radial-gradient(circle at 35% 35%, rgba(168, 240, 255, 0.78), rgba(62, 134, 186, 0.68));
+  border: 2px solid rgba(220, 248, 255, 0.76);
   pointer-events: none;
-  transform: translate(0px, 0px);
+  transform: translate3d(0px, 0px, 0px);
+  will-change: transform;
 }
 
 .joystick-zone.right .joystick-knob {
-  background: radial-gradient(circle at 35% 35%, rgba(255, 224, 150, 0.78), rgba(196, 122, 40, 0.68));
-  border-color: rgba(255, 240, 200, 0.75);
-  box-shadow: 0 0 14px rgba(245, 180, 84, 0.35);
+  background: radial-gradient(circle at 35% 35%, rgba(255, 224, 150, 0.8), rgba(196, 122, 40, 0.7));
+  border-color: rgba(255, 240, 200, 0.78);
 }
 
 .touch-right-buttons {
@@ -1304,7 +1319,7 @@ body {
 .touch-action-btn:active,
 .touch-action-btn.active {
   transform: scale(0.94);
-  filter: brightness(1.18);
+  opacity: 0.88;
 }
 
 .touch-action-btn.jump {
@@ -1343,11 +1358,12 @@ body {
 }
 
 .touch-action-btn.interact {
-  border-color: rgba(105, 226, 156, 0.88);
-  background: rgba(14, 58, 44, 0.9);
+  border-color: rgba(105, 226, 156, 0.92);
+  background: rgba(14, 62, 46, 0.94);
   color: #d6ffea;
   display: none;
   animation: softGlow 1.5s ease-in-out infinite;
+  will-change: opacity, transform;
 }
 
 .touch-action-btn.interact.visible {
@@ -1394,8 +1410,8 @@ body {
 }
 
 @keyframes softGlow {
-  0%, 100% { box-shadow: 0 0 8px rgba(105, 226, 156, 0.4); }
-  50% { box-shadow: 0 0 18px rgba(105, 226, 156, 0.8); }
+  0%, 100% { opacity: 0.88; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.03); }
 }
 
 /* Compact screens / landscape phones */
@@ -2102,8 +2118,8 @@ body.is-portrait .hud-top {
     5px
     calc(8px + env(safe-area-inset-left, 0px));
   background: linear-gradient(180deg, rgba(6, 11, 23, 0.98) 0%, rgba(10, 18, 36, 0.96) 100%);
-  border-bottom: 1px solid rgba(120, 178, 226, 0.36);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  border-bottom: 1px solid rgba(120, 178, 226, 0.42);
+  contain: style;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(0, 1fr);
@@ -2415,8 +2431,8 @@ body.is-portrait.touch-active .touch-overlay {
   height: var(--portrait-controls-h, 260px);
   pointer-events: auto;
   background: linear-gradient(180deg, rgba(8, 15, 30, 0.98) 0%, rgba(5, 9, 19, 1) 100%);
-  border-top: 1px solid rgba(120, 178, 226, 0.4);
-  box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.58);
+  border-top: 1px solid rgba(120, 178, 226, 0.44);
+  contain: layout style paint;
   padding: 10px
     calc(12px + env(safe-area-inset-right, 0px))
     calc(12px + env(safe-area-inset-bottom, 0px))
@@ -2523,6 +2539,7 @@ body.is-portrait .touch-portrait-space-col .touch-action-btn {
   padding: 11px 12px;
   font-size: 13px;
   border-radius: 12px;
+  box-shadow: none;
 }
 
 body.is-portrait .touch-portrait-space-col .touch-action-btn.brake {

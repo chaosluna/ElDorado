@@ -123,6 +123,12 @@ export class SpaceShip {
     this.predValid = false;
   }
 
+  public syncPrev(): void {
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.prevAngle = this.angle;
+  }
+
   public getInterpolated(alpha: number): { x: number; y: number; angle: number } {
     const t = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
     let da = this.angle - this.prevAngle;
@@ -333,6 +339,12 @@ export class SpaceShip {
           ctx.moveTo(offX + this.trailX[iPrev], offY + this.trailY[iPrev]);
           ctx.lineTo(offX + this.trailX[iCur], offY + this.trailY[iCur]);
         }
+        // Smoothly bridge latest breadcrumb to live interpolated ship pos for 90Hz/120Hz fluidity
+        if (st === TRAIL_STYLES.length - 1) {
+          const iLast = (this.trailHead + tLen - 1) & TRAIL_MASK;
+          ctx.moveTo(offX + this.trailX[iLast], offY + this.trailY[iLast]);
+          ctx.lineTo(offX + interp.x, offY + interp.y);
+        }
         ctx.stroke();
         for (let i = s0; i < s1; i++) {
           const iCur = (this.trailHead + i) & TRAIL_MASK;
@@ -341,18 +353,18 @@ export class SpaceShip {
       }
     }
 
-    // 2. 3.0s future intercept prediction (12 steps x 0.25s, pre-allocated buffers + 20Hz cruise cache, zero setLineDash!)
+    // 2. 3.0s future intercept prediction (12 steps x 0.25s, pre-allocated buffers + throttled cache, zero setLineDash!)
     if (lockedPlanet && solar) {
+      const activeManeuver = this.isThrusting || this.isMatchingVelocity;
+      const minInterval = activeManeuver ? 0.033 : PREDICT_INTERVAL_SEC;
+      const elapsedSincePred = Math.abs(orbitT - this.predOrbitT);
       const needRecompute =
         !this.predValid ||
         this.predTargetId !== lockedPlanet.id ||
-        this.isThrusting ||
-        this.isMatchingVelocity ||
-        Math.abs(orbitT - this.predOrbitT) >= PREDICT_INTERVAL_SEC ||
-        Math.abs(this.vx - this.predShipVx) > 0.4 ||
-        Math.abs(this.vy - this.predShipVy) > 0.4 ||
-        Math.abs(interp.x - this.predShipX) > 2.5 ||
-        Math.abs(interp.y - this.predShipY) > 2.5;
+        elapsedSincePred >= minInterval ||
+        (!activeManeuver &&
+          (Math.abs(this.vx - this.predShipVx) > 2.0 ||
+            Math.abs(this.vy - this.predShipVy) > 2.0));
 
       if (needRecompute) {
         this.predValid = true;
@@ -455,18 +467,24 @@ export class SpaceShip {
       }
     }
 
-    // Batched exhaust particles (max 2 fillStyle changes regardless of spark count!)
+    // Batched exhaust particles with sub-frame interpolation (max 2 fillStyle changes, silky 90Hz/120Hz!)
     if (this.sparkCount > 0) {
+      const clampedAlpha = alpha < 0 ? 0 : alpha > 1 ? 1 : alpha;
+      const backDt = (1 - clampedAlpha) * (1 / 60);
       ctx.fillStyle = '#ffbc47';
       for (let i = 0; i < this.sparkCount; i++) {
         if (this.sparkKind[i] === 0) {
-          ctx.fillRect((offX + this.sparkX[i]) | 0, (offY + this.sparkY[i]) | 0, 2, 2);
+          const px = offX + this.sparkX[i] - this.sparkVx[i] * backDt;
+          const py = offY + this.sparkY[i] - this.sparkVy[i] * backDt;
+          ctx.fillRect(px, py, 2, 2);
         }
       }
       ctx.fillStyle = '#6ef2ff';
       for (let i = 0; i < this.sparkCount; i++) {
         if (this.sparkKind[i] === 1) {
-          ctx.fillRect((offX + this.sparkX[i]) | 0, (offY + this.sparkY[i]) | 0, 2, 2);
+          const px = offX + this.sparkX[i] - this.sparkVx[i] * backDt;
+          const py = offY + this.sparkY[i] - this.sparkVy[i] * backDt;
+          ctx.fillRect(px, py, 2, 2);
         }
       }
     }
@@ -500,12 +518,13 @@ export class SpaceShip {
       ctx.stroke();
     }
 
-    // Thruster flare
+    // Thruster flare (smoothly driven by interpolated orbitT for jitter-free 90Hz/120Hz motion)
     if (this.isThrusting) {
+      const flareLen = 14.5 + Math.sin(orbitT * 46) * 2.2;
       ctx.fillStyle = '#ffbc47';
       ctx.beginPath();
       ctx.moveTo(-6, -3);
-      ctx.lineTo(-13 - Math.random() * 4, 0);
+      ctx.lineTo(-flareLen, 0);
       ctx.lineTo(-6, 3);
       ctx.closePath();
       ctx.fill();

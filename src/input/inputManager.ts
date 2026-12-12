@@ -60,6 +60,23 @@ export class InputManager {
 
   // Viewport transform info provided by renderer so mouse coords map accurately to 320x180
   private viewRect = { x: 0, y: 0, w: 320, h: 180, internalW: 320, internalH: 180 };
+  private readonly snapOut: InputSnapshot = {
+    moveX: 0,
+    moveY: 0,
+    jumpPressed: false,
+    jumpHeld: false,
+    jetpackHeld: false,
+    aimAngle: 0,
+    gunFiring: false,
+    effectiveGunMode: 'vacuum',
+    interactPressed: false,
+    dozePressed: false,
+    beaconPressed: false,
+    brakeHeld: false,
+    matchVelocityPressed: false,
+    cycleTargetPressed: false,
+    touchRightActive: false,
+  };
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -232,23 +249,23 @@ export class InputManager {
       this.beaconEdgeQueued = false;
       this.matchVelocityEdgeQueued = false;
       this.cycleTargetEdgeQueued = false;
-      return {
-        moveX: 0,
-        moveY: 0,
-        jumpPressed: false,
-        jumpHeld: false,
-        jetpackHeld: false,
-        aimAngle: this.lastAimAngle,
-        gunFiring: false,
-        effectiveGunMode: this.gunMode,
-        interactPressed: false,
-        dozePressed: false,
-        beaconPressed: false,
-        brakeHeld: false,
-        matchVelocityPressed: false,
-        cycleTargetPressed: false,
-        touchRightActive: false,
-      };
+      const out = this.snapOut;
+      out.moveX = 0;
+      out.moveY = 0;
+      out.jumpPressed = false;
+      out.jumpHeld = false;
+      out.jetpackHeld = false;
+      out.aimAngle = this.lastAimAngle;
+      out.gunFiring = false;
+      out.effectiveGunMode = this.gunMode;
+      out.interactPressed = false;
+      out.dozePressed = false;
+      out.beaconPressed = false;
+      out.brakeHeld = false;
+      out.matchVelocityPressed = false;
+      out.cycleTargetPressed = false;
+      out.touchRightActive = false;
+      return out;
     }
 
     // Keyboard axes
@@ -333,23 +350,23 @@ export class InputManager {
       this.keys.has('KeyV') ||
       this.touchBrakeHeld;
 
-    return {
-      moveX,
-      moveY,
-      jumpPressed,
-      jumpHeld: kbJumpHeld || touchJetpack,
-      jetpackHeld,
-      aimAngle,
-      gunFiring,
-      effectiveGunMode,
-      interactPressed,
-      dozePressed,
-      beaconPressed,
-      brakeHeld,
-      matchVelocityPressed,
-      cycleTargetPressed,
-      touchRightActive: this.touchRightActive,
-    };
+    const out = this.snapOut;
+    out.moveX = moveX;
+    out.moveY = moveY;
+    out.jumpPressed = jumpPressed;
+    out.jumpHeld = kbJumpHeld || touchJetpack;
+    out.jetpackHeld = jetpackHeld;
+    out.aimAngle = aimAngle;
+    out.gunFiring = gunFiring;
+    out.effectiveGunMode = effectiveGunMode;
+    out.interactPressed = interactPressed;
+    out.dozePressed = dozePressed;
+    out.beaconPressed = beaconPressed;
+    out.brakeHeld = brakeHeld;
+    out.matchVelocityPressed = matchVelocityPressed;
+    out.cycleTargetPressed = cycleTargetPressed;
+    out.touchRightActive = this.touchRightActive;
+    return out;
   }
 
   private setTouchMode(isTouch: boolean): void {

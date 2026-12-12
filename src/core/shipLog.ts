@@ -306,6 +306,11 @@ export class ShipLog {
   private loopCounter = 1;
   private unread = false;
   private listeners = new Set<(newClue?: ClueDefinition) => void>();
+  private readonly cachedTimelineKnowledge: TimelineKnowledgeState = {
+    hourglass: false,
+    comet: false,
+  };
+  private timelineKnowledgeDirty = true;
 
   constructor() {
     this.load();
@@ -325,6 +330,7 @@ export class ShipLog {
       return false;
     }
     this.discovered.add(id);
+    this.timelineKnowledgeDirty = true;
     this.unread = true;
     this.save();
     const def = CLUE_CATALOG.find((c) => c.id === id);
@@ -444,42 +450,52 @@ export class ShipLog {
    * Knowledge-driven timeline unlock flags (zero spoilers before scanning relevant clues).
    */
   public getTimelineKnowledge(): TimelineKnowledgeState {
-    return {
-      hourglass:
+    if (this.timelineKnowledgeDirty) {
+      this.timelineKnowledgeDirty = false;
+      this.cachedTimelineKnowledge.hourglass =
         this.discovered.has('hourglass_surface') ||
         this.discovered.has('hourglass_hall') ||
-        this.discovered.has('hourglass_tower'),
-      comet:
+        this.discovered.has('hourglass_tower');
+      this.cachedTimelineKnowledge.comet =
         this.discovered.has('comet_surface') ||
         this.discovered.has('hourglass_freq') ||
-        this.discovered.has('comet_core_freq'),
-    };
+        this.discovered.has('comet_core_freq');
+    }
+    return this.cachedTimelineKnowledge;
   }
 
   /**
    * Knowledge-gated celestial projection flags for the v0.35 Holographic Orrery Time-Scrub.
    */
+  public fillOrreryKnowledge(out: OrreryKnowledgeState): OrreryKnowledgeState {
+    out.homeworld = true;
+    out.hourglass =
+      this.discovered.has('hourglass_surface') ||
+      this.discovered.has('hourglass_hall') ||
+      this.discovered.has('hourglass_freq') ||
+      this.discovered.has('hourglass_tower') ||
+      this.discovered.has('hollow_gravity_seal');
+    out.comet =
+      this.discovered.has('comet_surface') ||
+      this.discovered.has('hourglass_freq') ||
+      this.discovered.has('comet_core_freq') ||
+      this.discovered.has('echo_core') ||
+      this.discovered.has('hollow_tidal_archive');
+    out.hollow =
+      this.discovered.has('orbit_hollow') ||
+      this.discovered.has('hollow_dormancy_log') ||
+      this.discovered.has('hollow_gravity_seal') ||
+      this.discovered.has('hollow_tidal_archive');
+    return out;
+  }
+
   public getOrreryKnowledge(): OrreryKnowledgeState {
-    return {
+    return this.fillOrreryKnowledge({
       homeworld: true,
-      hourglass:
-        this.discovered.has('hourglass_surface') ||
-        this.discovered.has('hourglass_hall') ||
-        this.discovered.has('hourglass_freq') ||
-        this.discovered.has('hourglass_tower') ||
-        this.discovered.has('hollow_gravity_seal'),
-      comet:
-        this.discovered.has('comet_surface') ||
-        this.discovered.has('hourglass_freq') ||
-        this.discovered.has('comet_core_freq') ||
-        this.discovered.has('echo_core') ||
-        this.discovered.has('hollow_tidal_archive'),
-      hollow:
-        this.discovered.has('orbit_hollow') ||
-        this.discovered.has('hollow_dormancy_log') ||
-        this.discovered.has('hollow_gravity_seal') ||
-        this.discovered.has('hollow_tidal_archive'),
-    };
+      hourglass: false,
+      comet: false,
+      hollow: false,
+    });
   }
 
   /**
@@ -521,6 +537,7 @@ export class ShipLog {
   public resetAllProgress(): void {
     this.discovered.clear();
     this.discovered.add('campfire_wake');
+    this.timelineKnowledgeDirty = true;
     this.hasLinkedStatueFlag = false;
     this.shipUnlockedFlag = false;
     this.campIntroDismissedFlag = false;

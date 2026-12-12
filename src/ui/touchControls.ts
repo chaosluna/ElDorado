@@ -51,7 +51,11 @@ export class TouchControlsUI {
   private lastInteractLabel: string | null | undefined = undefined;
   private lastDozeLabel: string | null | undefined = undefined;
   private lastLockedName: string | null | undefined = undefined;
-  private lastBeaconState = '';
+  private lastBeaconMask = -1;
+  private lastLeftKnobX = 0;
+  private lastLeftKnobY = 0;
+  private lastRightKnobX = 0;
+  private lastRightKnobY = 0;
 
   constructor(container: HTMLElement, input: InputManager) {
     this.input = input;
@@ -207,6 +211,10 @@ export class TouchControlsUI {
     this.mouseHoldBtn = null;
     this.leftStickRect = null;
     this.rightStickRect = null;
+    this.lastLeftKnobX = 0;
+    this.lastLeftKnobY = 0;
+    this.lastRightKnobX = 0;
+    this.lastRightKnobY = 0;
     this.leftKnob.style.transform = 'translate3d(0px, 0px, 0px)';
     this.rightKnob.style.transform = 'translate3d(0px, 0px, 0px)';
     this.jumpBtn.classList.remove('active');
@@ -277,9 +285,9 @@ export class TouchControlsUI {
       }
     }
 
-    const beaconKey = `${data.beaconActive ? 1 : 0}:${data.beaconCooldown ? 1 : 0}`;
-    if (beaconKey !== this.lastBeaconState) {
-      this.lastBeaconState = beaconKey;
+    const beaconMask = (data.beaconActive ? 1 : 0) | (data.beaconCooldown ? 2 : 0);
+    if (beaconMask !== this.lastBeaconMask) {
+      this.lastBeaconMask = beaconMask;
       this.beaconBtn.classList.toggle('deployed', data.beaconActive);
       this.beaconBtn.classList.toggle('cooling', !data.beaconActive && data.beaconCooldown);
       this.beaconBtn.textContent = data.beaconActive
@@ -322,9 +330,7 @@ export class TouchControlsUI {
         if (!t) return;
         this.leftTouchId = t.identifier;
         this.leftStickRect = this.measureStickRect(this.leftZone);
-        this.updateStick('left', this.leftZone, this.leftKnob, t.clientX, t.clientY, (nx, ny) => {
-          this.input.setTouchLeftStick(nx, ny);
-        });
+        this.updateStick('left', this.leftZone, this.leftKnob, t.clientX, t.clientY);
       },
       { passive: false }
     );
@@ -335,9 +341,7 @@ export class TouchControlsUI {
       e.stopPropagation();
       this.mouseStick = 'left';
       this.leftStickRect = this.measureStickRect(this.leftZone);
-      this.updateStick('left', this.leftZone, this.leftKnob, e.clientX, e.clientY, (nx, ny) => {
-        this.input.setTouchLeftStick(nx, ny);
-      });
+      this.updateStick('left', this.leftZone, this.leftKnob, e.clientX, e.clientY);
     });
 
     // Right aim joystick multi-touch handling
@@ -352,9 +356,7 @@ export class TouchControlsUI {
         if (!t) return;
         this.rightTouchId = t.identifier;
         this.rightStickRect = this.measureStickRect(this.rightZone);
-        this.updateStick('right', this.rightZone, this.rightKnob, t.clientX, t.clientY, (nx, ny) => {
-          this.input.setTouchRightStick(nx, ny, true);
-        });
+        this.updateStick('right', this.rightZone, this.rightKnob, t.clientX, t.clientY);
       },
       { passive: false }
     );
@@ -365,9 +367,7 @@ export class TouchControlsUI {
       e.stopPropagation();
       this.mouseStick = 'right';
       this.rightStickRect = this.measureStickRect(this.rightZone);
-      this.updateStick('right', this.rightZone, this.rightKnob, e.clientX, e.clientY, (nx, ny) => {
-        this.input.setTouchRightStick(nx, ny, true);
-      });
+      this.updateStick('right', this.rightZone, this.rightKnob, e.clientX, e.clientY);
     });
 
     window.addEventListener(
@@ -377,14 +377,10 @@ export class TouchControlsUI {
           const t = e.changedTouches[i];
           if (t.identifier === this.leftTouchId) {
             e.preventDefault();
-            this.updateStick('left', this.leftZone, this.leftKnob, t.clientX, t.clientY, (nx, ny) => {
-              this.input.setTouchLeftStick(nx, ny);
-            });
+            this.updateStick('left', this.leftZone, this.leftKnob, t.clientX, t.clientY);
           } else if (t.identifier === this.rightTouchId) {
             e.preventDefault();
-            this.updateStick('right', this.rightZone, this.rightKnob, t.clientX, t.clientY, (nx, ny) => {
-              this.input.setTouchRightStick(nx, ny, true);
-            });
+            this.updateStick('right', this.rightZone, this.rightKnob, t.clientX, t.clientY);
           }
         }
       },
@@ -393,13 +389,9 @@ export class TouchControlsUI {
 
     window.addEventListener('mousemove', (e) => {
       if (this.mouseStick === 'left') {
-        this.updateStick('left', this.leftZone, this.leftKnob, e.clientX, e.clientY, (nx, ny) => {
-          this.input.setTouchLeftStick(nx, ny);
-        });
+        this.updateStick('left', this.leftZone, this.leftKnob, e.clientX, e.clientY);
       } else if (this.mouseStick === 'right') {
-        this.updateStick('right', this.rightZone, this.rightKnob, e.clientX, e.clientY, (nx, ny) => {
-          this.input.setTouchRightStick(nx, ny, true);
-        });
+        this.updateStick('right', this.rightZone, this.rightKnob, e.clientX, e.clientY);
       }
     });
 
@@ -410,12 +402,16 @@ export class TouchControlsUI {
         if (t.identifier === this.leftTouchId) {
           this.leftTouchId = null;
           this.leftStickRect = null;
+          this.lastLeftKnobX = 0;
+          this.lastLeftKnobY = 0;
           this.leftKnob.style.transform = 'translate3d(0px, 0px, 0px)';
           this.input.setTouchLeftStick(0, 0);
         }
         if (t.identifier === this.rightTouchId) {
           this.rightTouchId = null;
           this.rightStickRect = null;
+          this.lastRightKnobX = 0;
+          this.lastRightKnobY = 0;
           this.rightKnob.style.transform = 'translate3d(0px, 0px, 0px)';
           this.input.setTouchRightStick(0, 0, false);
         }
@@ -437,11 +433,15 @@ export class TouchControlsUI {
       if (this.mouseStick === 'left') {
         this.mouseStick = null;
         this.leftStickRect = null;
+        this.lastLeftKnobX = 0;
+        this.lastLeftKnobY = 0;
         this.leftKnob.style.transform = 'translate3d(0px, 0px, 0px)';
         this.input.setTouchLeftStick(0, 0);
       } else if (this.mouseStick === 'right') {
         this.mouseStick = null;
         this.rightStickRect = null;
+        this.lastRightKnobX = 0;
+        this.lastRightKnobY = 0;
         this.rightKnob.style.transform = 'translate3d(0px, 0px, 0px)';
         this.input.setTouchRightStick(0, 0, false);
       }
@@ -544,8 +544,7 @@ export class TouchControlsUI {
     zone: HTMLDivElement,
     knob: HTMLDivElement,
     clientX: number,
-    clientY: number,
-    apply: (nx: number, ny: number) => void
+    clientY: number
   ): void {
     let cached = side === 'left' ? this.leftStickRect : this.rightStickRect;
     if (!cached) {
@@ -563,7 +562,20 @@ export class TouchControlsUI {
       dy = (dy / dist) * maxR;
     }
 
-    knob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0px)`;
-    apply(dx / maxR, dy / maxR);
+    if (side === 'left') {
+      if (Math.abs(dx - this.lastLeftKnobX) >= 0.5 || Math.abs(dy - this.lastLeftKnobY) >= 0.5) {
+        this.lastLeftKnobX = dx;
+        this.lastLeftKnobY = dy;
+        knob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0px)`;
+      }
+      this.input.setTouchLeftStick(dx / maxR, dy / maxR);
+    } else {
+      if (Math.abs(dx - this.lastRightKnobX) >= 0.5 || Math.abs(dy - this.lastRightKnobY) >= 0.5) {
+        this.lastRightKnobX = dx;
+        this.lastRightKnobY = dy;
+        knob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0px)`;
+      }
+      this.input.setTouchRightStick(dx / maxR, dy / maxR, true);
+    }
   }
 }

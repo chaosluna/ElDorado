@@ -59,6 +59,8 @@ export class SoundEngine {
   private steamActiveSent = false;
   private lastThermalIntensity = -1;
   private lastTensionIntensity = -1;
+  private lastThermalUpdateMs = 0;
+  private lastTensionUpdateMs = 0;
 
   constructor() {
     this.muted = this.loadMuteState();
@@ -172,6 +174,7 @@ export class SoundEngine {
 
   private disposeThermalLoop(): void {
     this.lastThermalIntensity = -1;
+    this.lastThermalUpdateMs = 0;
     const loop = this.thermalLoop;
     if (!loop) return;
     this.thermalLoop = null;
@@ -184,6 +187,7 @@ export class SoundEngine {
 
   private disposeTensionLoop(): void {
     this.lastTensionIntensity = -1;
+    this.lastTensionUpdateMs = 0;
     const loop = this.tensionLoop;
     if (!loop) return;
     this.tensionLoop = null;
@@ -423,8 +427,15 @@ export class SoundEngine {
       this.lastThermalIntensity = -1;
     }
 
-    if (Math.abs(clamped - this.lastThermalIntensity) < 0.015) return;
+    const nowMs = performance.now();
+    if (
+      this.lastThermalIntensity >= 0 &&
+      (nowMs - this.lastThermalUpdateMs < 60 || Math.abs(clamped - this.lastThermalIntensity) < 0.02)
+    ) {
+      return;
+    }
     this.lastThermalIntensity = clamped;
+    this.lastThermalUpdateMs = nowMs;
     const t = ctx.currentTime;
     this.thermalLoop.osc.frequency.setTargetAtTime(56 + clamped * 16, t, 0.15);
     this.thermalLoop.filter.frequency.setTargetAtTime(170 + clamped * 190, t, 0.15);
@@ -472,8 +483,15 @@ export class SoundEngine {
       this.lastTensionIntensity = -1;
     }
 
-    if (Math.abs(clamped - this.lastTensionIntensity) < 0.015) return;
+    const nowMs = performance.now();
+    if (
+      this.lastTensionIntensity >= 0 &&
+      (nowMs - this.lastTensionUpdateMs < 60 || Math.abs(clamped - this.lastTensionIntensity) < 0.02)
+    ) {
+      return;
+    }
     this.lastTensionIntensity = clamped;
+    this.lastTensionUpdateMs = nowMs;
     const t = ctx.currentTime;
     // Slowly bend second scale upward toward F3/A3 shimmer as collapse nears
     this.tensionLoop.oscB.frequency.setTargetAtTime(155.56 + clamped * 19.05, t, 0.25);
