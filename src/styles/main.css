@@ -599,6 +599,10 @@ body {
   pointer-events: none;
 }
 
+.prompt-stack.hidden-by-overlay {
+  display: none;
+}
+
 .interact-prompt {
   background: rgba(10, 18, 34, 0.92);
   border: 1px solid rgba(245, 180, 84, 0.78);
@@ -745,11 +749,29 @@ body {
 .keypad-display.error {
   border-color: var(--accent-danger);
   color: var(--accent-danger);
+  box-shadow: 0 0 12px rgba(255, 92, 108, 0.35);
+  animation: consoleShake 0.3s ease-in-out;
 }
 
 .keypad-display.success {
   border-color: var(--accent-green);
   color: var(--accent-green);
+}
+
+.keypad-error {
+  min-height: 18px;
+  line-height: 18px;
+  margin: -4px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-danger);
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.keypad-error.visible {
+  opacity: 1;
 }
 
 .keypad-hint-bar {

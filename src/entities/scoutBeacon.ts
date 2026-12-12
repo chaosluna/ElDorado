@@ -159,9 +159,10 @@ export class ScoutBeacon {
     const s = PlanetWorld.findNearestBox(grid, meta.sensors, this.x, this.y, 28);
     if (s) {
       const pct = Math.round(s.ratio * 100);
+      const displayCount = Math.min(s.count, s.threshold);
       const kind = getSensorKind(s);
       const shortKind = kind === 'water' ? '水感皿' : kind === 'steam' ? '汽压皿' : '感应皿';
-      const txt = `${s.label ?? shortKind} ${pct}% (${s.count}/${s.threshold})`;
+      const txt = `${s.label ?? shortKind} ${pct}% (${displayCount}/${s.threshold})`;
       return s.active ? out(`${shortKind}就绪`, `✦ ${txt}`) : out(`${shortKind} ${pct}%`, txt);
     }
 

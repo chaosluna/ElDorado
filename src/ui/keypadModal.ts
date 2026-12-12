@@ -3,6 +3,7 @@ import { LAUNCH_CODE } from '../core/types';
 export class KeypadModal {
   private readonly backdrop: HTMLDivElement;
   private readonly display: HTMLDivElement;
+  private readonly errorText: HTMLDivElement;
   private readonly hintText: HTMLSpanElement;
   private readonly autoFillBtn: HTMLButtonElement;
 
@@ -12,13 +13,15 @@ export class KeypadModal {
   private pendingTimer: number | null = null;
   private onSuccess: () => void;
   private onClose: () => void;
+  private onError?: () => void;
 
   constructor(
     container: HTMLElement,
-    callbacks: { onSuccess: () => void; onClose: () => void }
+    callbacks: { onSuccess: () => void; onClose: () => void; onError?: () => void }
   ) {
     this.onSuccess = callbacks.onSuccess;
     this.onClose = callbacks.onClose;
+    this.onError = callbacks.onError;
 
     this.backdrop = document.createElement('div');
     this.backdrop.className = 'modal-backdrop';
@@ -45,6 +48,11 @@ export class KeypadModal {
     this.display.className = 'keypad-display';
     this.display.textContent = '____';
 
+    this.errorText = document.createElement('div');
+    this.errorText.className = 'keypad-error';
+    this.errorText.setAttribute('role', 'alert');
+    this.errorText.setAttribute('aria-live', 'polite');
+
     const hintBar = document.createElement('div');
     hintBar.className = 'keypad-hint-bar';
     this.hintText = document.createElement('span');
@@ -53,6 +61,8 @@ export class KeypadModal {
     this.autoFillBtn.className = 'keypad-autofill';
     this.autoFillBtn.textContent = '一键填入';
     this.autoFillBtn.addEventListener('click', () => {
+      if (this.isSubmitting) return;
+      this.clearError();
       this.entered = LAUNCH_CODE;
       this.renderDisplay();
       this.submit();
@@ -80,7 +90,7 @@ export class KeypadModal {
       grid.append(btn);
     }
 
-    body.append(this.display, hintBar, grid);
+    body.append(this.display, this.errorText, hintBar, grid);
     card.append(header, body);
     this.backdrop.append(card);
     this.backdrop.addEventListener('click', (e) => {
@@ -97,6 +107,8 @@ export class KeypadModal {
         this.appendDigit(e.key);
       } else if (e.key === 'Backspace') {
         e.preventDefault();
+        if (this.isSubmitting) return;
+        this.clearError();
         this.entered = this.entered.slice(0, -1);
         this.renderDisplay();
       } else if (e.key === 'Enter') {
@@ -115,6 +127,7 @@ export class KeypadModal {
     this.entered = '';
     this.openFlag = true;
     this.display.className = 'keypad-display';
+    this.clearError();
     this.renderDisplay();
 
     if (codeKnown) {
@@ -130,6 +143,7 @@ export class KeypadModal {
 
   public close(): void {
     this.clearPendingTimer();
+    this.clearError();
     if (!this.openFlag) return;
     this.openFlag = false;
     this.backdrop.classList.remove('visible');
@@ -144,8 +158,24 @@ export class KeypadModal {
     this.isSubmitting = false;
   }
 
+  private showError(msg: string): void {
+    this.display.classList.remove('error', 'success');
+    void this.display.offsetWidth;
+    this.display.classList.add('error');
+    this.errorText.textContent = msg;
+    this.errorText.classList.add('visible');
+    this.onError?.();
+  }
+
+  private clearError(): void {
+    this.display.classList.remove('error');
+    this.errorText.textContent = '';
+    this.errorText.classList.remove('visible');
+  }
+
   private appendDigit(d: string): void {
     if (!this.openFlag || this.isSubmitting || this.entered.length >= 4) return;
+    this.clearError();
     this.entered += d;
     this.display.className = 'keypad-display';
     this.renderDisplay();
@@ -157,6 +187,7 @@ export class KeypadModal {
   private clear(): void {
     if (!this.openFlag) return;
     this.clearPendingTimer();
+    this.clearError();
     this.entered = '';
     this.display.className = 'keypad-display';
     this.renderDisplay();
@@ -165,9 +196,16 @@ export class KeypadModal {
   private submit(): void {
     if (!this.openFlag || this.isSubmitting) return;
     this.clearPendingTimer();
+
+    if (this.entered.length < 4) {
+      this.showError('请输入完整 4 位发射密码');
+      return;
+    }
+
     this.isSubmitting = true;
 
     if (this.entered === LAUNCH_CODE) {
+      this.clearError();
       this.display.className = 'keypad-display success';
       this.display.textContent = 'OK!!';
       this.pendingTimer = window.setTimeout(() => {
@@ -178,7 +216,7 @@ export class KeypadModal {
         this.onSuccess();
       }, 260);
     } else {
-      this.display.className = 'keypad-display error';
+      this.showError('发射密码错误，请核对观测站终端');
       this.pendingTimer = window.setTimeout(() => {
         this.pendingTimer = null;
         this.isSubmitting = false;
@@ -186,7 +224,7 @@ export class KeypadModal {
         this.entered = '';
         this.display.className = 'keypad-display';
         this.renderDisplay();
-      }, 420);
+      }, 650);
     }
   }
 
