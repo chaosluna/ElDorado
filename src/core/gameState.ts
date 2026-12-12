@@ -1,5 +1,5 @@
 import { PlanetId } from '../planet/planetTypes';
-import { GameMode, TransitionState } from './types';
+import { EndingKind, GameMode, TransitionState } from './types';
 import { ShipLog } from './shipLog';
 import { TimeLoopManager } from './timeLoop';
 
@@ -12,6 +12,7 @@ export interface SupernovaState {
 }
 
 export interface EndingState {
+  kind: EndingKind;
   elapsed: number;
   loopCount: number;
   runSeconds: number;
@@ -33,12 +34,12 @@ export class GameStateMachine {
   public readonly loop: TimeLoopManager;
 
   private onWorldReset: () => void;
-  private onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId) => void;
+  private onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId, whiteHole?: boolean) => void;
 
   constructor(
     log: ShipLog,
     onWorldReset: () => void,
-    onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId) => void
+    onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId, whiteHole?: boolean) => void
   ) {
     this.log = log;
     this.loop = new TimeLoopManager(log.hasLinkedStatue);
@@ -47,13 +48,19 @@ export class GameStateMachine {
     this.onSwapWorld = onSwapWorld;
   }
 
-  public beginTransition(to: 'PLANET' | 'SPACE', label: string, targetPlanetId?: PlanetId): void {
+  public beginTransition(
+    to: 'PLANET' | 'SPACE',
+    label: string,
+    targetPlanetId?: PlanetId,
+    whiteHole = false
+  ): void {
     if (this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
     const from = this.mode === 'SPACE' ? 'SPACE' : 'PLANET';
     this.transition = {
       from,
       to,
       targetPlanetId,
+      whiteHole,
       progress: 0,
       duration: 0.9,
       label,
@@ -83,13 +90,14 @@ export class GameStateMachine {
     this.mode = 'SUPERNOVA';
   }
 
-  public triggerEnding(): void {
+  public triggerEnding(kind: EndingKind = 'triad'): void {
     if (this.mode === 'ENDING') return;
     this.transition = null;
     this.supernova = null;
     const discoveredCount = this.log.getDiscoveredCount();
     const totalCount = this.log.getTotalCount();
     this.ending = {
+      kind,
       elapsed: 0,
       loopCount: this.log.loopCount,
       runSeconds: Math.round(this.loop.elapsed),
@@ -153,7 +161,11 @@ export class GameStateMachine {
       this.transition.progress += dt / this.transition.duration;
       if (!this.transition.swapped && this.transition.progress >= 0.5) {
         this.transition.swapped = true;
-        this.onSwapWorld(this.transition.to, this.transition.targetPlanetId);
+        this.onSwapWorld(
+          this.transition.to,
+          this.transition.targetPlanetId,
+          this.transition.whiteHole
+        );
       }
       if (this.transition.progress >= 1) {
         const dest = this.transition.to;

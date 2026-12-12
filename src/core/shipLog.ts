@@ -29,6 +29,7 @@ export interface TimelineKnowledgeState {
   hourglass: boolean;
   comet: boolean;
   hollow: boolean;
+  debris: boolean;
 }
 
 export interface OrreryKnowledgeState {
@@ -36,6 +37,7 @@ export interface OrreryKnowledgeState {
   hourglass: boolean;
   comet: boolean;
   hollow: boolean;
+  debris: boolean;
 }
 
 export interface RegionExplorationSummary {
@@ -289,7 +291,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     graphY: 372,
   },
 
-  // ===== Hollow Planet Phase 4A Landable Nodes (3 nodes; total 21) =====
+  // ===== Hollow Planet Phase 4A/4B Nodes (4 nodes; total 22) =====
   {
     id: 'hollow_surface',
     region: 'hollow',
@@ -299,7 +301,7 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     description:
       '碎空星无自然大气、低重力（0.72×），须留意氧气并善用飞船与补氧晶簇。东侧三跨脆蚀古岩悬桥正受上方熔岩持续滴蚀，将于 1:45 彻底崩塌；在桥面喷沙隔热（或融冰凝结玄武岩盾）可延缓蚀穿、抢先冲抵东侧熔核天文台。',
     links: ['hollow_observatory', 'hollow_freq'],
-    graphX: 196,
+    graphX: 100,
     graphY: 432,
   },
   {
@@ -309,9 +311,9 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '熔核天文台',
     lockedTitle: '碎空星 · 熔核天文台',
     description:
-      '护桥过渊抵达东侧天文台。地板东端开有一道 6px 窄缝（宇航员走过不掉坑，可投入探测信标照亮下方漆黑暗腔），隔缝融开暗腔薄冰水袋浇向熔岩铁栅起汽触发汽压皿，即可提前打开西下方维护光门直抵奇点圣殿；档案亦记述 1:45 悬桥崩塌时中跨封匣将坠入奇点。',
-    links: ['hollow_freq'],
-    graphX: 386,
+      '护桥过渊抵达东侧天文台。地板东端开有一道 6px 窄缝（宇航员走过不掉坑，可投入探测信标照亮下方漆黑暗腔），隔缝融开暗腔薄冰水袋浇向熔岩铁栅起汽触发汽压皿，即可提前打开西下方维护光门直抵奇点圣殿；档案亦记述 1:45 悬桥崩塌时中跨封匣将坠入奇点，于 1:52 从外环白洞抛射现身。',
+    links: ['hollow_freq', 'hollow_debris'],
+    graphX: 274,
     graphY: 432,
   },
   {
@@ -321,11 +323,25 @@ export const CLUE_CATALOG: ClueDefinition[] = [
     shortTitle: '碎空 ●-61',
     lockedTitle: '奇点圣殿 · 未知频率',
     description:
-      '【古代共鸣频率 IV · 碎空：●-61】已入库！经天文台蒸汽捷径或 1:45 断桥砸开的顶盖裂隙潜入奇点圣殿，借中央奇点反重力升流区无耗燃料飘上西高台收录。东侧维护通道可安全返船。',
+      '【古代共鸣频率 IV · 碎空：●-61】已入库！经天文台蒸汽捷径或 1:45 断桥砸开的顶盖裂隙潜入奇点圣殿，借中央奇点反重力升流区无耗燃料飘上西高台收录。东侧维护通道可安全返船，或直落奇点底心借白洞跃迁至外环残骸带。',
     links: ['echo_core'],
     keyClue: true,
     frequencyCode: '●-61',
-    graphX: 576,
+    graphX: 448,
+    graphY: 432,
+  },
+  {
+    id: 'hollow_debris',
+    region: 'hollow',
+    title: '外环白洞残骸 · 先民真钥',
+    shortTitle: '白洞残骸',
+    lockedTitle: '外环轨道 · 白洞残骸',
+    description:
+      '【先民真钥 · 碎空频率备份 ●-61】1:52 后于外环白洞残骸带对接摔裂封匣所得！三枚旧星碎空残碑至此收束：先民预留第四频率「●-61」接入冰彗星寒核调谐台，借碎空奇点至赫利俄斯的引力虹吸桥彻底平息坍缩、重塑黄金乡新生星环。',
+    links: ['echo_core', 'hollow_freq'],
+    keyClue: true,
+    frequencyCode: '●-61',
+    graphX: 622,
     graphY: 432,
   },
 ];
@@ -351,6 +367,7 @@ export class ShipLog {
     hourglass: false,
     comet: false,
     hollow: false,
+    debris: false,
   };
   private timelineKnowledgeDirty = true;
 
@@ -476,11 +493,15 @@ export class ShipLog {
         unlocked: this.discovered.has('comet_core_freq'),
       },
       {
-        clueId: 'hollow_freq',
+        clueId: this.discovered.has('hollow_freq')
+          ? 'hollow_freq'
+          : this.discovered.has('hollow_debris')
+            ? 'hollow_debris'
+            : 'hollow_freq',
         code: '●-61',
         name: '碎空频率 (IV)',
         planetName: '碎空星',
-        unlocked: this.discovered.has('hollow_freq'),
+        unlocked: this.discovered.has('hollow_freq') || this.discovered.has('hollow_debris'),
       },
     ];
   }
@@ -514,7 +535,12 @@ export class ShipLog {
         this.discovered.has('hollow_surface') ||
         this.discovered.has('hollow_observatory') ||
         this.discovered.has('hollow_dormancy_log') ||
-        this.discovered.has('hollow_tidal_archive');
+        this.discovered.has('hollow_tidal_archive') ||
+        this.discovered.has('hollow_debris');
+      this.cachedTimelineKnowledge.debris =
+        this.discovered.has('hollow_observatory') ||
+        this.discovered.has('hollow_tidal_archive') ||
+        this.discovered.has('hollow_debris');
     }
     return this.cachedTimelineKnowledge;
   }
@@ -541,9 +567,14 @@ export class ShipLog {
       this.discovered.has('hollow_surface') ||
       this.discovered.has('hollow_observatory') ||
       this.discovered.has('hollow_freq') ||
+      this.discovered.has('hollow_debris') ||
       this.discovered.has('hollow_dormancy_log') ||
       this.discovered.has('hollow_gravity_seal') ||
       this.discovered.has('hollow_tidal_archive');
+    out.debris =
+      this.discovered.has('hollow_observatory') ||
+      this.discovered.has('hollow_tidal_archive') ||
+      this.discovered.has('hollow_debris');
     return out;
   }
 
@@ -553,6 +584,7 @@ export class ShipLog {
       hourglass: false,
       comet: false,
       hollow: false,
+      debris: false,
     });
   }
 

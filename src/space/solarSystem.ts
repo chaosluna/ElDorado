@@ -57,8 +57,8 @@ const drawDashedLine = (
   ctx.stroke();
 };
 
-const ORBIT_MAP_HALF_W = 264;
-const ORBIT_MAP_HALF_H = 236;
+const ORBIT_MAP_HALF_W = 304;
+const ORBIT_MAP_HALF_H = 304;
 const ORBIT_MAP_W = ORBIT_MAP_HALF_W * 2;
 const ORBIT_MAP_H = ORBIT_MAP_HALF_H * 2;
 const MAX_TEXT_SPRITES = 96;
@@ -156,7 +156,7 @@ export interface CometThermalArc {
 }
 
 export interface PlanetBody {
-  id: 'homeworld' | 'hourglass' | 'comet' | 'hollow';
+  id: 'homeworld' | 'hourglass' | 'comet' | 'hollow' | 'debris';
   name: string;
   shortName: string;
   subtitle: string;
@@ -223,6 +223,7 @@ export class SolarSystem {
   private orbitMapC: HTMLCanvasElement | null = null;
   private orbitMapLockedId: PlanetBody['id'] | null | undefined = undefined;
   private orbitMapHot: boolean | null = null;
+  private orbitMapDebrisOpen: boolean | null = null;
   private orbitMapScale = -1;
   private spriteScale = 0;
   private readonly pillSprites = new Map<string, CachedTextSprite>();
@@ -340,6 +341,30 @@ export class SolarSystem {
         ax: 0,
         ay: 0,
         angle: 0.409,
+      },
+      {
+        id: 'debris',
+        name: '白洞漂流残骸',
+        shortName: '白洞残骸',
+        subtitle: '1:52 封匣抛射现身 · 可对接扫描',
+        orbitRx: 292,
+        orbitRy: 292,
+        orbitTilt: 0,
+        angularSpeed: 0.062,
+        initialAngle: 2.3 + Math.PI,
+        radius: 9,
+        interactRadius: 36,
+        colorCore: '#c896ff',
+        colorAccent: '#ffe29c',
+        landable: false,
+        scanClue: 'hollow_debris',
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        ax: 0,
+        ay: 0,
+        angle: 2.3 + Math.PI,
       },
     ];
 
@@ -477,6 +502,10 @@ export class SolarSystem {
     else { ctx.fillStyle = '#050814'; ctx.fillRect(dx, dy, iw, ih); }
   }
 
+  public isDebrisActive(timeSec = this.orbitTime): boolean {
+    return timeSec >= TIMELINE_WINDOWS.hollowDebrisOpenSec;
+  }
+
   public prewarmSpaceCaches(
     vpW: number,
     vpH: number,
@@ -486,12 +515,13 @@ export class SolarSystem {
     this.ensureBg(vpW, vpH);
     const qScale = this.quantizeSpriteScale(renderScale);
     const isHotNow = this.getPlanetAmbientHeat('comet') >= COMET_MELT_HEAT_THRESHOLD;
-    this.ensureOrbitMap(lockedId, isHotNow, qScale);
+    this.ensureOrbitMap(lockedId, isHotNow, this.isDebrisActive(), qScale);
   }
 
   private ensureOrbitMap(
     lockedId: PlanetBody['id'] | null,
     isHotNow: boolean,
+    isDebrisOpen: boolean,
     qScale: number
   ): HTMLCanvasElement | null {
     if (typeof document === 'undefined') return null;
@@ -499,12 +529,14 @@ export class SolarSystem {
       this.orbitMapC &&
       this.orbitMapLockedId === lockedId &&
       this.orbitMapHot === isHotNow &&
+      this.orbitMapDebrisOpen === isDebrisOpen &&
       this.orbitMapScale === qScale
     ) {
       return this.orbitMapC;
     }
     this.orbitMapLockedId = lockedId;
     this.orbitMapHot = isHotNow;
+    this.orbitMapDebrisOpen = isDebrisOpen;
     this.orbitMapScale = qScale;
 
     const c = (this.orbitMapC ??= document.createElement('canvas'));
@@ -526,10 +558,16 @@ export class SolarSystem {
       const poly = this.orbits[pi];
       const isLocked = p.id === lockedId;
       g.strokeStyle = isLocked
-        ? 'rgba(110, 245, 255, 0.42)'
+        ? p.id === 'debris'
+          ? 'rgba(218, 178, 255, 0.5)'
+          : 'rgba(110, 245, 255, 0.42)'
         : p.id === 'homeworld'
           ? 'rgba(105, 226, 156, 0.22)'
-          : 'rgba(130, 175, 225, 0.16)';
+          : p.id === 'debris'
+            ? isDebrisOpen
+              ? 'rgba(196, 146, 255, 0.24)'
+              : 'rgba(155, 124, 210, 0.1)'
+            : 'rgba(130, 175, 225, 0.16)';
       g.lineWidth = isLocked ? 1.4 : 1;
       g.beginPath();
       for (let i = 0; i < poly.length; i += 2) {
@@ -820,6 +858,15 @@ export class SolarSystem {
       }
       return { label: '早窗 · 悬桥可通行', beaconExpected: '📡 预期：悬桥尚可护桥通行', hot: false };
     }
+    if (planetId === 'debris') {
+      if (t >= TIMELINE_WINDOWS.hollowDebrisOpenSec) {
+        return { label: '1:52 残骸现身 · 可对接', beaconExpected: '📡 封匣已抛射至外环残骸带', hot: true };
+      }
+      if (t >= TIMELINE_WINDOWS.hollowBridgeCollapseSec) {
+        return { label: '封匣穿越奇点中', beaconExpected: '📡 封匣正穿越奇点隧道', hot: false };
+      }
+      return { label: '外环奇点带 · 待抛射', beaconExpected: '📡 尚无实体残骸抛射', hot: false };
+    }
     return t >= TIMELINE_WINDOWS.redGiantStartSec
       ? { label: '红巨星警戒期', beaconExpected: '📡 预期：恒星坍缩预警', hot: true }
       : { label: '大气安全轨道', beaconExpected: '📡 预期：母星环境稳定', hot: false };
@@ -958,7 +1005,8 @@ export class SolarSystem {
     const thermalArc = (this.cachedCometThermalArc ??= this.getCometThermalArc(28));
     const cometHeat = this.getPlanetAmbientHeat('comet');
     const isHotNow = cometHeat >= COMET_MELT_HEAT_THRESHOLD;
-    const orbitMap = this.ensureOrbitMap(lockedId, isHotNow, qScale);
+    const debrisOpen = this.isDebrisActive(renderOrbitTime);
+    const orbitMap = this.ensureOrbitMap(lockedId, isHotNow, debrisOpen, qScale);
     if (orbitMap) {
       const omX = offX - ORBIT_MAP_HALF_W;
       const omY = offY - ORBIT_MAP_HALF_H;
@@ -1138,28 +1186,65 @@ export class SolarSystem {
         }
 
         if (nearestId === p.id) {
-          ctx.strokeStyle = p.landable ? '#69e29c' : '#5ee6e6';
+          ctx.strokeStyle = p.landable ? '#69e29c' : p.id === 'debris' && debrisOpen ? '#ffd87a' : '#5ee6e6';
           ctx.lineWidth = 1.5;
           drawDashedRing(ctx, px, py, p.interactRadius);
         }
 
-        ctx.fillStyle = p.colorCore;
-        drawCircle(ctx, px, py, p.radius, true);
+        if (p.id === 'debris') {
+          const rot = renderOrbitTime * 1.4;
+          if (!debrisOpen) {
+            ctx.strokeStyle = 'rgba(176, 134, 255, 0.34)';
+            ctx.lineWidth = 1.1;
+            drawDashedRing(ctx, px, py, p.radius + 1);
+            ctx.fillStyle = 'rgba(180, 140, 255, 0.22)';
+            drawCircle(ctx, px, py, p.radius * 0.52, true);
+            ctx.fillStyle = 'rgba(210, 178, 255, 0.55)';
+            for (let k = 0; k < 4; k++) {
+              const ka = rot + k * 1.5708;
+              ctx.fillRect(px + Math.cos(ka) * 8 - 1, py + Math.sin(ka) * 8 - 1, 2, 2);
+            }
+          } else {
+            const wp = (renderOrbitTime * 0.72) % 1;
+            ctx.strokeStyle = `rgba(218, 168, 255, ${((1 - wp) * 0.62).toFixed(2)})`;
+            ctx.lineWidth = 1.4;
+            drawCircle(ctx, px, py, p.radius + wp * 18, false);
 
-        ctx.fillStyle = p.colorAccent;
-        drawCircle(ctx, px + p.radius * 0.25, py - p.radius * 0.15, p.radius * 0.45, true);
+            ctx.fillStyle = 'rgba(182, 128, 255, 0.28)';
+            drawCircle(ctx, px, py, p.radius + 3.5, true);
+            ctx.fillStyle = '#e8d8ff';
+            drawCircle(ctx, px, py, 4.2, true);
+            ctx.strokeStyle = '#ffd87a';
+            ctx.lineWidth = 1.5;
+            drawCircle(ctx, px, py, p.radius + 1.5, false);
 
-        if (p.landable) {
-          ctx.strokeStyle =
-            p.id === 'hourglass'
-              ? 'rgba(255, 214, 118, 0.68)'
-              : p.id === 'comet'
-                ? 'rgba(126, 246, 255, 0.78)'
-                : p.id === 'hollow'
-                  ? 'rgba(184, 138, 255, 0.78)'
-                  : 'rgba(130, 238, 255, 0.55)';
-          ctx.lineWidth = 2;
-          drawCircle(ctx, px, py, p.radius + 2.5, false);
+            // Fractured ancient casket shards orbiting the white-hole rim
+            ctx.fillStyle = '#ffe29c';
+            ctx.fillRect(px + Math.cos(rot) * 6.5 - 2, py + Math.sin(rot) * 6.5 - 1.5, 4, 3);
+            ctx.fillStyle = '#b988ff';
+            ctx.fillRect(px - Math.cos(rot) * 6.5 - 2, py - Math.sin(rot) * 6.5 - 1.5, 4, 3);
+            ctx.fillStyle = '#fff5d6';
+            ctx.fillRect(px + Math.cos(rot + 1.9) * 9 - 1, py + Math.sin(rot + 1.9) * 9 - 1, 2, 2);
+          }
+        } else {
+          ctx.fillStyle = p.colorCore;
+          drawCircle(ctx, px, py, p.radius, true);
+
+          ctx.fillStyle = p.colorAccent;
+          drawCircle(ctx, px + p.radius * 0.25, py - p.radius * 0.15, p.radius * 0.45, true);
+
+          if (p.landable) {
+            ctx.strokeStyle =
+              p.id === 'hourglass'
+                ? 'rgba(255, 214, 118, 0.68)'
+                : p.id === 'comet'
+                  ? 'rgba(126, 246, 255, 0.78)'
+                  : p.id === 'hollow'
+                    ? 'rgba(184, 138, 255, 0.78)'
+                    : 'rgba(130, 238, 255, 0.55)';
+            ctx.lineWidth = 2;
+            drawCircle(ctx, px, py, p.radius + 2.5, false);
+          }
         }
 
         // Locked target corner reticle brackets (uses interpolated renderOrbitTime for 120Hz fluidity)
@@ -1191,14 +1276,16 @@ export class SolarSystem {
 
       // Crisp planet label, exploration status badge & telemetry when on-screen
       const onScreen = px >= 14 && px <= viewW - 14 && py >= 20 && py <= viewH - 14;
-      const badgeInfo = p.landable ? exploreBadges?.[p.id] : undefined;
+      const badgeInfo =
+        p.landable || (p.id === 'debris' && debrisOpen) ? exploreBadges?.[p.id] : undefined;
       if (onScreen) {
+        const displayName = p.id === 'debris' && !debrisOpen ? '外环奇点带' : p.name;
         if (badgeInfo) {
           this.drawTagPill(
             ctx,
             px,
             py - p.radius - 23,
-            badgeInfo.completed ? '✓ 已全破' : '✦ 待探明',
+            badgeInfo.completed ? '✓ 已全破' : p.id === 'debris' ? '✦ 封匣现身' : '✦ 待探明',
             'bold 7.5px sans-serif',
             11,
             badgeInfo.completed ? 'rgba(10, 32, 24, 0.86)' : 'rgba(32, 24, 12, 0.86)',
@@ -1214,9 +1301,15 @@ export class SolarSystem {
           ctx,
           px,
           py - p.radius - 8,
-          isLocked ? `◎ ${p.name}` : p.name,
+          isLocked ? `◎ ${displayName}` : displayName,
           'bold 9.5px sans-serif',
-          isLocked ? '#74f7ff' : nearestId === p.id ? '#fff4d2' : 'rgba(210, 228, 248, 0.88)',
+          isLocked
+            ? '#74f7ff'
+            : nearestId === p.id
+              ? '#fff4d2'
+              : p.id === 'debris' && !debrisOpen
+                ? 'rgba(185, 165, 225, 0.62)'
+                : 'rgba(210, 228, 248, 0.88)',
           qScale
         );
         if (isLocked) {
@@ -1239,8 +1332,8 @@ export class SolarSystem {
             qScale
           );
         }
-      } else {
-        // Off-screen edge directional waypoint for ALL 4 bodies!
+      } else if (p.id !== 'debris' || debrisOpen || isLocked) {
+        // Off-screen edge directional waypoint for active bodies!
         const dx = px - halfW;
         const dy = py - halfH;
         const ang = Math.atan2(dy, dx);
@@ -1469,7 +1562,7 @@ export class SolarSystem {
     const scrubSec = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, preview.scrubSec));
     const cx = w * 0.5;
     const cy = h * 0.52;
-    const scale = Math.min((w - 36) / 540, (h - 28) / 480);
+    const scale = Math.min((w - 36) / 610, (h - 28) / 610);
     const sx = (wx: number) => cx + wx * scale;
     const sy = (wy: number) => cy + wy * scale;
 

@@ -42,6 +42,7 @@ export interface HudUpdateData {
   timelineHourglass: boolean;
   timelineComet: boolean;
   timelineHollow: boolean;
+  timelineDebris: boolean;
   orreryScrubSec: number | null;
   hasUnreadLog: boolean;
   interactPrompt: string | null;
@@ -251,6 +252,8 @@ export class HudUI {
     tlHgLate.style.left = pct(TIMELINE_WINDOWS.hourglassLateSec);
     const tlHollow = mk('div', 'tl-mark tl-hollow', '1:45 碎空星悬桥崩塌 · 圣殿裂隙敞开');
     tlHollow.style.left = pct(TIMELINE_WINDOWS.hollowBridgeCollapseSec);
+    const tlDebris = mk('div', 'tl-mark tl-debris', '1:52 外环白洞漂流残骸现身 · 可对接');
+    tlDebris.style.left = pct(TIMELINE_WINDOWS.hollowDebrisOpenSec);
 
     this.timelineNeedleRail = mk('div', 'tl-needle-rail') as HTMLDivElement;
     this.timelineNeedle = mk('div', 'tl-needle') as HTMLDivElement;
@@ -265,6 +268,7 @@ export class HudUI {
       tlHgMid,
       tlHgLate,
       tlHollow,
+      tlDebris,
       this.timelineNeedleRail,
       this.timelineScrubRail
     );
@@ -620,13 +624,15 @@ export class HudUI {
       (data.loopCritical ? 8 : 0) |
       (scrubbable ? 16 : 0) |
       (isScrubbing ? 32 : 0) |
-      (data.timelineHollow ? 64 : 0);
+      (data.timelineHollow ? 64 : 0) |
+      (data.timelineDebris ? 128 : 0);
     if (timelineMask !== this.lastTimelineMask) {
       this.lastTimelineMask = timelineMask;
       this.timelineEl.classList.toggle('visible', timelineActive);
       this.timelineEl.classList.toggle('has-hourglass', data.timelineHourglass);
       this.timelineEl.classList.toggle('has-comet', data.timelineComet);
       this.timelineEl.classList.toggle('has-hollow', data.timelineHollow);
+      this.timelineEl.classList.toggle('has-debris', data.timelineDebris);
       this.timelineEl.classList.toggle('critical', data.loopCritical);
       this.timelineEl.classList.toggle('scrubbable', scrubbable);
       this.timelineEl.classList.toggle('scrubbing', isScrubbing);

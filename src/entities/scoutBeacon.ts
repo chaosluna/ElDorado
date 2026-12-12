@@ -229,6 +229,10 @@ export class ScoutBeacon {
     }
 
     if (meta.planetId === 'hollow') {
+      const onBridgeZone = ix >= 190 && ix <= 450 && iy <= 145;
+      if (onBridgeZone && elapsed >= TIMELINE_WINDOWS.hollowDebrisOpenSec) {
+        return out('封匣已抛射至外环残骸带', '✦ 封匣已抛射至外环残骸带', true);
+      }
       if (meta.extras.bridgeCollapsed) return out('悬桥已崩 · 裂隙敞开', '✦ 悬桥已崩塌 · 圣殿裂隙敞开', true);
       if (ix >= 190 && ix <= 450 && iy <= 115) return out(elapsed >= 75 ? '悬桥蚀裂中' : '悬桥尚稳');
       if (ix >= 510 && ix <= 580 && iy >= 104 && iy <= 148) return out('暗腔已照亮', '✦ 暗腔视野已照亮');
@@ -324,6 +328,10 @@ export class ScoutBeacon {
     }
 
     if (meta.planetId === 'hollow') {
+      const onBridgeZone = ix >= 190 && ix <= 450 && iy <= 145;
+      if (onBridgeZone && elapsed >= TIMELINE_WINDOWS.hollowDebrisOpenSec) {
+        return out('封匣已抛射至外环残骸带', '✦ 封匣已抛射至外环残骸带', true);
+      }
       if (meta.extras.bridgeCollapsed || elapsed >= TIMELINE_WINDOWS.hollowBridgeCollapseSec) {
         return out('悬桥已崩 · 裂隙敞开', '✦ 1:45 悬桥已崩 · 圣殿裂隙敞开', true);
       }

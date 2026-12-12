@@ -168,6 +168,34 @@ export class SpaceShip {
     this.predValid = false;
   }
 
+  public warpToWhiteHole(debris: PlanetBody): void {
+    const dist = Math.hypot(debris.x, debris.y) || 1;
+    const radX = debris.x / dist;
+    const radY = debris.y / dist;
+    // Place ~88px inward-tangential from outer debris node (stays well inside r < 340, nose aimed at debris)
+    const ox = -radX * 0.65 - radY * 0.76;
+    const oy = -radY * 0.65 + radX * 0.76;
+    this.x = debris.x + ox * 88;
+    this.y = debris.y + oy * 88;
+    this.vx = debris.vx + ox * 14;
+    this.vy = debris.vy + oy * 14;
+    this.angle = Math.atan2(-oy, -ox);
+    this.syncPrev();
+    this.fuel = 100;
+    this.oxygen = 100;
+    this.isMatchingVelocity = false;
+    this.autoMatchActive = false;
+    this.soiPlanet = null;
+    this.soiWeight = 0;
+    this.sparkCount = 0;
+    this.trailHead = 0;
+    this.trailCount = 1;
+    this.trailX[0] = this.x;
+    this.trailY[0] = this.y;
+    this.trailAccum = 0;
+    this.predValid = false;
+  }
+
   public syncPrev(): void {
     this.prevX = this.x;
     this.prevY = this.y;
@@ -577,7 +605,7 @@ export class SpaceShip {
             ctx,
             bestSx,
             bestSy - 13,
-            `可切入着陆 +${this.predBestT.toFixed(1)}s`,
+            `${lockedPlanet.landable ? '可切入着陆' : '可切入对接'} +${this.predBestT.toFixed(1)}s`,
             'bold 7.5px sans-serif',
             '#9effde',
             renderScale

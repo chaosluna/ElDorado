@@ -28,12 +28,11 @@ import { LogModal } from './ui/logModal';
 import { TouchControlsUI, TouchSyncData } from './ui/touchControls';
 
 const FIXED_DT = 1 / 60;
-const TARGET_CYCLE_ORDER: Array<PlanetBody['id'] | null> = [
+const BASE_TARGET_CYCLE: Array<PlanetBody['id'] | null> = [
   'hourglass',
   'homeworld',
   'comet',
   'hollow',
-  null,
 ];
 
 interface ViewportLayout {
@@ -102,6 +101,7 @@ class ElDoradoGame {
   private supernovaBoomPlayed = false;
   private wasUndergroundHomeworld = false;
   private wasCometPerihelion = false;
+  private wasDebrisOpen = false;
   private beaconTelemetry: BeaconTelemetrySummary | null = null;
   private remoteSyncAccum = 0;
   private microTelemetryState: MicroTelemetryUIState | null = null;
@@ -152,6 +152,7 @@ class ElDoradoGame {
     timelineHourglass: false,
     timelineComet: false,
     timelineHollow: false,
+    timelineDebris: false,
     orreryScrubSec: null,
     hasUnreadLog: false,
     interactPrompt: null,
@@ -177,7 +178,7 @@ class ElDoradoGame {
   };
   private readonly spaceOrreryPreview: OrreryPreviewState = {
     scrubSec: 0,
-    knowledge: { homeworld: true, hourglass: false, comet: false, hollow: false },
+    knowledge: { homeworld: true, hourglass: false, comet: false, hollow: false, debris: false },
     beaconPlanetId: null,
   };
   private readonly portraitSpaceSafeInsets = { top: 34, bottom: 20, left: 32, right: 32 };
@@ -227,7 +228,7 @@ class ElDoradoGame {
     this.state = new GameStateMachine(
       this.log,
       () => this.handleWorldReset(),
-      (target, targetPlanetId) => this.handleWorldSwap(target, targetPlanetId)
+      (target, targetPlanetId, whiteHole) => this.handleWorldSwap(target, targetPlanetId, whiteHole)
     );
 
     // Unified Input + UI
@@ -334,18 +335,18 @@ class ElDoradoGame {
     });
 
     this.endgameConsole = new EndgameConsoleModal(this.uiRoot, this.log, {
-      onSuccess: () => {
+      onSuccess: (kind) => {
         this.resetInputAndTouches();
         this.hud.hideDialogue();
         this.orreryScrubSec = null;
         this.sound.stopAllContinuous();
         this.log.discover('echo_core');
-        this.state.triggerEnding();
+        this.state.triggerEnding(kind);
         if (this.state.ending) {
           this.endingOverlay.show(this.state.ending);
         }
         this.syncUI();
-        this.sound.playEndingSymphony();
+        this.sound.playEndingSymphony(kind);
       },
       onError: () => {
         this.sound.playErrorBuzz();
@@ -447,11 +448,13 @@ class ElDoradoGame {
   }
 
   private refreshExploreBadges(): void {
+    const debrisDone = this.log.has('hollow_debris');
     this.exploreBadges = {
       homeworld: this.log.getRegionExplorationStatus('homeworld'),
       hourglass: this.log.getRegionExplorationStatus('hourglass'),
       comet: this.log.getRegionExplorationStatus('comet'),
       hollow: this.log.getRegionExplorationStatus('hollow'),
+      debris: { hasMoreToExplore: !debrisDone, completed: debrisDone },
     };
   }
 
@@ -632,23 +635,36 @@ class ElDoradoGame {
     if (!picked) return;
 
     this.sound.playUiClick(true);
+    const labelName =
+      picked.id === 'debris' && !this.solar.isDebrisActive(this.state.loop.elapsed)
+        ? '外环奇点带'
+        : picked.name;
     if (this.lockedPlanetId === picked.id) {
       this.lockedPlanetId = null;
-      this.hud.showToast(`已取消锁定 ${picked.shortName}`);
+      this.hud.showToast(`已取消锁定 ${picked.id === 'debris' ? labelName : picked.shortName}`);
     } else {
       this.lockedPlanetId = picked.id;
-      this.hud.showToast(`◎ 已锁定目标：${picked.name}（按 Shift/Space/V 匹配相对速度）`);
+      this.hud.showToast(`◎ 已锁定目标：${labelName}（按 Shift/Space/V 匹配相对速度）`);
     }
   }
 
   private cycleLockedTarget(): void {
-    const idx = TARGET_CYCLE_ORDER.indexOf(this.lockedPlanetId);
-    const nextId = TARGET_CYCLE_ORDER[(idx + 1) % TARGET_CYCLE_ORDER.length];
+    const includeDebris =
+      this.solar.isDebrisActive(this.state.loop.elapsed) || this.lockedPlanetId === 'debris';
+    const order: Array<PlanetBody['id'] | null> = includeDebris
+      ? [...BASE_TARGET_CYCLE, 'debris', null]
+      : [...BASE_TARGET_CYCLE, null];
+    const idx = order.indexOf(this.lockedPlanetId);
+    const nextId = order[(idx + 1) % order.length];
     this.lockedPlanetId = nextId;
     const nextPlanet = this.solar.getPlanetById(nextId);
     this.sound.playUiClick(true);
     if (nextPlanet) {
-      this.hud.showToast(`◎ 已锁定目标：${nextPlanet.name}`);
+      const labelName =
+        nextPlanet.id === 'debris' && !this.solar.isDebrisActive(this.state.loop.elapsed)
+          ? '外环奇点带'
+          : nextPlanet.name;
+      this.hud.showToast(`◎ 已锁定目标：${labelName}`);
     } else {
       this.hud.showToast('已取消目标锁定（恢复恒星系惯性减速）');
     }
@@ -684,6 +700,7 @@ class ElDoradoGame {
     this.supernovaBoomPlayed = false;
     this.wasUndergroundHomeworld = false;
     this.wasCometPerihelion = false;
+    this.wasDebrisOpen = false;
     this.endingOverlay.hide();
     this.hud.hideDialogue();
     this.hud.clearOxygenWarningToast();
@@ -698,7 +715,11 @@ class ElDoradoGame {
     }
   }
 
-  private handleWorldSwap(target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId): void {
+  private handleWorldSwap(
+    target: 'PLANET' | 'SPACE',
+    targetPlanetId?: PlanetId,
+    whiteHole = false
+  ): void {
     this.hud.hideDialogue();
     this.hud.clearOxygenWarningToast();
     this.orreryScrubSec = null;
@@ -711,10 +732,16 @@ class ElDoradoGame {
     this.lastVentId = null;
 
     if (target === 'SPACE') {
-      const originBody =
-        this.solar.getPlanetById(this.planet.planetId) ?? this.solar.getHomeworld();
       this.solar.syncPrev();
-      this.ship.launchFrom(originBody);
+      if (whiteHole) {
+        const debris = this.solar.getPlanetById('debris') ?? this.solar.getHomeworld();
+        this.ship.warpToWhiteHole(debris);
+        this.lockedPlanetId = 'debris';
+      } else {
+        const originBody =
+          this.solar.getPlanetById(this.planet.planetId) ?? this.solar.getHomeworld();
+        this.ship.launchFrom(originBody);
+      }
       this.spaceCamX = this.prevSpaceCamX = this.ship.x;
       this.spaceCamY = this.prevSpaceCamY = this.ship.y;
       this.lastSpaceTelLockedId = undefined;
@@ -725,6 +752,15 @@ class ElDoradoGame {
       this.solar.prewarmSpaceCaches(sVpW, sVpH, sScale, this.lockedPlanetId);
       // Defer remote beacon sync slightly past the swap frame
       this.remoteSyncAccum = this.beacon.active ? 0.85 : 0;
+      if (whiteHole) {
+        const debrisOpen = this.solar.isDebrisActive(this.state.loop.elapsed);
+        if (debrisOpen) this.wasDebrisOpen = true;
+        this.hud.showToast(
+          debrisOpen
+            ? '✦ 已被奇点白洞抛射至外环残骸带！'
+            : '✦ 已被奇点白洞抛射至外环奇点带！（尚无实体残骸抛射）'
+        );
+      }
     } else {
       this.ship.clearTrail();
       const destId: PlanetId = targetPlanetId ?? 'homeworld';
@@ -1345,10 +1381,29 @@ class ElDoradoGame {
     this.spaceCamX += (this.ship.x - this.spaceCamX) * lerp;
     this.spaceCamY += (this.ship.y - this.spaceCamY) * lerp;
 
+    // Notify Space pilot once outer White-Hole Debris erupts at 1:52 (beacon telemetry or unlocked knowledge)
+    const debrisOpenNow = this.solar.isDebrisActive(this.state.loop.elapsed);
+    if (debrisOpenNow && !this.wasDebrisOpen) {
+      this.wasDebrisOpen = true;
+      const beaconOnHollowBridge =
+        this.beacon.active &&
+        this.beacon.planetId === 'hollow' &&
+        this.beacon.x >= 190 &&
+        this.beacon.x <= 450 &&
+        this.beacon.y <= 145;
+      if (beaconOnHollowBridge) {
+        this.syncRemoteBeaconTelemetry();
+        this.sound.playBeaconChirp(true);
+        this.hud.showToast('📡 封匣已抛射至外环残骸带！可前往外环对接扫描');
+      } else if (this.log.getTimelineKnowledge().debris) {
+        this.hud.showToast('✦ 1:52 外环白洞漂流残骸带现身！可锁定伴飞并按 [E] 对接');
+      }
+    }
+
     const interactTarget = this.getSpaceInteractTarget();
     if (snap.interactPressed && interactTarget) {
       const target = interactTarget;
-      if (target.landable && this.planet.manager.isLandable(target.id)) {
+      if (target.landable && target.id !== 'debris' && this.planet.manager.isLandable(target.id)) {
         if (target.scanClue) {
           this.log.discover(target.scanClue);
         }
@@ -1359,6 +1414,21 @@ class ElDoradoGame {
             ? '正在再入 壁炉星 大气层...'
             : `正在减速降落至 ${target.name} 地表...`;
         this.state.beginTransition('PLANET', label, target.id);
+      } else if (target.id === 'debris') {
+        if (!debrisOpenNow) {
+          this.sound.playUiClick(true);
+          this.hud.showDialogue({
+            speaker: '飞船轨道扫描仪 · 外环奇点带',
+            text: '【微弱白洞引力残波】此处存在与碎空星奇点相连的外环白洞出口，但当前尚无实体残骸抛射。',
+          });
+        } else {
+          const isNew = this.log.discover('hollow_debris');
+          if (!isNew) this.sound.playFrequencyChord('●-61', false);
+          this.hud.showDialogue({
+            speaker: '白洞漂流残骸 · 先民真钥档案',
+            text: '【先民真钥已入库 · 同步收录备份频率 ●-61】经白洞抛射摔裂的奇点封匣显露最终铭文：“壁炉、沙漏、冰彗星三处残碑皆指向外环奇点。三频齐鸣仅能暂缓坍缩；唯有在寒核调谐台展开第四谐振槽并接入碎空频率「●-61」，以紫金引力虹吸桥平衡赫利俄斯，方能平息超新星、重塑黄金乡新生星环！”',
+          });
+        }
       } else {
         if (target.scanClue) {
           this.log.discover(target.scanClue);
@@ -1732,10 +1802,12 @@ class ElDoradoGame {
   private handleSingularityContact(): void {
     this.hud.clearOxygenWarningToast();
     this.resetInputAndTouches();
+    this.sound.setSteamUpdraftActive(false);
+    this.sound.playWhiteHoleWarp();
     this.planet.capturePrevCamera();
     this.planet.syncRenderCameraToCurrent();
     this.astronaut.syncPrev();
-    this.state.triggerSupernova('坠入碎空奇点 — 引力潮汐触发记忆回溯');
+    this.state.beginTransition('SPACE', '✦ 奇点白洞跃迁 — 正在抛射至外环残骸带...', undefined, true);
   }
 
   private activateMemoryStatue(): void {
@@ -1798,6 +1870,11 @@ class ElDoradoGame {
     if (this.state.mode === 'SPACE') {
       const p = this.getSpaceInteractTarget();
       if (!p) return this.setInteractLabels(null, null, null, null);
+      if (p.id === 'debris') {
+        return this.solar.isDebrisActive(this.state.loop.elapsed)
+          ? this.setInteractLabels('对接扫描 · 白洞漂流残骸', null, '对接', null)
+          : this.setInteractLabels('轨道扫描 · 外环奇点带', null, '扫描', null);
+      }
       if (p.landable && this.planet.manager.isLandable(p.id)) {
         return this.setInteractLabels(`着陆 · ${p.name}`, null, '着陆', null);
       }
@@ -2141,6 +2218,7 @@ class ElDoradoGame {
     hd.timelineHourglass = timelineKnowledge.hourglass;
     hd.timelineComet = timelineKnowledge.comet;
     hd.timelineHollow = timelineKnowledge.hollow;
+    hd.timelineDebris = timelineKnowledge.debris;
     hd.orreryScrubSec = inSpace && this.state.loop.phase === 'ACTIVE' ? this.orreryScrubSec : null;
     hd.hasUnreadLog = this.log.hasUnread;
     hd.interactPrompt = labels.desktop;
@@ -2173,7 +2251,14 @@ class ElDoradoGame {
     ctx.imageSmoothingEnabled = false;
 
     if (this.state.mode === 'ENDING' && this.state.ending) {
-      this.endingScene.render(ctx, cw, ch, this.solar, this.state.ending.elapsed);
+      this.endingScene.render(
+        ctx,
+        cw,
+        ch,
+        this.solar,
+        this.state.ending.elapsed,
+        this.state.ending.kind
+      );
       return;
     }
 
@@ -2204,17 +2289,41 @@ class ElDoradoGame {
       }
     }
 
-    // Atmosphere Transition Overlay
+    // Atmosphere / White-Hole Warp Transition Overlay
     if (this.state.mode === 'TRANSITION' && this.state.transition) {
-      const p = this.state.transition.progress;
-      const alpha = p < 0.5 ? p * 2 : (1 - p) * 2;
-      ctx.fillStyle = `rgba(5, 10, 22, ${Math.min(1, alpha)})`;
-      ctx.fillRect(0, 0, cw, ch);
-      if (alpha > 0.35) {
-        ctx.fillStyle = `rgba(225, 245, 255, ${alpha})`;
-        ctx.font = `bold ${Math.max(13, Math.floor(overlayFontBase * 0.022))}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText(this.state.transition.label, cw * 0.5, overlayCenterY, cw * 0.9);
+      const tr = this.state.transition;
+      const p = tr.progress;
+      if (tr.whiteHole) {
+        // 0.00..0.42 ramp to full cover, 0.42..0.58 100% opaque violet-white plateau (zero swap flash!), 0.58..1.00 fade out
+        const veilAlpha = p < 0.42 ? p / 0.42 : p <= 0.58 ? 1 : Math.max(0, (1 - p) / 0.42);
+        const maxR = Math.hypot(cw, ch) * 0.75;
+        const flashR = Math.max(12, maxR * (p < 0.5 ? 0.18 + p * 1.9 : 1.15 - (p - 0.5) * 0.6));
+        const g = ctx.createRadialGradient(cw * 0.5, overlayCenterY, flashR * 0.08, cw * 0.5, overlayCenterY, flashR);
+        g.addColorStop(0, `rgba(252, 244, 255, ${veilAlpha.toFixed(3)})`);
+        g.addColorStop(0.45, `rgba(182, 126, 255, ${(veilAlpha * 0.96).toFixed(3)})`);
+        g.addColorStop(1, `rgba(26, 12, 62, ${(veilAlpha * 0.94).toFixed(3)})`);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, cw, ch);
+        if (veilAlpha >= 0.98) {
+          ctx.fillStyle = 'rgba(244, 232, 255, 0.98)';
+          ctx.fillRect(0, 0, cw, ch);
+        }
+        if (veilAlpha > 0.35) {
+          ctx.fillStyle = veilAlpha > 0.85 ? '#26124d' : `rgba(255, 245, 255, ${veilAlpha.toFixed(3)})`;
+          ctx.font = `bold ${Math.max(13, Math.floor(overlayFontBase * 0.022))}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(tr.label, cw * 0.5, overlayCenterY, cw * 0.9);
+        }
+      } else {
+        const alpha = p < 0.5 ? p * 2 : (1 - p) * 2;
+        ctx.fillStyle = `rgba(5, 10, 22, ${Math.min(1, alpha)})`;
+        ctx.fillRect(0, 0, cw, ch);
+        if (alpha > 0.35) {
+          ctx.fillStyle = `rgba(225, 245, 255, ${alpha})`;
+          ctx.font = `bold ${Math.max(13, Math.floor(overlayFontBase * 0.022))}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(tr.label, cw * 0.5, overlayCenterY, cw * 0.9);
+        }
       }
     }
 
