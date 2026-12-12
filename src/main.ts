@@ -189,12 +189,6 @@ class ElDoradoGame {
     astroY: 0,
     astroFacing: 1,
     astroJetpacking: false,
-    gunFiring: false,
-    gunMode: 'vacuum',
-    gunAimAngle: 0,
-    gunEndX: 0,
-    gunEndY: 0,
-    gunHitAncient: false,
     beaconActive: false,
     beaconOnPlanet: false,
     beaconX: 0,
@@ -1154,6 +1148,21 @@ class ElDoradoGame {
     // Update Hover / Aim Micro-Telemetry (10Hz sampling + touch 1.5s auto-fade)
     this.updateMicroTelemetry(dt, updatedShoulder.x, updatedShoulder.y, snap.aimAngle, snap.touchRightActive);
 
+    // Sync strong-light context (atmosphere + Scout Beacon) before interactable checks
+    // so hidden Hollow steles only activate when illuminated by strong light
+    const beaconOnPlanet = this.beacon.active && this.beacon.planetId === def.id;
+    this.planet.syncStrongLightState(
+      this.state.loop.phase,
+      this.state.loop.elapsed,
+      this.state.loop.progress,
+      ambientHeat,
+      this.beacon.active,
+      beaconOnPlanet,
+      this.beacon.x,
+      this.beacon.y,
+      this.beacon.state
+    );
+
     // Check nearby interactables
     this.currentInteractable = this.planet.findNearestInteractable(
       this.astronaut.x,
@@ -2091,6 +2100,27 @@ class ElDoradoGame {
     this.planet.setViewportSize(vp.logicalW, vp.logicalH);
 
     const ambientHeat = this.solar.getPlanetAmbientHeat(this.planet.planetId);
+    const grid = this.planet.grid;
+    const beaconOnPlanet = this.beacon.active && this.beacon.planetId === this.planet.planetId;
+    const interpBeaconX = beaconOnPlanet
+      ? grid.wrapX(
+          this.beacon.prevX + grid.shortestDeltaX(this.beacon.prevX, this.beacon.x) * interpAlpha
+        )
+      : this.beacon.x;
+    const interpBeaconY = beaconOnPlanet
+      ? this.beacon.prevY + (this.beacon.y - this.beacon.prevY) * interpAlpha
+      : this.beacon.y;
+    this.planet.syncStrongLightState(
+      this.state.loop.phase,
+      this.state.loop.elapsed,
+      this.state.loop.progress,
+      ambientHeat,
+      this.beacon.active,
+      beaconOnPlanet,
+      interpBeaconX,
+      interpBeaconY,
+      this.beacon.state
+    );
     this.planet.updateRenderCamera(interpAlpha);
     const frame = this.planet.renderToOffscreen(
       this.state.loop.progress,
@@ -2138,11 +2168,9 @@ class ElDoradoGame {
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
     const w2s = (wx: number, wy: number) => this.planet.worldToScreen(wx, wy);
-    const grid = this.planet.grid;
     const interpAstro = this.astronaut.getInterpolatedPos(interpAlpha, grid);
     const interpShoulderX = grid.wrapX(interpAstro.x + this.astronaut.facing * 2);
     const interpShoulderY = interpAstro.y - 8;
-    const beaconOnPlanet = this.beacon.active && this.beacon.planetId === this.planet.planetId;
     this.astronaut.render(ctx, w2s, aimAngle, interpAstro.x, interpAstro.y);
     this.gun.render(ctx, w2s, interpShoulderX, interpShoulderY, aimAngle);
     if (beaconOnPlanet) {
@@ -2163,19 +2191,11 @@ class ElDoradoGame {
     lcs.astroY = interpAstro.y;
     lcs.astroFacing = this.astronaut.facing;
     lcs.astroJetpacking = this.astronaut.jetpacking;
-    lcs.gunFiring = this.gun.isFiring;
-    lcs.gunMode = this.gun.activeFireMode;
-    lcs.gunAimAngle = aimAngle;
-    lcs.gunEndX = this.gun.currentBeamEndX;
-    lcs.gunEndY = this.gun.currentBeamEndY;
-    lcs.gunHitAncient = this.gun.isBeamHittingAncient;
     lcs.beaconActive = this.beacon.active;
     lcs.beaconOnPlanet = beaconOnPlanet;
     if (beaconOnPlanet) {
-      lcs.beaconX = grid.wrapX(
-        this.beacon.prevX + grid.shortestDeltaX(this.beacon.prevX, this.beacon.x) * interpAlpha
-      );
-      lcs.beaconY = this.beacon.prevY + (this.beacon.y - this.beacon.prevY) * interpAlpha;
+      lcs.beaconX = interpBeaconX;
+      lcs.beaconY = interpBeaconY;
       lcs.beaconState = this.beacon.state;
     }
 

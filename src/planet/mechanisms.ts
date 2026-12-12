@@ -41,24 +41,49 @@ export function drawHollowStele(
   sx: number,
   sy: number,
   animTick: number,
+  revealed: boolean,
   c0: string,
   c1: string,
   body: string,
   cap: string,
   hi: string
 ): void {
-  drawRadialGlow(ctx, sx, sy - 8, 1, 14 + Math.sin(animTick * 0.11) * 2, c0, c1);
+  if (!revealed) {
+    // Camouflaged unlit rock slab blending into dark cavern wall (no glow, no runes)
+    ctx.fillStyle = '#202436';
+    ctx.fillRect(sx - 5, sy - 15, 10, 15);
+    ctx.fillStyle = '#282d42';
+    ctx.fillRect(sx - 4, sy - 17, 8, 2);
+    return;
+  }
+
+  // Phosphorescent reveal under strong Scout Beacon or direct skylight
+  drawRadialGlow(ctx, sx, sy - 8, 1, 16 + Math.sin(animTick * 0.11) * 2.5, c0, c1);
+  // Crisp 1px phosphorescent purple/cyan outline framing the stele
+  const rimColor = (animTick & 24) < 12 ? '#c49bff' : '#7ef4ff';
+  ctx.fillStyle = rimColor;
+  ctx.fillRect(sx - 4, sy - 18, 8, 1);
+  ctx.fillRect(sx - 5, sy - 17, 1, 2);
+  ctx.fillRect(sx + 4, sy - 17, 1, 2);
+  ctx.fillRect(sx - 6, sy - 15, 1, 15);
+  ctx.fillRect(sx + 5, sy - 15, 1, 15);
+
   ctx.fillStyle = body;
   ctx.fillRect(sx - 5, sy - 15, 10, 15);
   ctx.fillStyle = cap;
   ctx.fillRect(sx - 4, sy - 17, 8, 2);
-  ctx.fillStyle = (animTick & 15) < 8 ? hi : '#a97fff';
+  // Glowing ancient Hollow ring rune + cyan inner shimmer
+  ctx.fillStyle = (animTick & 15) < 8 ? hi : '#b88cff';
   ctx.fillRect(sx - 1, sy - 13, 3, 1);
   ctx.fillRect(sx - 2, sy - 12, 1, 3);
   ctx.fillRect(sx + 2, sy - 12, 1, 3);
   ctx.fillRect(sx - 1, sy - 9, 3, 1);
+  ctx.fillStyle = '#9cf8ff';
+  ctx.fillRect(sx, sy - 11, 1, 1);
   ctx.fillStyle = '#70e2ff';
   ctx.fillRect(sx - 2, sy - 6, 5, 1);
+  ctx.fillStyle = '#c49bff';
+  ctx.fillRect(sx - 1, sy - 4, 3, 1);
 }
 
 export function drawRadialGlow(

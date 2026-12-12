@@ -811,7 +811,8 @@ function renderHomeworldProps(
   // v0.35 Subterranean Hollow Singularity Tablet inside Hydro Vault (504, 217)
   const hTab = worldToScreen(504, 217);
   if (hTab.visible) {
-    drawHollowStele(ctx, Math.round(hTab.sx), Math.round(hTab.sy), animTick, 'rgba(180,140,255,.42)', 'rgba(110,80,210,0)', '#4f466e', '#8b74b8', '#dfc4ff');
+    const revealed = state.isStrongLit(504, 208);
+    drawHollowStele(ctx, Math.round(hTab.sx), Math.round(hTab.sy), animTick, revealed, 'rgba(180,140,255,.46)', 'rgba(110,80,210,0)', '#4f466e', '#8b74b8', '#dfc4ff');
   }
 }
 

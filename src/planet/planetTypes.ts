@@ -25,6 +25,14 @@ export type InteractableKind =
   | 'comet_hollow_archive'
   | 'hg_hollow_seal';
 
+export function isHiddenHollowInteractable(kind: InteractableKind): boolean {
+  return (
+    kind === 'hw_hollow_tablet' ||
+    kind === 'hg_hollow_seal' ||
+    kind === 'comet_hollow_archive'
+  );
+}
+
 export interface PlanetInteractable {
   id: string;
   kind: InteractableKind;
@@ -113,6 +121,7 @@ export interface PlanetRenderState {
   statueLinked: boolean;
   memoryPulse: number;
   animTick: number;
+  isStrongLit: (wx: number, wy: number) => boolean;
 }
 
 export interface WorldToScreenFn {

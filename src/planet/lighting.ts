@@ -1,4 +1,4 @@
-import { GunMode, LoopPhase } from '../core/types';
+import { LoopPhase } from '../core/types';
 import { ScoutBeaconState } from '../entities/scoutBeacon';
 import { CellularGrid } from './cellularGrid';
 import { Material, packABGR } from './materials';
@@ -35,12 +35,6 @@ export interface DynamicLightContext {
   astroY: number;
   astroFacing: number;
   astroJetpacking: boolean;
-  gunFiring: boolean;
-  gunMode: GunMode;
-  gunAimAngle: number;
-  gunEndX: number;
-  gunEndY: number;
-  gunHitAncient: boolean;
   beaconActive: boolean;
   beaconOnPlanet: boolean;
   beaconX: number;
@@ -80,6 +74,9 @@ const CAVE_FADE_DEPTH = 24;
 const INV_CAVE_FADE_DEPTH = 1 / CAVE_FADE_DEPTH;
 const MAX_LIGHTS = 180;
 const LAVA_CELL_SIZE = 16; // Divides 720, 560, 256, and 240 evenly -> seamless world-locked wrapX cells!
+export const BEACON_STRONG_LIGHT_RADIUS = 70;
+const BEACON_STRONG_LIGHT_RADIUS_SQ = BEACON_STRONG_LIGHT_RADIUS * BEACON_STRONG_LIGHT_RADIUS;
+const STRONG_SKYLIGHT_MAX_DARKNESS = 0.26;
 
 /**
  * Branchless O(1) opacity table for skylight occlusion.
@@ -365,9 +362,16 @@ export class PlanetLightingSystem {
   private lightBuf32: Uint32Array;
 
   private skyFloorY: Int16Array;
+  private skyFloorStamp: Int32Array;
+  private skyFloorFrameId = 0;
+  private skyFloorGrid: CellularGrid | null = null;
   private colFloor: Int16Array;
   private occRaw: Float32Array;
   private occTmp: Float32Array;
+
+  private strongBeaconActive = false;
+  private strongBeaconX = 0;
+  private strongBeaconY = 0;
 
   private readonly cutoutSprite: HTMLCanvasElement;
   private readonly glowSprites: Record<Exclude<LightTintKind, 'none'>, HTMLCanvasElement>;
@@ -388,7 +392,9 @@ export class PlanetLightingSystem {
     this.lightImageData = ctx.createImageData(offW, offH);
     this.lightBuf32 = new Uint32Array(this.lightImageData.data.buffer);
 
-    this.skyFloorY = new Int16Array(Math.max(720, initialGridWidth));
+    const skyCap = Math.max(720, initialGridWidth);
+    this.skyFloorY = new Int16Array(skyCap);
+    this.skyFloorStamp = new Int32Array(skyCap);
     const span = offW + BLUR_PAD * 2;
     this.colFloor = new Int16Array(span);
     this.occRaw = new Float32Array(span);
@@ -453,6 +459,125 @@ export class PlanetLightingSystem {
     );
   }
 
+  public setBeaconLightState(
+    beaconActive: boolean,
+    beaconOnPlanet: boolean,
+    beaconX: number,
+    beaconY: number,
+    beaconState: ScoutBeaconState
+  ): void {
+    this.strongBeaconActive = beaconActive && beaconOnPlanet && beaconState !== 'buried';
+    this.strongBeaconX = beaconX;
+    this.strongBeaconY = beaconY;
+  }
+
+  /**
+   * Zero-GC check whether world point (wx, wy) receives strong illumination:
+   * - Inside active, unburied/unmelted Scout Beacon radius (<= 70px, including flying flare) with clear line-of-sight, OR
+   * - Under direct daytime / perihelion skylight (wy <= skyFloorY[x] + 4 and strong ambient daylight).
+   * The astronaut's tight r=15 anti-softlock glow never satisfies strong illumination.
+   */
+  public isStrongLit(grid: CellularGrid, wx: number, wy: number): boolean {
+    if (this.strongBeaconActive) {
+      const dx = grid.shortestDeltaX(this.strongBeaconX, wx);
+      const dy = wy - this.strongBeaconY;
+      if (
+        dx * dx + dy * dy <= BEACON_STRONG_LIGHT_RADIUS_SQ &&
+        this.hasLineOfSight(grid, this.strongBeaconX, this.strongBeaconY, wx, wy)
+      ) {
+        return true;
+      }
+    }
+
+    if (this.atmosphere.ambientDarkness <= STRONG_SKYLIGHT_MAX_DARKNESS) {
+      const ix = grid.wrapX(Math.round(wx));
+      const floorY = this.getSkyFloorY(grid, ix);
+      if (wy <= floorY + 4) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private computeColumnSkyFloorY(grid: CellularGrid, wx: number): number {
+    const w = grid.width;
+    const h = grid.height;
+    const cells = grid.cells;
+    for (let y = 0; y < h; y++) {
+      if (OPAQUE_TABLE[cells[y * w + wx]]) {
+        if (y + 1 >= h || OPAQUE_TABLE[cells[(y + 1) * w + wx]]) {
+          return y;
+        }
+      }
+    }
+    return h;
+  }
+
+  private getSkyFloorY(grid: CellularGrid, ix: number): number {
+    if (
+      this.skyFloorGrid === grid &&
+      ix >= 0 &&
+      ix < this.skyFloorStamp.length &&
+      this.skyFloorStamp[ix] === this.skyFloorFrameId
+    ) {
+      return this.skyFloorY[ix];
+    }
+    const floorY = this.computeColumnSkyFloorY(grid, ix);
+    if (this.skyFloorGrid === grid && ix >= 0 && ix < this.skyFloorStamp.length) {
+      this.skyFloorY[ix] = floorY;
+      this.skyFloorStamp[ix] = this.skyFloorFrameId;
+    }
+    return floorY;
+  }
+
+  private hasLineOfSight(grid: CellularGrid, x0: number, y0: number, x1: number, y1: number): boolean {
+    const w = grid.width;
+    const h = grid.height;
+    const cells = grid.cells;
+
+    const ix0 = grid.wrapX(Math.round(x0));
+    const iy0 = Math.max(0, Math.min(h - 1, Math.round(y0)));
+    const dxTotal = Math.round(grid.shortestDeltaX(x0, x1));
+    const iy1 = Math.max(0, Math.min(h - 1, Math.round(y1)));
+    const dyTotal = iy1 - iy0;
+
+    const adx = Math.abs(dxTotal);
+    const ady = Math.abs(dyTotal);
+    const totalSteps = adx > ady ? adx : ady;
+    if (totalSteps <= 2) return true;
+
+    const sx = dxTotal >= 0 ? 1 : -1;
+    const sy = dyTotal >= 0 ? 1 : -1;
+    let x = ix0;
+    let y = iy0;
+    let err = adx - ady;
+    let step = 0;
+
+    // Check interior cells (skip 1px at each endpoint so wall-attached beacons don't self-occlude;
+    // all solid cavern walls and ancient gates are >= 4px thick and always block the ray).
+    while (step < totalSteps) {
+      const e2 = err << 1;
+      if (e2 > -ady) {
+        err -= ady;
+        x += sx;
+        if (x < 0) x += w;
+        else if (x >= w) x -= w;
+      }
+      if (e2 < adx) {
+        err += adx;
+        y += sy;
+      }
+      step++;
+      if (step > 1 && step < totalSteps - 1) {
+        if (y >= 0 && y < h && OPAQUE_TABLE[cells[y * w + x]]) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   /**
    * Computes skylight floor table, cave shadow field, and punches out all dynamic & scene point lights.
    */
@@ -467,31 +592,36 @@ export class PlanetLightingSystem {
   ): void {
     const w = grid.width;
     const h = grid.height;
-    const cells = grid.cells;
     const offW = this.offW;
     const offH = this.offH;
     const span = offW + BLUR_PAD * 2;
 
     if (this.skyFloorY.length < w) {
       this.skyFloorY = new Int16Array(w);
+      this.skyFloorStamp = new Int32Array(w);
     }
 
+    this.setBeaconLightState(
+      dyn.beaconActive,
+      dyn.beaconOnPlanet,
+      dyn.beaconX,
+      dyn.beaconY,
+      dyn.beaconState
+    );
+
     // 1. Scan visible columns (+ blur margin) from y=0 to first 2-cell opaque solid (prevents 1px falling sand flicker)
+    this.skyFloorFrameId++;
+    this.skyFloorGrid = grid;
+    const frameId = this.skyFloorFrameId;
     const skyFloor = this.skyFloorY;
+    const skyStamp = this.skyFloorStamp;
     const colFloor = this.colFloor;
     for (let i = 0; i < span; i++) {
       let wx = (baseCamX + i - BLUR_PAD) % w;
       if (wx < 0) wx += w;
-      let floorY = h;
-      for (let y = 0; y < h; y++) {
-        if (OPAQUE_TABLE[cells[y * w + wx]]) {
-          if (y + 1 >= h || OPAQUE_TABLE[cells[(y + 1) * w + wx]]) {
-            floorY = y;
-            break;
-          }
-        }
-      }
+      const floorY = this.computeColumnSkyFloorY(grid, wx);
       skyFloor[wx] = floorY;
+      skyStamp[wx] = frameId;
       colFloor[i] = floorY;
     }
 
@@ -710,80 +840,52 @@ export class PlanetLightingSystem {
     animTick: number,
     dyn: DynamicLightContext
   ): void {
-    // 1. Astronaut permanent close-range helmet/suit aura (prevents darkness softlocks!)
-    const astroGlowR = 29 + Math.sin(animTick * 0.08) * 1.2;
+    // 1. Astronaut tight close-range anti-softlock micro-glow (just ~1 body length for footing)
     this.pushWorldLight(
       grid,
       baseCamX,
       baseCamY,
-      dyn.astroX + dyn.astroFacing * 1.5,
-      dyn.astroY - 9,
-      astroGlowR,
-      0.92,
+      dyn.astroX + dyn.astroFacing * 1.2,
+      dyn.astroY - 8,
+      15,
+      0.68,
       'white',
-      0.16,
-      0.75
+      0.1,
+      0.68
     );
 
-    // 2. Jetpack thrust warm exhaust glow
+    // 2. Jetpack thrust warm exhaust glow (short local glow)
     if (dyn.astroJetpacking) {
-      const jetFlicker = Math.sin(animTick * 0.55) * 2.5;
+      const jetFlicker = Math.sin(animTick * 0.55) * 1.8;
       this.pushWorldLight(
         grid,
         baseCamX,
         baseCamY,
         dyn.astroX - dyn.astroFacing * 3.5,
         dyn.astroY - 2,
-        24 + jetFlicker,
-        0.78,
+        18 + jetFlicker,
+        0.58,
         'warm',
-        0.24,
-        0.85,
+        0.2,
+        0.8,
         true
       );
     }
 
-    // 3. Sampling Gun muzzle + beam hit point light
-    if (dyn.gunFiring) {
-      const isVac = dyn.gunMode === 'vacuum';
-      const dirX = Math.cos(dyn.gunAimAngle);
-      const dirY = Math.sin(dyn.gunAimAngle);
-      const shoulderX = grid.wrapX(dyn.astroX + dyn.astroFacing * 2);
-      const shoulderY = dyn.astroY - 8;
-      const nozzleX = grid.wrapX(shoulderX + dirX * 5);
-      const nozzleY = shoulderY + dirY * 5;
-      const gunTint: LightTintKind = isVac ? (dyn.gunHitAncient ? 'gold' : 'cyan') : 'warm';
-      const flicker = Math.sin(animTick * 0.7) * 1.5;
-
-      this.pushWorldLight(grid, baseCamX, baseCamY, nozzleX, nozzleY, 19 + flicker, 0.72, gunTint, 0.22, 0.8, true);
-      this.pushWorldLight(
-        grid,
-        baseCamX,
-        baseCamY,
-        dyn.gunEndX,
-        dyn.gunEndY,
-        (isVac ? 23 : 19) + flicker,
-        0.76,
-        gunTint,
-        0.24,
-        0.82,
-        true
-      );
-    }
-
-    // 4. Scout Beacon portable floodlight (large bright cyan-white circle when active & unburied)
+    // 3. Scout Beacon primary portable floodlight (full power r=70 even while flying as an abyss flare!)
     if (dyn.beaconActive && dyn.beaconOnPlanet) {
       if (dyn.beaconState === 'buried') {
         const blink = (animTick & 24) < 12;
         if (blink) {
-          this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 12, 0.4, 'red', 0.28, 0.9, true);
+          this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 10, 0.3, 'red', 0.24, 0.85, true);
         }
       } else {
-        const breath = Math.sin(animTick * 0.07) * 3;
-        const beaconR = 59 + breath;
-        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, beaconR, 1.0, 'cyan', 0.24, 0.88, true);
-        // Bright warm-white inner core
-        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 26 + breath * 0.4, 0.95, 'white', 0.16, 0.75);
+        const breath = (0.5 + 0.5 * Math.sin(animTick * 0.07)) * 2.5;
+        const beaconR = BEACON_STRONG_LIGHT_RADIUS + breath;
+        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, beaconR, 1.0, 'cyan', 0.22, 0.9, true);
+        // Clear luminous warm-white core for crisp cave visibility
+        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 36 + breath * 0.4, 1.0, 'white', 0.18, 0.78, true);
+        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 18, 0.9, 'warm', 0.1, 0.72, true);
       }
     }
 
@@ -856,22 +958,22 @@ export class PlanetLightingSystem {
       );
     }
 
-    // 8. Underground Ancient Oxygen Crystals / Vents (clear cyan-teal beacons)
+    // 8. Underground Ancient Oxygen Crystals / Vents (softly narrowed r=22 beacon)
     const vents = meta.oxygenVents;
     for (let i = 0; i < vents.length; i++) {
       const vent = vents[i];
-      const pulse = Math.sin(animTick * 0.09 + vent.x * 0.13) * 2.5;
+      const pulse = Math.sin(animTick * 0.09 + vent.x * 0.13) * 1.2;
       this.pushWorldLight(
         grid,
         baseCamX,
         baseCamY,
         vent.x,
         vent.y - 5,
-        40 + pulse,
-        0.92,
+        22 + pulse,
+        0.78,
         'cyan',
-        0.24,
-        0.85,
+        0.18,
+        0.8,
         true
       );
     }
@@ -960,23 +1062,25 @@ export class PlanetLightingSystem {
         case 'hw_hollow_tablet':
         case 'hg_hollow_seal':
         case 'comet_hollow_archive':
-          this.pushWorldLight(
-            grid,
-            baseCamX,
-            baseCamY,
-            item.x,
-            item.y - 10,
-            28 + Math.sin(animTick * 0.11) * 2,
-            0.82,
-            'violet',
-            0.24,
-            0.85,
-            true
-          );
+          // Hidden in total darkness until revealed by strong Scout Beacon or direct skylight
+          if (this.isStrongLit(grid, item.x, item.y - 9)) {
+            this.pushWorldLight(
+              grid,
+              baseCamX,
+              baseCamY,
+              item.x,
+              item.y - 9,
+              22 + Math.sin(animTick * 0.11) * 1.5,
+              0.72,
+              'violet',
+              0.22,
+              0.82,
+              true
+            );
+          }
           break;
         default:
-          // Observation steles, chronicle monolith, guide steles, tower scroll
-          this.pushWorldLight(grid, baseCamX, baseCamY, item.x, item.y - 9, 22, 0.72, 'cyan', 0.15, 0.78);
+          // Ordinary underground steles emit no large halo; rely on Scout Beacon or surface light
           break;
       }
     }
@@ -1034,25 +1138,36 @@ export class PlanetLightingSystem {
       const cx = s.x + s.w * 0.5;
       const cy = s.y + s.h * 0.5;
 
-      // Basin glow
+      // Basin glow (restrained when merely charging; clearer once activated)
       this.pushWorldLight(
         grid,
         baseCamX,
         baseCamY,
         cx,
         cy,
-        s.active ? 30 : 20,
-        0.82 * power,
+        s.active ? 26 : 16,
+        (s.active ? 0.76 : 0.55) * power,
         tint,
-        0.22 * power,
-        0.82,
+        0.2 * power,
+        0.8,
         s.active
       );
 
       // 5-bar gauge glow
       const gx = s.gaugeX ?? s.x - 5;
       const gy = (s.gaugeY ?? s.y + s.h) - 8;
-      this.pushWorldLight(grid, baseCamX, baseCamY, gx, gy, s.active ? 18 : 13, 0.68 * power, tint, 0.16 * power, 0.8);
+      this.pushWorldLight(
+        grid,
+        baseCamX,
+        baseCamY,
+        gx,
+        gy,
+        s.active ? 15 : 10,
+        (s.active ? 0.6 : 0.45) * power,
+        tint,
+        0.14 * power,
+        0.78
+      );
 
       // Conduit traveling pulse bead + activated conduit nodes
       const pts = s.conduitPoints;
@@ -1078,18 +1193,14 @@ export class PlanetLightingSystem {
       }
     }
 
-    // Ancient Gates (closed glowing energy lattice or open doorway lintel shimmer)
+    // Ancient Gates (no big halo while unactivated/closed; subtle shimmer once opened)
     const doors = meta.doors;
     for (let i = 0; i < doors.length; i++) {
       const d = doors[i];
+      if (!d.open) continue;
       const dx = d.x + d.w * 0.5;
       const dy = d.y + d.h * 0.5;
-      if (d.open) {
-        this.pushWorldLight(grid, baseCamX, baseCamY, dx, dy, 22, 0.58, 'cyan', 0.14, 0.82);
-      } else {
-        const pulse = Math.sin(animTick * 0.12 + d.x) * 2;
-        this.pushWorldLight(grid, baseCamX, baseCamY, dx, dy, 28 + pulse, 0.84, 'cyan', 0.22, 0.85, true);
-      }
+      this.pushWorldLight(grid, baseCamX, baseCamY, dx, dy, 16, 0.46, 'cyan', 0.12, 0.8);
     }
   }
 
