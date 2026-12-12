@@ -1,4 +1,5 @@
 import { LoopPhase } from '../core/types';
+import { ScoutBeaconState } from '../entities/scoutBeacon';
 import { CellularGrid, StarDot } from './cellularGrid';
 import { DynamicLightContext, PlanetLightingSystem, SkyAtmosphereState } from './lighting';
 import { Material } from './materials';
@@ -12,12 +13,14 @@ import {
 } from './mechanisms';
 import { PlanetManager } from './planetManager';
 import {
+  isHiddenHollowInteractable,
   OxygenVent,
   PixelSensorRegion,
   PlanetDefinition,
   PlanetId,
   PlanetInstanceMeta,
   PlanetInteractable,
+  PlanetRenderState,
 } from './planetTypes';
 
 export const VIEW_W = 320;
@@ -79,6 +82,7 @@ export class PlanetWorld {
   private readonly offCanvas: HTMLCanvasElement;
   private readonly offCtx: CanvasRenderingContext2D;
   private readonly lighting: PlanetLightingSystem;
+  private readonly renderState: PlanetRenderState;
   private offW = OFF_W;
   private offH = OFF_H;
   private imageData: ImageData;
@@ -97,6 +101,15 @@ export class PlanetWorld {
     this.imageData = ctx.createImageData(OFF_W, OFF_H);
     this.buf32 = new Uint32Array(this.imageData.data.buffer);
     this.lighting = new PlanetLightingSystem(OFF_W, OFF_H, this.grid.width);
+    this.renderState = {
+      loopProgress: 0,
+      loopElapsed: 0,
+      shipUnlocked: false,
+      statueLinked: false,
+      memoryPulse: 0,
+      animTick: 0,
+      isStrongLit: (wx: number, wy: number) => this.isStrongLit(wx, wy),
+    };
 
     this.stars = this.createStars(95);
     this.snapCameraTo(this.meta.spawnX, this.meta.spawnY);
@@ -267,12 +280,46 @@ export class PlanetWorld {
     };
   }
 
+  public syncStrongLightState(
+    loopPhase: LoopPhase,
+    loopElapsed: number,
+    loopProgress: number,
+    ambientHeat: number,
+    beaconActive: boolean,
+    beaconOnPlanet: boolean,
+    beaconX: number,
+    beaconY: number,
+    beaconState: ScoutBeaconState
+  ): void {
+    this.lighting.updateAtmosphere(
+      this.def.id,
+      loopPhase,
+      loopElapsed,
+      loopProgress,
+      ambientHeat
+    );
+    this.lighting.setBeaconLightState(
+      beaconActive,
+      beaconOnPlanet,
+      beaconX,
+      beaconY,
+      beaconState
+    );
+  }
+
+  public isStrongLit(wx: number, wy: number): boolean {
+    return this.lighting.isStrongLit(this.grid, wx, wy);
+  }
+
   public findNearestInteractable(px: number, py: number): PlanetInteractable | null {
     let best: PlanetInteractable | null = null;
     let bestDist2 = Infinity;
     const grid = this.grid;
 
     for (const item of this.meta.interactables) {
+      if (isHiddenHollowInteractable(item.kind) && !this.isStrongLit(item.x, item.y - 9)) {
+        continue;
+      }
       const dx = grid.shortestDeltaX(px, item.x);
       const dy = py - item.y;
       const d2 = dx * dx + dy * dy;
@@ -414,14 +461,14 @@ export class PlanetWorld {
 
     // 3. Planet-specific props (trees, steles, statues, lamps, temple glyphs)
     if (def.renderProps) {
-      def.renderProps(this.offCtx, meta, w2off, {
-        loopProgress,
-        loopElapsed,
-        shipUnlocked,
-        statueLinked,
-        memoryPulse,
-        animTick: this.animTick,
-      });
+      const rs = this.renderState;
+      rs.loopProgress = loopProgress;
+      rs.loopElapsed = loopElapsed;
+      rs.shipUnlocked = shipUnlocked;
+      rs.statueLinked = statueLinked;
+      rs.memoryPulse = memoryPulse;
+      rs.animTick = this.animTick;
+      def.renderProps(this.offCtx, meta, w2off, rs);
     }
 
     return {
@@ -520,8 +567,8 @@ export class PlanetWorld {
       const vx = Math.round(vp.sx);
       const vy = Math.round(vp.sy);
 
-      const pulseR = 14 + Math.sin(this.animTick * 0.1 + vent.x) * 2.5;
-      drawRadialGlow(ctx, vx, vy - 4, 1, pulseR, 'rgba(94, 246, 240, 0.36)', 'rgba(54, 210, 220, 0)');
+      const pulseR = 10 + Math.sin(this.animTick * 0.1 + vent.x) * 1.5;
+      drawRadialGlow(ctx, vx, vy - 4, 1, pulseR, 'rgba(94, 246, 240, 0.26)', 'rgba(54, 210, 220, 0)');
 
       // Ancient stone vent base & glowing cyan crystal cluster
       ctx.fillStyle = '#475976';

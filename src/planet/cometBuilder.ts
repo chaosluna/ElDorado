@@ -640,7 +640,8 @@ function renderCometProps(
   // 7. v0.35 Core-West Secret Vault Hollow Tidal Archive Stele (72, 204)
   const arch = worldToScreen(72, 204);
   if (arch.visible) {
-    drawHollowStele(ctx, Math.round(arch.sx), Math.round(arch.sy), animTick, 'rgba(180,140,255,.44)', 'rgba(90,140,240,0)', '#4c527a', '#858ac2', '#e2caff');
+    const revealed = state.isStrongLit(72, 195);
+    drawHollowStele(ctx, Math.round(arch.sx), Math.round(arch.sy), animTick, revealed, 'rgba(180,140,255,.48)', 'rgba(90,140,240,0)', '#4c527a', '#858ac2', '#e2caff');
   }
 }
 

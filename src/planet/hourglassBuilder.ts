@@ -772,7 +772,8 @@ function renderHourglassProps(
   // 7. v0.35 Sub-Temple Hydro Vault Hollow Gravity Seal Stele (588, 216)
   const hSeal = worldToScreen(588, 216);
   if (hSeal.visible) {
-    drawHollowStele(ctx, Math.round(hSeal.sx), Math.round(hSeal.sy), animTick, 'rgba(180,140,255,.42)', 'rgba(130,86,210,0)', '#5c4e72', '#927fb0', '#e4ccff');
+    const revealed = state.isStrongLit(588, 207);
+    drawHollowStele(ctx, Math.round(hSeal.sx), Math.round(hSeal.sy), animTick, revealed, 'rgba(180,140,255,.46)', 'rgba(130,86,210,0)', '#5c4e72', '#927fb0', '#e4ccff');
   }
 }
 
