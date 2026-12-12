@@ -1,4 +1,4 @@
-import { PlanetBody, SolarSystem } from './solarSystem';
+import { OrbitKinematicsOut, PlanetBody, SolarSystem } from './solarSystem';
 
 export interface SpaceShipInput {
   thrustX: number;
@@ -13,6 +13,18 @@ const MAX_SPARKS = 40;
 const PREDICT_STEPS = 12;
 const PREDICT_STEP_DT = 0.25;
 const PREDICT_INTERVAL_SEC = 0.05; // 20Hz trajectory recompute when cruising
+export const SOI_INNER_MULT = 1.45;
+export const SOI_OUTER_MULT = 2.6;
+export const SOI_SPEED_FULL = 22;
+export const SOI_SPEED_ZERO = 42;
+export const SOI_SYNC_THRESHOLD = 0.65;
+
+function smoothFalloff(value: number, inner: number, outer: number): number {
+  if (value <= inner) return 1;
+  if (value >= outer) return 0;
+  const t = (outer - value) / (outer - inner);
+  return t * t * (3 - 2 * t);
+}
 const TRAIL_STYLES: ReadonlyArray<[string, number, number, number]> = [
   ['rgba(94,238,255,0.18)', 1.0, 0, 0.35],
   ['rgba(94,238,255,0.36)', 1.5, 0.35, 0.7],
@@ -33,6 +45,8 @@ export class SpaceShip {
   public isThrusting = false;
   public isMatchingVelocity = false;
   public nearestPlanet: PlanetBody | null = null;
+  public soiPlanet: PlanetBody | null = null;
+  public soiWeight = 0;
 
   private autoMatchActive = false;
   // Pre-allocated thruster spark pool (zero heap allocations / splice churn)
@@ -68,12 +82,41 @@ export class SpaceShip {
 
   private readonly interpOut = { x: 0, y: 0, angle: 0 };
   private readonly tmpOrbitPos = { x: 0, y: 0 };
+  private readonly tmpOrbitAcc = { x: 0, y: 0 };
+  private readonly tmpOrbitKin: OrbitKinematicsOut = { x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0 };
 
   public clearTrail(): void {
     this.trailHead = 0;
     this.trailCount = 0;
     this.trailAccum = 0;
     this.predValid = false;
+    this.soiPlanet = null;
+    this.soiWeight = 0;
+  }
+
+  private computeSoiWeight(
+    shipX: number,
+    shipY: number,
+    shipVx: number,
+    shipVy: number,
+    bodyX: number,
+    bodyY: number,
+    bodyVx: number,
+    bodyVy: number,
+    interactRadius: number
+  ): number {
+    const outerR = interactRadius * SOI_OUTER_MULT;
+    const dx = shipX - bodyX;
+    const dy = shipY - bodyY;
+    const distSq = dx * dx + dy * dy;
+    if (distSq >= outerR * outerR) return 0;
+    const rvx = shipVx - bodyVx;
+    const rvy = shipVy - bodyVy;
+    const relSpeedSq = rvx * rvx + rvy * rvy;
+    if (relSpeedSq >= SOI_SPEED_ZERO * SOI_SPEED_ZERO) return 0;
+    const distW = smoothFalloff(Math.sqrt(distSq), interactRadius * SOI_INNER_MULT, outerR);
+    const speedW = smoothFalloff(Math.sqrt(relSpeedSq), SOI_SPEED_FULL, SOI_SPEED_ZERO);
+    return distW * speedW;
   }
 
   public getTrailCount(): number {
@@ -114,6 +157,8 @@ export class SpaceShip {
     this.oxygen = 100;
     this.isMatchingVelocity = false;
     this.autoMatchActive = false;
+    this.soiPlanet = null;
+    this.soiWeight = 0;
     this.sparkCount = 0;
     this.trailHead = 0;
     this.trailCount = 1;
@@ -229,22 +274,73 @@ export class SpaceShip {
       }
     }
 
-    // 3. Subtle central solar gravity (keeps space authentic without feeling punishing)
+    // 3. Central solar gravity blended smoothly with local planet SOI orbital centripetal acceleration
     const distSunSq = this.x * this.x + this.y * this.y;
     const distSun = Math.sqrt(distSunSq);
     const sunRadius = solar.getSunRadius(loopProgress);
     if (distSun <= sunRadius + 3) {
       return '飞船坠入恒星赫利俄斯 — 记忆紧急回溯';
     }
+    let sunAx = 0;
+    let sunAy = 0;
     if (distSun > 20) {
       const pull = Math.min(34, 240000 / (distSunSq + 3500)) + (distSun > 390 ? 65 : 0);
-      this.vx -= (this.x / distSun) * pull * dt;
-      this.vy -= (this.y / distSun) * pull * dt;
+      const invSun = 1 / distSun;
+      sunAx = -this.x * invSun * pull;
+      sunAy = -this.y * invSun * pull;
+    }
+
+    // Resolve SOI companion target: prioritize locked planet; otherwise nearest planet within outer SOI
+    let soiTarget: PlanetBody | null = lockedPlanet;
+    if (!soiTarget) {
+      let bestSoiD2 = Infinity;
+      for (let i = 0; i < solar.planets.length; i++) {
+        const p = solar.planets[i];
+        const outerR = p.interactRadius * SOI_OUTER_MULT;
+        const dx = this.x - p.x;
+        const dy = this.y - p.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < outerR * outerR && d2 < bestSoiD2) {
+          bestSoiD2 = d2;
+          soiTarget = p;
+        }
+      }
+    }
+
+    let soiWeight = 0;
+    if (soiTarget) {
+      soiWeight = this.computeSoiWeight(
+        this.x,
+        this.y,
+        this.vx,
+        this.vy,
+        soiTarget.x,
+        soiTarget.y,
+        soiTarget.vx,
+        soiTarget.vy,
+        soiTarget.interactRadius
+      );
+    }
+    this.soiWeight = soiWeight;
+    this.soiPlanet = soiWeight > 0 ? soiTarget : null;
+
+    let envAx = sunAx;
+    let envAy = sunAy;
+    if (soiTarget && soiWeight > 0) {
+      // Midpoint analytical orbital acceleration + trapezoidal position step eliminates drift on circular & elliptical orbits
+      solar.orbitAcc(soiTarget, solar.orbitTime - 0.5 * dt, this.tmpOrbitAcc);
+      const oneMinus = 1 - soiWeight;
+      envAx = oneMinus * sunAx + soiWeight * this.tmpOrbitAcc.x;
+      envAy = oneMinus * sunAy + soiWeight * this.tmpOrbitAcc.y;
     }
 
     // Pure Newtonian integration (NO artificial air drag!)
-    this.x += this.vx * dt;
-    this.y += this.vy * dt;
+    const prevVx = this.vx;
+    const prevVy = this.vy;
+    this.vx += envAx * dt;
+    this.vy += envAy * dt;
+    this.x += (prevVx + this.vx) * 0.5 * dt;
+    this.y += (prevVy + this.vy) * 0.5 * dt;
 
     // Record up to 16 orbital breadcrumb trail points in ring buffer (zero GC!)
     this.trailAccum += dt;
@@ -386,22 +482,45 @@ export class SpaceShip {
         let bestDistSq = Infinity;
         const interactRSq = lockedPlanet.interactRadius * lockedPlanet.interactRadius;
         const tmpPos = this.tmpOrbitPos;
+        const tmpKin = this.tmpOrbitKin;
         const hs = PREDICT_STEP_DT * 0.5;
         this.predX[0] = px;
         this.predY[0] = py;
 
         for (let step = 1; step <= PREDICT_STEPS; step++) {
           for (let sub = 0; sub < 2; sub++) {
+            const simT = orbitT + ((step - 1) * 2 + sub + 0.5) * hs;
+            let sunAx = 0;
+            let sunAy = 0;
             const dSunSq = px * px + py * py;
             if (dSunSq > 400) {
               const dSun = Math.sqrt(dSunSq);
               const invSun = 1 / dSun;
               const pull = Math.min(34, 240000 / (dSunSq + 3500)) + (dSun > 390 ? 65 : 0);
-              pvx -= px * invSun * pull * hs;
-              pvy -= py * invSun * pull * hs;
+              sunAx = -px * invSun * pull;
+              sunAy = -py * invSun * pull;
             }
-            px += pvx * hs;
-            py += pvy * hs;
+            solar.orbitKinematics(lockedPlanet, simT, tmpKin);
+            const soiW = this.computeSoiWeight(
+              px,
+              py,
+              pvx,
+              pvy,
+              tmpKin.x,
+              tmpKin.y,
+              tmpKin.vx,
+              tmpKin.vy,
+              lockedPlanet.interactRadius
+            );
+            const oneMinus = 1 - soiW;
+            const envAx = oneMinus * sunAx + soiW * tmpKin.ax;
+            const envAy = oneMinus * sunAy + soiW * tmpKin.ay;
+            const oldVx = pvx;
+            const oldVy = pvy;
+            pvx += envAx * hs;
+            pvy += envAy * hs;
+            px += (oldVx + pvx) * 0.5 * hs;
+            py += (oldVy + pvy) * 0.5 * hs;
           }
           this.predX[step] = px;
           this.predY[step] = py;

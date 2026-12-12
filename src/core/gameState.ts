@@ -7,6 +7,8 @@ export interface SupernovaState {
   progress: number; // 0..1
   duration: number;
   reason: string;
+  originMode: 'PLANET' | 'SPACE';
+  resetDone: boolean;
 }
 
 export interface EndingState {
@@ -62,11 +64,21 @@ export class GameStateMachine {
 
   public triggerSupernova(reason = '恒星超新星爆发 — 记忆回溯至篝火营地'): void {
     if (this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
+    const originMode: 'PLANET' | 'SPACE' =
+      this.mode === 'SPACE' ||
+      (this.mode === 'TRANSITION' &&
+        this.transition !== null &&
+        ((this.transition.swapped && this.transition.to === 'SPACE') ||
+          (!this.transition.swapped && this.transition.from === 'SPACE')))
+        ? 'SPACE'
+        : 'PLANET';
     this.transition = null;
     this.supernova = {
       progress: 0,
       duration: 2.6,
       reason,
+      originMode,
+      resetDone: false,
     };
     this.mode = 'SUPERNOVA';
   }
@@ -126,6 +138,11 @@ export class GameStateMachine {
 
     if (this.mode === 'SUPERNOVA' && this.supernova) {
       this.supernova.progress += dt / this.supernova.duration;
+      // Reset world only after whiteout veil is 100% opaque (0.68..0.80 plateau), before fade-out reveal
+      if (!this.supernova.resetDone && this.supernova.progress >= 0.74) {
+        this.supernova.resetDone = true;
+        this.performLoopReset();
+      }
       if (this.supernova.progress >= 1) {
         this.completeLoopReset();
       }
@@ -153,10 +170,7 @@ export class GameStateMachine {
     }
   }
 
-  public completeLoopReset(): void {
-    this.supernova = null;
-    this.transition = null;
-    this.mode = 'PLANET';
+  private performLoopReset(): void {
     this.log.incrementLoop();
     // Once the launch code is recorded or ship was unlocked, subsequent loops allow direct boarding!
     this.shipUnlocked = this.log.launchCodeKnown || this.log.shipUnlocked;
@@ -165,6 +179,16 @@ export class GameStateMachine {
     }
     this.loop.reset(this.log.hasLinkedStatue);
     this.onWorldReset();
+  }
+
+  public completeLoopReset(): void {
+    const alreadyReset = this.supernova?.resetDone === true;
+    this.supernova = null;
+    this.transition = null;
+    this.mode = 'PLANET';
+    if (!alreadyReset) {
+      this.performLoopReset();
+    }
   }
 
   public hardResetAll(): void {

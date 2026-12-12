@@ -19,7 +19,7 @@ import {
   PlanetExploreBadgeMap,
   SolarSystem,
 } from './space/solarSystem';
-import { SpaceShip } from './space/spaceShip';
+import { SOI_SYNC_THRESHOLD, SpaceShip } from './space/spaceShip';
 import { EndgameConsoleModal } from './ui/endgameConsoleModal';
 import { EndingOverlayUI } from './ui/endingOverlay';
 import { HudBeaconState, HudUI, HudUpdateData, MicroTelemetryUIState } from './ui/hud';
@@ -120,6 +120,8 @@ class ElDoradoGame {
   private lastSpaceTelLockedId: PlanetBody['id'] | null | undefined = undefined;
   private lastSpaceTelMatching: boolean | null = null;
   private lastSpaceTelTouch: boolean | null = null;
+  private lastSpaceTelSoiSync: boolean | null = null;
+  private lastSpaceTelSoiId: PlanetBody['id'] | null = null;
   private lastEndingClass = false;
   private lastSpaceBodyClass = false;
   private readonly interactLabelsOut: {
@@ -666,9 +668,17 @@ class ElDoradoGame {
     this.beaconTelemetry = null;
     this.remoteSyncAccum = 0;
     this.ship.clearTrail();
+    this.ship.syncPrev();
+    this.prevSpaceCamX = this.spaceCamX;
+    this.prevSpaceCamY = this.spaceCamY;
     this.clearMicroTelemetry();
     this.solar.reset();
     this.lockedPlanetId = null;
+    this.cachedSpaceTelemetry = null;
+    this.lastSpaceTelLockedId = undefined;
+    this.lastSpaceTelMatching = null;
+    this.lastSpaceTelSoiSync = null;
+    this.lastSpaceTelSoiId = null;
     this.activeOxygenVent = null;
     this.lastVentId = null;
     this.lowO2WarnCooldown = 0;
@@ -983,6 +993,9 @@ class ElDoradoGame {
     if (deathReason) {
       this.hud.clearOxygenWarningToast();
       this.resetInputAndTouches();
+      this.planet.capturePrevCamera();
+      this.planet.syncRenderCameraToCurrent();
+      this.astronaut.syncPrev();
       this.state.triggerSupernova(deathReason);
       return;
     }
@@ -1233,6 +1246,10 @@ class ElDoradoGame {
     if (hazard) {
       this.hud.clearOxygenWarningToast();
       this.resetInputAndTouches();
+      this.ship.syncPrev();
+      this.solar.syncPrev();
+      this.prevSpaceCamX = this.spaceCamX;
+      this.prevSpaceCamY = this.spaceCamY;
       this.state.triggerSupernova(hazard);
       return;
     }
@@ -1862,22 +1879,42 @@ class ElDoradoGame {
     }
   }
 
+  private shouldRenderSpace(): boolean {
+    if (this.state.mode === 'SPACE') return true;
+    if (this.state.mode === 'TRANSITION' && this.state.transition) {
+      return (
+        (this.state.transition.swapped && this.state.transition.to === 'SPACE') ||
+        (!this.state.transition.swapped && this.state.transition.from === 'SPACE')
+      );
+    }
+    if (this.state.mode === 'SUPERNOVA' && this.state.supernova) {
+      return !this.state.supernova.resetDone && this.state.supernova.originMode === 'SPACE';
+    }
+    return false;
+  }
+
   private getSpaceTelemetry(): string | null {
     if (this.state.mode !== 'SPACE') {
       this.cachedSpaceTelemetry = null;
       this.lastSpaceTelLockedId = undefined;
       this.lastSpaceTelMatching = null;
       this.lastSpaceTelTouch = null;
+      this.lastSpaceTelSoiSync = null;
+      this.lastSpaceTelSoiId = null;
       return null;
     }
     const matching = this.ship.isMatchingVelocity;
     const isTouch = this.input.isTouchDevice;
+    const soiSync = this.ship.soiWeight >= SOI_SYNC_THRESHOLD && this.ship.soiPlanet !== null;
+    const soiPlanetId = soiSync && this.ship.soiPlanet ? this.ship.soiPlanet.id : null;
     // Throttle numeric velocity/distance to 10Hz (every 6 ticks), or refresh immediately on target/mode change
     if (
       this.cachedSpaceTelemetry !== null &&
       this.lockedPlanetId === this.lastSpaceTelLockedId &&
       matching === this.lastSpaceTelMatching &&
       isTouch === this.lastSpaceTelTouch &&
+      soiSync === this.lastSpaceTelSoiSync &&
+      soiPlanetId === this.lastSpaceTelSoiId &&
       this.uiTick % 6 !== 0
     ) {
       return this.cachedSpaceTelemetry;
@@ -1885,12 +1922,24 @@ class ElDoradoGame {
     this.lastSpaceTelLockedId = this.lockedPlanetId;
     this.lastSpaceTelMatching = matching;
     this.lastSpaceTelTouch = isTouch;
+    this.lastSpaceTelSoiSync = soiSync;
+    this.lastSpaceTelSoiId = soiPlanetId;
     const locked = this.solar.getPlanetById(this.lockedPlanetId);
     if (locked) {
       const dist = Math.round(Math.hypot(locked.x - this.ship.x, locked.y - this.ship.y));
       const relV = Math.hypot(this.ship.vx - locked.vx, this.ship.vy - locked.vy).toFixed(1);
-      const matchTag = matching ? ' · 匹配速度中' : '';
-      this.cachedSpaceTelemetry = `◎ 锁定：${locked.shortName} | 距离 ${dist}m | 相对速度 ${relV} m/s${matchTag}`;
+      const statusTag = matching
+        ? ' · 匹配速度中'
+        : soiSync && soiPlanetId === locked.id
+          ? ' · 伴飞同步'
+          : '';
+      this.cachedSpaceTelemetry = `◎ 锁定：${locked.shortName} | 距离 ${dist}m | 相对速度 ${relV} m/s${statusTag}`;
+      return this.cachedSpaceTelemetry;
+    }
+    if (soiSync && this.ship.soiPlanet) {
+      const sp = this.ship.soiPlanet;
+      const relV = Math.hypot(this.ship.vx - sp.vx, this.ship.vy - sp.vy).toFixed(1);
+      this.cachedSpaceTelemetry = `◎ 伴飞同步：${sp.shortName} | 相对速度 ${relV} m/s`;
       return this.cachedSpaceTelemetry;
     }
     const absV = Math.hypot(this.ship.vx, this.ship.vy).toFixed(1);
@@ -1907,9 +1956,10 @@ class ElDoradoGame {
     }
 
     const inSpace = this.state.mode === 'SPACE';
-    if (inSpace !== this.lastSpaceBodyClass) {
-      this.lastSpaceBodyClass = inSpace;
-      document.body.classList.toggle('space-mode', inSpace);
+    const renderSpace = this.shouldRenderSpace();
+    if (renderSpace !== this.lastSpaceBodyClass) {
+      this.lastSpaceBodyClass = renderSpace;
+      document.body.classList.toggle('space-mode', renderSpace);
     }
 
     const labels = this.getInteractLabels();
@@ -2003,12 +2053,7 @@ class ElDoradoGame {
       return;
     }
 
-    const renderSpace =
-      this.state.mode === 'SPACE' ||
-      (this.state.mode === 'TRANSITION' &&
-        this.state.transition &&
-        ((this.state.transition.swapped && this.state.transition.to === 'SPACE') ||
-          (!this.state.transition.swapped && this.state.transition.from === 'SPACE')));
+    const renderSpace = this.shouldRenderSpace();
 
     if (renderSpace) {
       this.renderSpaceView(ctx, cw, ch, alpha);
@@ -2050,34 +2095,53 @@ class ElDoradoGame {
     }
 
     // Supernova Shockwave & Memory Rewind Overlay
+    // 0.00..0.68: shockwave over frozen origin scene + whiteout ramps to alpha = 1.0
+    // 0.68..0.80: 100% opaque cover while world resets cleanly to Homeworld camp at p >= 0.74
+    // 0.80..1.00: smooth fade-out revealing the freshly reset camp (zero pre-cover camp flash!)
     if (this.state.mode === 'SUPERNOVA' && this.state.supernova) {
-      const p = this.state.supernova.progress;
-      const maxR = Math.hypot(cw, ch) * 0.85;
-      const r = Math.min(maxR, p * maxR * 1.45);
+      const sn = this.state.supernova;
+      const p = Math.max(0, Math.min(1, sn.progress));
 
-      const grad = ctx.createRadialGradient(
-        cw * 0.5,
-        overlayCenterY,
-        r * 0.1,
-        cw * 0.5,
-        overlayCenterY,
-        Math.max(1, r)
-      );
-      grad.addColorStop(0, `rgba(235, 252, 255, ${Math.min(1, p * 1.6)})`);
-      grad.addColorStop(0.55, `rgba(110, 200, 255, ${Math.min(0.95, p * 1.4)})`);
-      grad.addColorStop(1, 'rgba(30, 60, 140, 0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, cw, ch);
+      if (!sn.resetDone) {
+        const shockP = Math.min(1, p / 0.68);
+        const maxR = Math.hypot(cw, ch) * 0.85;
+        const r = Math.min(maxR, (0.04 + shockP * 1.45) * maxR);
 
-      if (p > 0.45) {
-        const fadeWhite = Math.min(1, (p - 0.45) / 0.4);
-        ctx.fillStyle = `rgba(240, 250, 255, ${fadeWhite})`;
+        const grad = ctx.createRadialGradient(
+          cw * 0.5,
+          overlayCenterY,
+          r * 0.1,
+          cw * 0.5,
+          overlayCenterY,
+          Math.max(1, r)
+        );
+        grad.addColorStop(0, `rgba(235, 252, 255, ${Math.min(1, shockP * 1.6)})`);
+        grad.addColorStop(0.55, `rgba(110, 200, 255, ${Math.min(0.95, shockP * 1.4)})`);
+        grad.addColorStop(1, 'rgba(30, 60, 140, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, cw, ch);
+      }
+
+      let veilAlpha = 0;
+      if (p <= 0.68) {
+        if (p > 0.32) {
+          veilAlpha = Math.min(1, (p - 0.32) / 0.36);
+        }
+      } else if (p <= 0.8) {
+        veilAlpha = 1;
+      } else {
+        const outT = (p - 0.8) / 0.2;
+        veilAlpha = 1 - outT * outT * (3 - 2 * outT);
+      }
+
+      if (veilAlpha > 0.001) {
+        ctx.fillStyle = `rgba(240, 250, 255, ${veilAlpha.toFixed(3)})`;
         ctx.fillRect(0, 0, cw, ch);
 
-        ctx.fillStyle = `rgba(14, 24, 48, ${fadeWhite})`;
+        ctx.fillStyle = `rgba(14, 24, 48, ${veilAlpha.toFixed(3)})`;
         ctx.font = `bold ${Math.max(14, Math.floor(overlayFontBase * 0.024))}px sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText(this.state.supernova.reason, cw * 0.5, overlayCenterY, cw * 0.9);
+        ctx.fillText(sn.reason, cw * 0.5, overlayCenterY, cw * 0.9);
       }
     }
   }

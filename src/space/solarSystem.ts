@@ -133,7 +133,18 @@ export interface OrbitStatePoint {
   y: number;
   vx: number;
   vy: number;
+  ax: number;
+  ay: number;
   angle: number;
+}
+
+export interface OrbitKinematicsOut {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  ax: number;
+  ay: number;
 }
 
 export interface CometThermalArc {
@@ -160,11 +171,13 @@ export interface PlanetBody {
   colorAccent: string;
   landable: boolean;
   scanClue?: ClueId;
-  // Live computed position & orbital velocity
+  // Live computed position, orbital velocity & analytical orbital acceleration
   x: number;
   y: number;
   vx: number;
   vy: number;
+  ax: number;
+  ay: number;
   angle: number;
 }
 
@@ -253,6 +266,8 @@ export class SolarSystem {
         y: 0,
         vx: 0,
         vy: 0,
+        ax: 0,
+        ay: 0,
         angle: 0.7,
       },
       {
@@ -274,6 +289,8 @@ export class SolarSystem {
         y: 0,
         vx: 0,
         vy: 0,
+        ax: 0,
+        ay: 0,
         angle: -0.65,
       },
       {
@@ -296,6 +313,8 @@ export class SolarSystem {
         y: 0,
         vx: 0,
         vy: 0,
+        ax: 0,
+        ay: 0,
         angle: 2.3,
       },
       {
@@ -318,6 +337,8 @@ export class SolarSystem {
         y: 0,
         vx: 0,
         vy: 0,
+        ax: 0,
+        ay: 0,
         angle: 0.409,
       },
     ];
@@ -617,6 +638,55 @@ export class SolarSystem {
     out.y = ex * st + ey * ct;
   }
 
+  /**
+   * Computes exact analytical orbital acceleration (d²r/dt² = -ω² · r) for any circular or
+   * tilted-ellipse body at `timeSec` with zero heap allocations.
+   */
+  public orbitAcc(p: PlanetBody, timeSec: number, out: { x: number; y: number }): void {
+    const a = p.initialAngle + p.angularSpeed * timeSec;
+    const ex = Math.cos(a) * p.orbitRx;
+    const ey = Math.sin(a) * p.orbitRy;
+    const negW2 = -(p.angularSpeed * p.angularSpeed);
+    if (p.orbitTilt === 0) {
+      out.x = ex * negW2;
+      out.y = ey * negW2;
+    } else {
+      const ct = Math.cos(p.orbitTilt);
+      const st = Math.sin(p.orbitTilt);
+      out.x = (ex * ct - ey * st) * negW2;
+      out.y = (ex * st + ey * ct) * negW2;
+    }
+  }
+
+  /**
+   * Computes exact analytical position, velocity, and acceleration at `timeSec` into a pre-allocated buffer.
+   */
+  public orbitKinematics(p: PlanetBody, timeSec: number, out: OrbitKinematicsOut): void {
+    const a = p.initialAngle + p.angularSpeed * timeSec;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const ex = ca * p.orbitRx;
+    const ey = sa * p.orbitRy;
+    const dex = -sa * p.orbitRx * p.angularSpeed;
+    const dey = ca * p.orbitRy * p.angularSpeed;
+    const negW2 = -(p.angularSpeed * p.angularSpeed);
+    if (p.orbitTilt === 0) {
+      out.x = ex;
+      out.y = ey;
+      out.vx = dex;
+      out.vy = dey;
+    } else {
+      const ct = Math.cos(p.orbitTilt);
+      const st = Math.sin(p.orbitTilt);
+      out.x = ex * ct - ey * st;
+      out.y = ex * st + ey * ct;
+      out.vx = dex * ct - dey * st;
+      out.vy = dex * st + dey * ct;
+    }
+    out.ax = out.x * negW2;
+    out.ay = out.y * negW2;
+  }
+
   public getHomeworld(): PlanetBody {
     return this.planets[1];
   }
@@ -675,11 +745,16 @@ export class SolarSystem {
     const dey = ca * p.orbitRy * p.angularSpeed;
     const ct = Math.cos(p.orbitTilt);
     const st = Math.sin(p.orbitTilt);
+    const x = ex * ct - ey * st;
+    const y = ex * st + ey * ct;
+    const negW2 = -(p.angularSpeed * p.angularSpeed);
     return {
-      x: ex * ct - ey * st,
-      y: ex * st + ey * ct,
+      x,
+      y,
       vx: dex * ct - dey * st,
       vy: dex * st + dey * ct,
+      ax: x * negW2,
+      ay: y * negW2,
       angle: a,
     };
   }
@@ -820,6 +895,9 @@ export class SolarSystem {
         p.vx = dex * ct - dey * st;
         p.vy = dex * st + dey * ct;
       }
+      const negW2 = -(p.angularSpeed * p.angularSpeed);
+      p.ax = p.x * negW2;
+      p.ay = p.y * negW2;
       p.angle = a;
     }
   }
