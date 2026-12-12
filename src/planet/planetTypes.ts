@@ -23,7 +23,10 @@ export type InteractableKind =
   | 'comet_exit_switch'
   | 'hw_hollow_tablet'
   | 'comet_hollow_archive'
-  | 'hg_hollow_seal';
+  | 'hg_hollow_seal'
+  | 'hw_sunwell_stele'
+  | 'hg_light_stele'
+  | 'comet_light_stele';
 
 export function isHiddenHollowInteractable(kind: InteractableKind): boolean {
   return (
@@ -52,7 +55,7 @@ export interface OxygenVent {
   canDoze?: boolean;
 }
 
-export type SensorMediumKind = 'sand' | 'water' | 'steam';
+export type SensorMediumKind = 'sand' | 'water' | 'steam' | 'light';
 
 export interface PixelSensorRegion {
   id: string;
@@ -61,10 +64,16 @@ export interface PixelSensorRegion {
   w: number;
   h: number;
   targetMaterials: Material[];
+  /** Optional explicit sensor mode; defaults to material detection ('sand' | 'water' | 'steam') */
+  sensorKind?: 'material' | 'light';
   threshold: number;
   releaseThreshold: number;
   /** Optional dwell hold buffer (seconds) keeping active state stable after count dips below releaseThreshold */
   holdSeconds?: number;
+  /** Optional smooth charge duration (seconds) for light sensors (default 0.5s) */
+  chargeSeconds?: number;
+  /** Optional smooth discharge duration (seconds) for light sensors (default 0.7s) */
+  dischargeSeconds?: number;
   latch?: boolean;
   label?: string;
   /** Optional polyline connecting sensor to its driven door/lamp for visual feedback */

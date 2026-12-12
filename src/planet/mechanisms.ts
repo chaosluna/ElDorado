@@ -103,13 +103,24 @@ export function drawRadialGlow(
 }
 
 export function getSensorKind(sensor: PixelSensorRegion): SensorMediumKind {
+  if (sensor.sensorKind === 'light') return 'light';
   if (sensor.targetMaterials.includes(Material.STEAM)) return 'steam';
   if (sensor.targetMaterials.includes(Material.WATER)) return 'water';
   return 'sand';
 }
 
+const EVAL_SENSOR_MAP = new Map<string, PixelSensorRegion>();
+const EVAL_EVENTS: MechanismEvents = {
+  sensorProgressed: [],
+  sensorActivated: [],
+  doorsToggled: [],
+};
+// Pre-allocated flat conduit segment buffer [x0, y0, x1, y1, ...] -> zero per-frame heap allocs
+const MAX_CONDUIT_SEGS = 24;
+const CONDUIT_SEG_BUF = new Float32Array(MAX_CONDUIT_SEGS * 4);
+
 /**
- * Evaluates all PixelSensorRegions (including hysteresis & transient-medium hold buffers) and updates linked GridDoors.
+ * Evaluates all PixelSensorRegions (material + optical LightSensors with smooth hysteresis) and updates linked GridDoors.
  * Designed to run every 6 ticks (10Hz, dtSec = 0.1) during live play or immediately after time-slice injection.
  */
 export function evaluateMechanisms(
@@ -117,96 +128,133 @@ export function evaluateMechanisms(
   sensors: PixelSensorRegion[],
   doors: GridDoor[],
   emitEvents = true,
-  dtSec = 0.1
+  dtSec = 0.1,
+  isStrongLit?: (wx: number, wy: number) => boolean
 ): MechanismEvents {
-  const events: MechanismEvents = {
-    sensorProgressed: [],
-    sensorActivated: [],
-    doorsToggled: [],
-  };
+  EVAL_EVENTS.sensorProgressed.length = 0;
+  EVAL_EVENTS.sensorActivated.length = 0;
+  EVAL_EVENTS.doorsToggled.length = 0;
+  EVAL_SENSOR_MAP.clear();
 
-  const sensorById = new Map<string, PixelSensorRegion>();
+  for (let si = 0; si < sensors.length; si++) {
+    const s = sensors[si];
+    EVAL_SENSOR_MAP.set(s.id, s);
 
-  for (const s of sensors) {
-    sensorById.set(s.id, s);
+    const prevActive = s.active;
+    const kind = getSensorKind(s);
 
-    // Count matching material pixels inside sensor rectangle
-    let count = 0;
-    const x0 = s.x;
-    const y0 = Math.max(0, s.y);
-    const y1 = Math.min(grid.height, s.y + s.h);
-    const targets = s.targetMaterials;
-    const tLen = targets.length;
+    if (kind === 'light') {
+      if (s.latch && prevActive) {
+        s.ratio = 1;
+        s.count = s.threshold;
+      } else {
+        const cx = s.x + s.w * 0.5;
+        const cy = s.y + s.h * 0.5;
+        const lit = isStrongLit ? isStrongLit(cx, cy) : false;
+        const chargeSec = Math.max(0.1, s.chargeSeconds ?? 0.5);
+        const dischargeSec = Math.max(0.1, s.dischargeSeconds ?? 0.7);
+        const nextRatio = lit
+          ? Math.min(1, s.ratio + dtSec / chargeSec)
+          : Math.max(0, s.ratio - dtSec / dischargeSec);
+        s.ratio = nextRatio;
+        s.count = Math.round(nextRatio * s.threshold);
+        if (!prevActive && s.count >= s.threshold) {
+          s.active = true;
+        } else if (prevActive && !s.latch && s.count < s.releaseThreshold) {
+          s.active = false;
+        }
+      }
+    } else {
+      // Count matching material pixels inside sensor rectangle
+      let count = 0;
+      const x0 = s.x;
+      const y0 = Math.max(0, s.y);
+      const y1 = Math.min(grid.height, s.y + s.h);
+      const targets = s.targetMaterials;
+      const tLen = targets.length;
 
-    for (let y = y0; y < y1; y++) {
-      for (let x = x0; x < x0 + s.w; x++) {
-        const m = grid.get(x, y);
-        if (tLen === 1) {
-          if (m === targets[0]) count++;
-        } else {
-          for (let ti = 0; ti < tLen; ti++) {
-            if (m === targets[ti]) {
-              count++;
-              break;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x0 + s.w; x++) {
+          const m = grid.get(x, y);
+          if (tLen === 1) {
+            if (m === targets[0]) count++;
+          } else {
+            for (let ti = 0; ti < tLen; ti++) {
+              if (m === targets[ti]) {
+                count++;
+                break;
+              }
             }
           }
         }
       }
-    }
 
-    s.count = count;
-    const prevActive = s.active;
-    const kind = getSensorKind(s);
-    const holdMax = s.holdSeconds ?? 0;
+      s.count = count;
+      const holdMax = s.holdSeconds ?? 0;
 
-    if (s.latch && prevActive) {
-      s.ratio = 1;
-      s.holdTimer = 0;
-    } else {
-      const rawRatio = Math.min(1, count / Math.max(1, s.threshold));
-      if (!prevActive && count >= s.threshold) {
-        s.active = true;
-        s.holdTimer = holdMax;
-      } else if (prevActive && !s.latch) {
-        if (count >= s.releaseThreshold) {
+      if (s.latch && prevActive) {
+        s.ratio = 1;
+        s.holdTimer = 0;
+      } else {
+        const rawRatio = Math.min(1, count / Math.max(1, s.threshold));
+        if (!prevActive && count >= s.threshold) {
+          s.active = true;
           s.holdTimer = holdMax;
-        } else if ((s.holdTimer ?? 0) > 0) {
-          s.holdTimer = Math.max(0, (s.holdTimer ?? 0) - dtSec);
-          if (s.holdTimer <= 0) {
+        } else if (prevActive && !s.latch) {
+          if (count >= s.releaseThreshold) {
+            s.holdTimer = holdMax;
+          } else if ((s.holdTimer ?? 0) > 0) {
+            s.holdTimer = Math.max(0, (s.holdTimer ?? 0) - dtSec);
+            if (s.holdTimer <= 0) {
+              s.active = false;
+            }
+          } else {
             s.active = false;
           }
-        } else {
-          s.active = false;
         }
-      }
-      if (s.active && holdMax > 0 && (s.holdTimer ?? 0) > 0 && count < s.threshold) {
-        s.ratio = Math.max(rawRatio, Math.min(1, (s.holdTimer ?? 0) / holdMax));
-      } else {
-        s.ratio = s.active ? Math.max(rawRatio, 1) : rawRatio;
+        if (s.active && holdMax > 0 && (s.holdTimer ?? 0) > 0 && count < s.threshold) {
+          s.ratio = Math.max(rawRatio, Math.min(1, (s.holdTimer ?? 0) / holdMax));
+        } else {
+          s.ratio = s.active ? Math.max(rawRatio, 1) : rawRatio;
+        }
       }
     }
 
     const bucket = Math.floor(s.ratio * 5);
     if (emitEvents) {
       if (bucket > s.lastStepBucket && bucket < 5) {
-        events.sensorProgressed.push({ sensor: s, ratio: s.ratio, kind });
+        EVAL_EVENTS.sensorProgressed.push({ sensor: s, ratio: s.ratio, kind });
       }
       if (!prevActive && s.active) {
-        events.sensorActivated.push({ sensor: s, kind });
+        EVAL_EVENTS.sensorActivated.push({ sensor: s, kind });
       }
     }
     s.lastStepBucket = bucket;
   }
 
-  for (const door of doors) {
+  for (let di = 0; di < doors.length; di++) {
+    const door = doors[di];
     if (door.manualOnly) continue;
 
     let shouldOpen = Boolean(door.initialOpen);
-    if (door.sensorIds.length > 0) {
+    const ids = door.sensorIds;
+    if (ids.length > 0) {
       if (door.logic === 'AND') {
-        shouldOpen = door.sensorIds.every((id) => sensorById.get(id)?.active === true);
+        shouldOpen = true;
+        for (let k = 0; k < ids.length; k++) {
+          if (EVAL_SENSOR_MAP.get(ids[k])?.active !== true) {
+            shouldOpen = false;
+            break;
+          }
+        }
       } else {
-        shouldOpen = door.sensorIds.some((id) => sensorById.get(id)?.active === true);
+        shouldOpen = false;
+        for (let k = 0; k < ids.length; k++) {
+          if (EVAL_SENSOR_MAP.get(ids[k])?.active === true) {
+            shouldOpen = true;
+            break;
+          }
+        }
       }
     }
 
@@ -214,12 +262,12 @@ export function evaluateMechanisms(
       door.open = shouldOpen;
       applyDoorToGrid(grid, door);
       if (emitEvents) {
-        events.doorsToggled.push({ door, open: shouldOpen });
+        EVAL_EVENTS.doorsToggled.push({ door, open: shouldOpen });
       }
     }
   }
 
-  return events;
+  return EVAL_EVENTS;
 }
 
 /**
@@ -273,19 +321,21 @@ export function renderMechanisms(
   const canvasH = ctx.canvas.height;
 
   // 1. Conduit traces & 5-bar energy meters for each PixelSensorRegion
-  for (const s of sensors) {
+  for (let si = 0; si < sensors.length; si++) {
+    const s = sensors[si];
     const kind = getSensorKind(s);
     const isWater = kind === 'water';
     const isSteam = kind === 'steam';
+    const isLight = kind === 'light';
 
     // Draw ancient energy conduit polyline from sensor to target door/lamp
     if (s.conduitPoints && s.conduitPoints.length >= 2) {
       // Project each segment around its circular midpoint so segments straddling the
       // planet's antipode never wrap backwards across the entire viewport.
-      const visibleSegments: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+      let visSegCount = 0;
       const maxDirectSpan = worldWidth && worldWidth > 0 ? worldWidth * 0.5 : Infinity;
 
-      for (let i = 0; i < s.conduitPoints.length - 1; i++) {
+      for (let i = 0; i < s.conduitPoints.length - 1 && visSegCount < MAX_CONDUIT_SEGS; i++) {
         const p0 = s.conduitPoints[i];
         const p1 = s.conduitPoints[i + 1];
         const dx = shortestWrapDeltaX(p0.x, p1.x, worldWidth);
@@ -305,40 +355,52 @@ export function renderMechanisms(
         ) {
           continue;
         }
-        visibleSegments.push({ x0, y0, x1, y1 });
+        const base = visSegCount * 4;
+        CONDUIT_SEG_BUF[base] = x0;
+        CONDUIT_SEG_BUF[base + 1] = y0;
+        CONDUIT_SEG_BUF[base + 2] = x1;
+        CONDUIT_SEG_BUF[base + 3] = y1;
+        visSegCount++;
       }
 
-      if (visibleSegments.length > 0) {
+      if (visSegCount > 0) {
         ctx.save();
         const pulse = 0.5 + 0.5 * Math.sin(animTick * 0.14);
-        const baseColor = isWater
+        const baseColor = isLight
           ? s.active
-            ? `rgba(74, 214, 255, ${(0.8 + pulse * 0.2).toFixed(2)})`
+            ? `rgba(255, 240, 170, ${(0.84 + pulse * 0.16).toFixed(2)})`
             : s.ratio > 0.05
-              ? `rgba(56, 178, 245, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
-              : `rgba(58, 126, 186, ${(0.34 + pulse * 0.2).toFixed(2)})`
-          : isSteam
+              ? `rgba(255, 204, 96, ${(0.5 + s.ratio * 0.44).toFixed(2)})`
+              : `rgba(196, 146, 68, ${(0.38 + pulse * 0.18).toFixed(2)})`
+          : isWater
             ? s.active
-              ? `rgba(232, 246, 255, ${(0.82 + pulse * 0.18).toFixed(2)})`
+              ? `rgba(74, 214, 255, ${(0.8 + pulse * 0.2).toFixed(2)})`
               : s.ratio > 0.05
-                ? `rgba(196, 224, 246, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
-                : `rgba(146, 170, 198, ${(0.34 + pulse * 0.2).toFixed(2)})`
-            : s.active
-              ? `rgba(110, 248, 255, ${(0.78 + pulse * 0.22).toFixed(2)})`
-              : s.ratio > 0.05
-                ? `rgba(245, 200, 96, ${(0.45 + s.ratio * 0.45).toFixed(2)})`
-                : `rgba(128, 96, 184, ${(0.32 + pulse * 0.2).toFixed(2)})`;
+                ? `rgba(56, 178, 245, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
+                : `rgba(58, 126, 186, ${(0.34 + pulse * 0.2).toFixed(2)})`
+            : isSteam
+              ? s.active
+                ? `rgba(232, 246, 255, ${(0.82 + pulse * 0.18).toFixed(2)})`
+                : s.ratio > 0.05
+                  ? `rgba(196, 224, 246, ${(0.48 + s.ratio * 0.44).toFixed(2)})`
+                  : `rgba(146, 170, 198, ${(0.34 + pulse * 0.2).toFixed(2)})`
+              : s.active
+                ? `rgba(110, 248, 255, ${(0.78 + pulse * 0.22).toFixed(2)})`
+                : s.ratio > 0.05
+                  ? `rgba(245, 200, 96, ${(0.45 + s.ratio * 0.45).toFixed(2)})`
+                  : `rgba(128, 96, 184, ${(0.32 + pulse * 0.2).toFixed(2)})`;
 
         ctx.strokeStyle = baseColor;
         ctx.lineWidth = 1;
         ctx.beginPath();
         let prevX = NaN;
         let prevY = NaN;
-        for (const seg of visibleSegments) {
-          const sx0 = Math.round(seg.x0) + 0.5;
-          const sy0 = Math.round(seg.y0) + 0.5;
-          const sx1 = Math.round(seg.x1) + 0.5;
-          const sy1 = Math.round(seg.y1) + 0.5;
+        for (let k = 0; k < visSegCount; k++) {
+          const base = k * 4;
+          const sx0 = Math.round(CONDUIT_SEG_BUF[base]) + 0.5;
+          const sy0 = Math.round(CONDUIT_SEG_BUF[base + 1]) + 0.5;
+          const sx1 = Math.round(CONDUIT_SEG_BUF[base + 2]) + 0.5;
+          const sy1 = Math.round(CONDUIT_SEG_BUF[base + 3]) + 0.5;
           if (sx0 !== prevX || sy0 !== prevY) {
             ctx.moveTo(sx0, sy0);
           }
@@ -362,17 +424,21 @@ export function renderMechanisms(
           const by = p0.y + (p1.y - p0.y) * segT;
           const bp = worldToScreen(bx, by);
           if (bp.visible) {
-            ctx.fillStyle = isWater
+            ctx.fillStyle = isLight
               ? s.active
-                ? '#9cf0ff'
-                : '#4ec6ff'
-              : isSteam
+                ? '#fffbe2'
+                : '#ffd66e'
+              : isWater
                 ? s.active
-                  ? '#ffffff'
-                  : '#d8ecff'
-                : s.active
-                  ? '#c8ffff'
-                  : '#ffe394';
+                  ? '#9cf0ff'
+                  : '#4ec6ff'
+                : isSteam
+                  ? s.active
+                    ? '#ffffff'
+                    : '#d8ecff'
+                  : s.active
+                    ? '#c8ffff'
+                    : '#ffe394';
             ctx.fillRect(Math.round(bp.sx) - 1, Math.round(bp.sy) - 1, 2, 2);
           }
         }
@@ -380,49 +446,114 @@ export function renderMechanisms(
       }
     }
 
-    // Draw sensor basin corner rune markers so players immediately recognize sand vs water vs steam dishes
+    // Draw sensor basin corner rune markers (or starlight-gold diamond optical prism eye for light sensors)
     const basinMid = worldToScreen(s.x + s.w * 0.5, s.y + s.h * 0.5);
     if (basinMid.visible) {
       const rx = Math.round(basinMid.sx - s.w * 0.5);
       const ry = Math.round(basinMid.sy - s.h * 0.5);
       const rw = s.w;
       const rh = s.h;
-      const trimColor = isWater
-        ? s.active
-          ? '#6ee8ff'
+      if (isLight) {
+        const cx = Math.round(basinMid.sx);
+        const cy = Math.round(basinMid.sy);
+        const blink = (animTick & 15) < 8;
+        // Starlight-amber corner brackets
+        ctx.fillStyle = s.active
+          ? '#fff3bd'
           : s.ratio > 0.08
-            ? '#3cb8ff'
-            : 'rgba(66, 174, 236, 0.72)'
-        : isSteam
-          ? s.active
-            ? '#f0faff'
-            : s.ratio > 0.08
-              ? '#cfe6fa'
-              : 'rgba(196, 222, 242, 0.65)'
-          : s.active
-            ? '#7efcff'
-            : s.ratio > 0.08
-              ? '#ffd86b'
-              : 'rgba(130, 178, 226, 0.55)';
-      ctx.fillStyle = trimColor;
-      // Basin top rim corners
-      ctx.fillRect(rx - 1, ry - 1, 3, 1);
-      ctx.fillRect(rx + rw - 2, ry - 1, 3, 1);
-      // Basin bottom corners
-      ctx.fillRect(rx - 1, ry + rh, 3, 1);
-      ctx.fillRect(rx + rw - 2, ry + rh, 3, 1);
+            ? '#ffd366'
+            : 'rgba(226, 174, 82, 0.72)';
+        ctx.fillRect(rx - 1, ry - 1, 2, 1);
+        ctx.fillRect(rx - 1, ry - 1, 1, 2);
+        ctx.fillRect(rx + rw - 1, ry - 1, 2, 1);
+        ctx.fillRect(rx + rw, ry - 1, 1, 2);
+        ctx.fillRect(rx - 1, ry + rh, 2, 1);
+        ctx.fillRect(rx - 1, ry + rh - 1, 1, 2);
+        ctx.fillRect(rx + rw - 1, ry + rh, 2, 1);
+        ctx.fillRect(rx + rw, ry + rh - 1, 1, 2);
 
-      if (isWater) {
-        // Dedicated cyan-blue hydro energy groove along basin bottom rim
-        ctx.fillStyle = s.active ? 'rgba(92, 232, 255, 0.85)' : 'rgba(54, 172, 240, 0.5)';
-        ctx.fillRect(rx + 2, ry + rh, Math.max(2, rw - 4), 1);
-      } else if (isSteam) {
-        // Dedicated mist-white dashed vapor intake frame for overhead steam pressure chambers
-        ctx.strokeStyle = s.active ? 'rgba(235, 248, 255, 0.78)' : 'rgba(186, 214, 236, 0.44)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([2, 2]);
-        ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(2, rw - 1), Math.max(2, rh - 1));
-        ctx.setLineDash([]);
+        // Dark ancient bronze diamond bezel
+        ctx.fillStyle = '#2d2438';
+        ctx.fillRect(cx - 1, cy - 4, 3, 9);
+        ctx.fillRect(cx - 3, cy - 2, 7, 5);
+        ctx.fillRect(cx - 4, cy - 1, 9, 3);
+
+        // Starlight-gold outer prism rim
+        ctx.fillStyle = s.active
+          ? blink
+            ? '#fff7cc'
+            : '#ffd45e'
+          : s.ratio > 0.08
+            ? '#ffc954'
+            : '#b88842';
+        ctx.fillRect(cx, cy - 4, 1, 1);
+        ctx.fillRect(cx - 1, cy - 3, 3, 1);
+        ctx.fillRect(cx - 2, cy - 2, 5, 1);
+        ctx.fillRect(cx - 3, cy - 1, 7, 3);
+        ctx.fillRect(cx - 2, cy + 2, 5, 1);
+        ctx.fillRect(cx - 1, cy + 3, 3, 1);
+        ctx.fillRect(cx, cy + 4, 1, 1);
+
+        // Inner photosensitive diamond core
+        ctx.fillStyle = s.active
+          ? '#ffffff'
+          : s.ratio > 0.08
+            ? '#ffea9c'
+            : '#5c462e';
+        ctx.fillRect(cx, cy - 2, 1, 5);
+        ctx.fillRect(cx - 1, cy - 1, 3, 3);
+        ctx.fillRect(cx - 2, cy, 5, 1);
+
+        // Warm-white starlight iris glint (always readable even in dim caves)
+        ctx.fillStyle = s.active ? '#fffde6' : s.ratio > 0.08 ? '#ffffff' : '#f5d280';
+        ctx.fillRect(cx, cy, 1, 1);
+
+        // Active 4-point starlight flare tips
+        if (s.active) {
+          ctx.fillStyle = blink ? '#fffbe0' : '#ffdb78';
+          ctx.fillRect(cx, cy - 6, 1, 2);
+          ctx.fillRect(cx, cy + 5, 1, 2);
+          ctx.fillRect(cx - 6, cy, 2, 1);
+          ctx.fillRect(cx + 5, cy, 2, 1);
+        }
+      } else {
+        const trimColor = isWater
+          ? s.active
+            ? '#6ee8ff'
+            : s.ratio > 0.08
+              ? '#3cb8ff'
+              : 'rgba(66, 174, 236, 0.72)'
+          : isSteam
+            ? s.active
+              ? '#f0faff'
+              : s.ratio > 0.08
+                ? '#cfe6fa'
+                : 'rgba(196, 222, 242, 0.65)'
+            : s.active
+              ? '#7efcff'
+              : s.ratio > 0.08
+                ? '#ffd86b'
+                : 'rgba(130, 178, 226, 0.55)';
+        ctx.fillStyle = trimColor;
+        // Basin top rim corners
+        ctx.fillRect(rx - 1, ry - 1, 3, 1);
+        ctx.fillRect(rx + rw - 2, ry - 1, 3, 1);
+        // Basin bottom corners
+        ctx.fillRect(rx - 1, ry + rh, 3, 1);
+        ctx.fillRect(rx + rw - 2, ry + rh, 3, 1);
+
+        if (isWater) {
+          // Dedicated cyan-blue hydro energy groove along basin bottom rim
+          ctx.fillStyle = s.active ? 'rgba(92, 232, 255, 0.85)' : 'rgba(54, 172, 240, 0.5)';
+          ctx.fillRect(rx + 2, ry + rh, Math.max(2, rw - 4), 1);
+        } else if (isSteam) {
+          // Dedicated mist-white dashed vapor intake frame for overhead steam pressure chambers
+          ctx.strokeStyle = s.active ? 'rgba(235, 248, 255, 0.78)' : 'rgba(186, 214, 236, 0.44)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 2]);
+          ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(2, rw - 1), Math.max(2, rh - 1));
+          ctx.setLineDash([]);
+        }
       }
     }
 
@@ -434,14 +565,22 @@ export function renderMechanisms(
       const gx = Math.round(gp.sx);
       const gy = Math.round(gp.sy);
       // Stone housing
-      ctx.fillStyle = isWater ? '#183048' : isSteam ? '#2c384a' : '#24304a';
+      ctx.fillStyle = isLight ? '#2e2436' : isWater ? '#183048' : isSteam ? '#2c384a' : '#24304a';
       ctx.fillRect(gx - 1, gy - 16, 4, 16);
 
       const litBars = s.active ? 5 : Math.min(4, Math.floor(s.ratio * 5));
       for (let b = 0; b < 5; b++) {
         const by = gy - 3 - b * 3;
         if (b < litBars) {
-          if (isWater) {
+          if (isLight) {
+            ctx.fillStyle = s.active
+              ? (animTick & 15) < 8
+                ? '#fff7cc'
+                : '#ffd35c'
+              : b >= 3
+                ? '#ffe48a'
+                : '#e6a63e';
+          } else if (isWater) {
             ctx.fillStyle = s.active
               ? (animTick & 15) < 8
                 ? '#8ef2ff'
@@ -467,31 +606,50 @@ export function renderMechanisms(
                 : '#5ee6e6';
           }
         } else {
-          ctx.fillStyle = '#3b4a69';
+          ctx.fillStyle = isLight ? '#4a3d52' : '#3b4a69';
         }
         ctx.fillRect(gx, by, 2, 2);
       }
     }
   }
 
-  // 2. Door frame runes & open-door subtle cyan portal shimmer
-  for (const d of doors) {
+  // 2. Door frame runes & open-door subtle portal shimmer
+  for (let di = 0; di < doors.length; di++) {
+    const d = doors[di];
     const topPos = worldToScreen(d.x + d.w * 0.5, d.y);
     const botPos = worldToScreen(d.x + d.w * 0.5, d.y + d.h);
     if (!topPos.visible && !botPos.visible) continue;
+
+    let isLightDoor = false;
+    for (let k = 0; k < d.sensorIds.length; k++) {
+      const sid = d.sensorIds[k];
+      for (let si = 0; si < sensors.length; si++) {
+        if (sensors[si].id === sid && sensors[si].sensorKind === 'light') {
+          isLightDoor = true;
+          break;
+        }
+      }
+      if (isLightDoor) break;
+    }
 
     const tx = Math.round(topPos.sx);
     const ty = Math.round(topPos.sy);
     const by = Math.round(botPos.sy);
 
     if (d.open) {
-      // Subtle cyan lintel & threshold glow indicating an open ancient gate
-      ctx.fillStyle = 'rgba(104, 244, 255, 0.72)';
+      // Subtle lintel & threshold glow indicating an open ancient gate
+      ctx.fillStyle = isLightDoor ? 'rgba(255, 224, 128, 0.8)' : 'rgba(104, 244, 255, 0.72)';
       ctx.fillRect(tx - 2, ty - 1, 5, 1);
       ctx.fillRect(tx - 2, by, 5, 1);
     } else {
       // Sealed door keystone emblem
-      const pulse = (animTick & 24) < 12 ? '#9cfcff' : '#4ecbd9';
+      const pulse = isLightDoor
+        ? (animTick & 24) < 12
+          ? '#ffe89c'
+          : '#d99e42'
+        : (animTick & 24) < 12
+          ? '#9cfcff'
+          : '#4ecbd9';
       ctx.fillStyle = pulse;
       ctx.fillRect(tx - 2, ty - 2, 5, 2);
       ctx.fillRect(tx - 1, Math.round((ty + by) * 0.5) - 2, 3, 4);

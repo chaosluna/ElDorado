@@ -1100,6 +1100,20 @@ class ElDoradoGame {
       }
     }
 
+    // Sync strong-light state before 10Hz mechanism evaluation so LightSensors see live beacon & skylight
+    const beaconOnPlanetPre = this.beacon.active && this.beacon.planetId === def.id;
+    this.planet.syncStrongLightState(
+      this.state.loop.phase,
+      this.state.loop.elapsed,
+      this.state.loop.progress,
+      ambientHeat,
+      this.beacon.active,
+      beaconOnPlanetPre,
+      this.beacon.x,
+      this.beacon.y,
+      this.beacon.state
+    );
+
     const mechEvents = this.planet.update(
       this.state.loop.phase === 'ACTIVE',
       this.state.loop.elapsed,
@@ -1132,6 +1146,12 @@ class ElDoradoGame {
           this.hud.showToast('✦ 寒核汽压皿稳压达标！');
         } else if (s.id === 'hg_hydro_sensor') {
           this.hud.showToast('✦ 沙下水感皿蓄水达标！沙下秘室光门已开启！');
+        } else if (s.id === 'hw_sunwell_light') {
+          this.hud.showToast('✦ 日晷光敏晶皿充能满格！地下日晷密室光门已开启！');
+        } else if (s.id === 'hg_light_sensor') {
+          this.hud.showToast('✦ 避沙光敏晶皿充能满格！流沙光鉴密室光门已开启！');
+        } else if (s.id === 'comet_light_sensor') {
+          this.hud.showToast('✦ 寒棱光敏晶皿充能满格！北裂隙寒棱光室光门已开启！');
         }
       }
       for (const d of mechEvents.doorsToggled) {
@@ -1628,6 +1648,27 @@ class ElDoradoGame {
           text: '【碎空星伏笔 II 已入库】先民在此封存了外环重力测绘：“碎空星深层遗迹存在局部反重力奇点场，令行者与砂石倒悬于穹顶；控制台早已为它预留第四枚圆环符文（●）。”',
         });
         break;
+
+      case 'hw_sunwell_stele':
+        this.hud.showDialogue({
+          speaker: '日晷密室 · 星光刻铭碑',
+          text: '“白昼拨去天窗金沙可引恒星直射，入夜则唯借探测信标强光替日开闸。若密室光门闭合，向门楣水晶窗内侧抛射信标即可重开。”——附注：地热腔东壁薄冰后方沉睡着一尊磷光残碑，唯有强光照射方显真容！',
+        });
+        break;
+
+      case 'hg_light_stele':
+        this.hud.showDialogue({
+          speaker: '流沙光鉴密室 · 先民光棱刻铭',
+          text: '“流沙可埋明灯，唯高悬洞顶或筑堤护灯方保光门长明；若身陷室内，将信标抛向门楣水晶窗即可自内解封。”——脚下水晶地窗正俯瞰下殿东壁后的隐秘水感密室，早窗融冰蓄水即可探寻碎空引力碑文！',
+        });
+        break;
+
+      case 'comet_light_stele':
+        this.hud.showDialogue({
+          speaker: '寒棱光室 · 漂流星光刻铭',
+          text: '“高抛明灯粘壁，或乘近星点融水令信标沿水道漂过石墩，皆可唤醒东壁寒棱光眼。室内脚下水晶地窗直通光眼，抛灯落窗即可自内开门。”——附注：地核西侧安全台薄冰门后藏有双联水汽密室与碎空档案。',
+        });
+        break;
     }
   }
 
@@ -1756,6 +1797,9 @@ class ElDoradoGame {
       case 'hw_hollow_tablet': desktop = '扫描 碎空奇点残碑'; touch = '扫描'; break;
       case 'comet_hollow_archive': desktop = '扫描 碎空潮汐档案碑'; touch = '扫描'; break;
       case 'hg_hollow_seal': desktop = '扫描 碎空引力碑文'; touch = '扫描'; break;
+      case 'hw_sunwell_stele': desktop = '阅读 星光刻铭碑'; touch = '阅读'; break;
+      case 'hg_light_stele': desktop = '阅读 先民光棱刻铭'; touch = '阅读'; break;
+      case 'comet_light_stele': desktop = '阅读 漂流星光刻铭'; touch = '阅读'; break;
     }
     return this.setInteractLabels(desktop, secondary, touch, touchDoze);
   }

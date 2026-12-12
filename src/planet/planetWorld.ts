@@ -41,6 +41,7 @@ export type TelemetryTone =
   | 'sensor'
   | 'sensor-water'
   | 'sensor-steam'
+  | 'sensor-light'
   | 'sand'
   | 'water'
   | 'steam'
@@ -361,6 +362,13 @@ export class PlanetWorld {
     if (sensor) {
       const displayCount = Math.min(sensor.count, sensor.threshold);
       const kind = getSensorKind(sensor);
+      if (kind === 'light') {
+        const pct = Math.round(sensor.ratio * 100);
+        return {
+          text: `${sensor.label ?? '光敏晶皿'} · ${pct}%${sensor.active ? ' ✓ 已激活' : ' · 需信标强光/直射日光'}`,
+          tone: 'sensor-light',
+        };
+      }
       if (kind === 'water') {
         return {
           text: `${sensor.label ?? '水感皿'} · ${displayCount} / ${sensor.threshold}${sensor.active ? ' ✓ 蓄水达标' : ''}`,
@@ -403,9 +411,16 @@ export class PlanetWorld {
       this.manager.syncActiveElapsed(loopElapsed);
     }
 
-    // Evaluate PixelSensorRegions & GridDoors at 10Hz (every 6 ticks)
+    // Evaluate PixelSensorRegions (material + optical LightSensors) & GridDoors at 10Hz (every 6 ticks)
     if (meta.sensors.length > 0 && this.animTick % 6 === 0) {
-      return evaluateMechanisms(grid, meta.sensors, meta.doors, true);
+      return evaluateMechanisms(
+        grid,
+        meta.sensors,
+        meta.doors,
+        true,
+        0.1,
+        this.renderState.isStrongLit
+      );
     }
     return null;
   }

@@ -479,6 +479,7 @@ body.space-mode #game-canvas {
 .micro-telemetry-pill.tone-sensor, .micro-telemetry-pill.tone-gate { border-color: rgba(110, 245, 255, 0.78); color: #bdfcff; }
 .micro-telemetry-pill.tone-sensor-water { border-color: rgba(66, 198, 255, 0.85); color: #aeeeff; background: rgba(7, 26, 46, 0.9); }
 .micro-telemetry-pill.tone-sensor-steam, .micro-telemetry-pill.tone-steam { border-color: rgba(220, 242, 255, 0.85); color: #f0f9ff; background: rgba(22, 34, 48, 0.9); }
+.micro-telemetry-pill.tone-sensor-light { border-color: rgba(255, 214, 108, 0.9); color: #fff3c4; background: rgba(42, 30, 12, 0.92); }
 .micro-telemetry-pill.tone-sand { border-color: rgba(245, 196, 98, 0.65); color: #ffe8b0; }
 .micro-telemetry-pill.tone-lava { border-color: rgba(255, 110, 76, 0.78); color: #ffc6b8; background: rgba(42, 14, 14, 0.88); }
 

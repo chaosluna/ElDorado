@@ -129,6 +129,32 @@ function createHourglassMeta(): PlanetInstanceMeta {
       active: false,
       lastStepBucket: 0,
     },
+    {
+      id: 'hg_light_sensor',
+      x: 485,
+      y: 132,
+      w: 9,
+      h: 9,
+      targetMaterials: [],
+      sensorKind: 'light',
+      threshold: 100,
+      releaseThreshold: 35,
+      chargeSeconds: 0.5,
+      dischargeSeconds: 0.7,
+      latch: false,
+      label: '避沙光敏晶皿',
+      conduitPoints: [
+        { x: 494, y: 136 },
+        { x: 498, y: 136 },
+        { x: 498, y: 138 },
+      ],
+      gaugeX: 481,
+      gaugeY: 147,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
   ];
 
   const doors: GridDoor[] = [
@@ -161,6 +187,17 @@ function createHourglassMeta(): PlanetInstanceMeta {
       w: 4,
       h: 24,
       sensorIds: ['hg_hydro_sensor'],
+      logic: 'AND',
+      initialOpen: false,
+      open: false,
+    },
+    {
+      id: 'hg_light_gate',
+      x: 496,
+      y: 138,
+      w: 4,
+      h: 20,
+      sensorIds: ['hg_light_sensor'],
       logic: 'AND',
       initialOpen: false,
       open: false,
@@ -215,6 +252,14 @@ function createHourglassMeta(): PlanetInstanceMeta {
       y: 216,
       radius: 24,
       title: '沙下秘室 · 碎空引力碑文',
+    },
+    {
+      id: 'hg_light_stele',
+      kind: 'hg_light_stele',
+      x: 538,
+      y: 158,
+      radius: 22,
+      title: '流沙光鉴密室 · 先民光棱刻铭',
     },
   ];
 
@@ -434,6 +479,18 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
     fillRect(grid, x, floorY - 28, 1, 4, Material.RUIN_STONE);
   }
 
+  // 8.5 Mid-Hall East Sand-Curtain Light-Sensor Chamber (x = 459..559, y = 130..163)
+  // Fits strictly between shortcut gallery underside (y<=129) and Sub-Temple Hydro Vault roof (y>=160).
+  // Secondary sand drip at x=477 buries low-placed beacons; stick beacon high on ceiling/wall or build a sand berm!
+  fillRect(grid, 496, 130, 64, 34, Material.RUIN_STONE); // Protective indestructible shell
+  fillRect(grid, 500, 133, 55, 25, Material.EMPTY); // Inner Light Chamber (25px headroom >= 20px, floor y=158)
+  fillRect(grid, 496, 138, 4, 20, Material.EMPTY); // hg_light_gate doorway (20px tall >= 20px)
+  fillRect(grid, 496, 133, 4, 5, Material.GLASS); // Anti-softlock crystal transom (beacon inside shines through!)
+  fillRect(grid, 523, 158, 8, 6, Material.GLASS); // Floor viewport peering into hidden Hydro Vault water pocket below!
+  // Mid Hall East approach shelf (y=158..161: 29px headroom above, 22px headroom below!) & stepping stone
+  fillRect(grid, 468, 158, 28, 4, Material.RUIN_STONE);
+  fillRect(grid, 459, 171, 8, 2, Material.RUIN_STONE);
+
   // Giant golden sand dune burying the Reverse Funnel Tower at t = 0s (drains open in Late Window!)
   for (let x = 532; x <= 658; x++) {
     const dist = Math.abs(x - 595) / 63;
@@ -580,6 +637,14 @@ export function injectHourglassTimeSlice(
     }
   }
 
+  // 3.5 Secondary sand-drip cone on Mid Hall East light-sensor approach tray (x=469..485, y=150..157)
+  if (clampedTarget > 4) {
+    const dripBudget = Math.min(72, Math.floor(deltaSec * 6));
+    if (dripBudget > 0) {
+      depositRegionSand(469, 485, 150, 157, dripBudget, 477);
+    }
+  }
+
   // 4. Reverse Funnel Tower Surface Dune Drainage (drains cleanly from t = 80s..115s, wide open in Late Window!)
   if (clampedTarget >= 80) {
     const drain = Math.max(0, Math.min(1, (clampedTarget - 80) / 35));
@@ -641,6 +706,14 @@ function updateHourglassDynamic(
       grid.set(sx, fy, Material.SAND);
     } else if (grid.get(fx, fy + 1) === Material.EMPTY) {
       grid.set(fx, fy + 1, Material.SAND);
+    }
+  }
+
+  // Secondary sand-drip over Mid Hall East light-sensor approach shelf (buries careless low-placed beacons!)
+  if (animTick % 7 === 0) {
+    const dx = ((animTick >> 3) % 3) - 1;
+    if (grid.get(477 + dx, 129) === Material.EMPTY) {
+      grid.set(477 + dx, 129, Material.SAND);
     }
   }
 
@@ -774,6 +847,25 @@ function renderHourglassProps(
   if (hSeal.visible) {
     const revealed = state.isStrongLit(588, 207);
     drawHollowStele(ctx, Math.round(hSeal.sx), Math.round(hSeal.sy), animTick, revealed, 'rgba(180,140,255,.46)', 'rgba(130,86,210,0)', '#5c4e72', '#927fb0', '#e4ccff');
+  }
+
+  // 8. Mid Hall East Sand-Curtain Light Chamber Ancient Prism Stele (538, 158)
+  const lStele = worldToScreen(538, 158);
+  if (lStele.visible) {
+    const lx = Math.round(lStele.sx);
+    const ly = Math.round(lStele.sy);
+    drawRadialGlow(ctx, lx, ly - 9, 1, 14 + Math.sin(animTick * 0.1) * 2, 'rgba(255, 216, 112, 0.34)', 'rgba(245, 168, 60, 0)');
+    ctx.fillStyle = '#5c4e68';
+    ctx.fillRect(lx - 5, ly - 15, 10, 15);
+    ctx.fillStyle = '#927ea6';
+    ctx.fillRect(lx - 4, ly - 17, 8, 2);
+    const glint = (animTick & 15) < 8 ? '#fff6c8' : '#ffd25c';
+    ctx.fillStyle = glint;
+    ctx.fillRect(lx, ly - 13, 1, 5);
+    ctx.fillRect(lx - 2, ly - 11, 5, 1);
+    ctx.fillStyle = '#7efcff';
+    ctx.fillRect(lx - 2, ly - 6, 5, 1);
+    ctx.fillRect(lx - 1, ly - 4, 3, 1);
   }
 }
 
