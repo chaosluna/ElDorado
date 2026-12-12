@@ -1,4 +1,5 @@
 import { CellularGrid, PlanetRenderTheme } from '../planet/cellularGrid';
+import type { SkyAtmosphereState } from '../planet/lighting';
 import { isSolidForActor, Material, packABGR } from '../planet/materials';
 import { getSensorKind } from '../planet/mechanisms';
 import { PlanetId, PlanetInstanceMeta, WorldToScreenFn } from '../planet/planetTypes';
@@ -196,7 +197,8 @@ export class ScoutBeacon {
     grid: CellularGrid,
     theme: PlanetRenderTheme,
     tick: number,
-    progress: number
+    progress: number,
+    atmosphere?: SkyAtmosphereState
   ): void {
     grid.renderViewport(
       buf32,
@@ -207,7 +209,8 @@ export class ScoutBeacon {
       tick,
       progress,
       NO_STARS,
-      theme
+      theme,
+      atmosphere
     );
     const m = 24 * BEACON_VIEW_W + 32;
     const b = (tick & 15) < 8;

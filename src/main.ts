@@ -7,6 +7,7 @@ import { Astronaut } from './entities/astronaut';
 import { SamplingGun } from './entities/samplingGun';
 import { BeaconTelemetrySummary, ScoutBeacon } from './entities/scoutBeacon';
 import { InputManager } from './input/inputManager';
+import { DynamicLightContext } from './planet/lighting';
 import { OxygenVent, PlanetId, PlanetInteractable } from './planet/planetTypes';
 import { PlanetWorld, VIEW_H, VIEW_W } from './planet/planetWorld';
 import { EndingScene } from './space/endingScene';
@@ -117,6 +118,30 @@ class ElDoradoGame {
   private uiTick = 0;
   private cachedSpaceTelemetry: string | null = null;
   private cachedSpaceTelemetryKey = '';
+  private readonly lightCtxState: DynamicLightContext = {
+    loopPhase: 'PRELUDE',
+    loopElapsed: 0,
+    loopProgress: 0,
+    ambientHeat: 0,
+    shipUnlocked: false,
+    statueLinked: false,
+    memoryPulse: 0,
+    astroX: 0,
+    astroY: 0,
+    astroFacing: 1,
+    astroJetpacking: false,
+    gunFiring: false,
+    gunMode: 'vacuum',
+    gunAimAngle: 0,
+    gunEndX: 0,
+    gunEndY: 0,
+    gunHitAncient: false,
+    beaconActive: false,
+    beaconOnPlanet: false,
+    beaconX: 0,
+    beaconY: 0,
+    beaconState: 'flying',
+  };
 
   constructor() {
     const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -1639,7 +1664,8 @@ class ElDoradoGame {
       this.planet.grid,
       this.planet.def.theme,
       this.planet.animTick,
-      this.state.loop.progress
+      this.state.loop.progress,
+      this.planet.atmosphere
     );
     peri.flush();
   }
@@ -1942,13 +1968,16 @@ class ElDoradoGame {
     const vp = this.computePlanetViewport(cw, ch);
     this.planet.setViewportSize(vp.logicalW, vp.logicalH);
 
+    const ambientHeat = this.solar.getPlanetAmbientHeat(this.planet.planetId);
     this.planet.updateRenderCamera(interpAlpha);
     const frame = this.planet.renderToOffscreen(
       this.state.loop.progress,
       this.state.loop.elapsed,
       this.state.shipUnlocked,
       this.log.hasLinkedStatue,
-      this.state.memoryPulseTimer
+      this.state.memoryPulseTimer,
+      this.state.loop.phase,
+      ambientHeat
     );
 
     ctx.fillStyle = '#050811';
@@ -1983,17 +2012,60 @@ class ElDoradoGame {
     );
 
     // Draw dynamic entities in the exact same continuous sub-pixel camera space (zero background/entity desync!)
+    ctx.save();
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
     const w2s = (wx: number, wy: number) => this.planet.worldToScreen(wx, wy);
-    const interpAstro = this.astronaut.getInterpolatedPos(interpAlpha, this.planet.grid);
-    const interpShoulderX = this.planet.grid.wrapX(interpAstro.x + this.astronaut.facing * 2);
+    const grid = this.planet.grid;
+    const interpAstro = this.astronaut.getInterpolatedPos(interpAlpha, grid);
+    const interpShoulderX = grid.wrapX(interpAstro.x + this.astronaut.facing * 2);
     const interpShoulderY = interpAstro.y - 8;
+    const beaconOnPlanet = this.beacon.active && this.beacon.planetId === this.planet.planetId;
     this.astronaut.render(ctx, w2s, aimAngle, interpAstro.x, interpAstro.y);
     this.gun.render(ctx, w2s, interpShoulderX, interpShoulderY, aimAngle);
-    if (this.beacon.active && this.beacon.planetId === this.planet.planetId) {
-      this.beacon.render(ctx, w2s, this.planet.animTick, interpAlpha, this.planet.grid);
+    if (beaconOnPlanet) {
+      this.beacon.render(ctx, w2s, this.planet.animTick, interpAlpha, grid);
     }
+    ctx.restore();
+
+    // Composite dynamic day/night + cave shadow occlusion + point lights strictly inside the clipped planet viewport
+    const lcs = this.lightCtxState;
+    lcs.loopPhase = this.state.loop.phase;
+    lcs.loopElapsed = this.state.loop.elapsed;
+    lcs.loopProgress = this.state.loop.progress;
+    lcs.ambientHeat = ambientHeat;
+    lcs.shipUnlocked = this.state.shipUnlocked;
+    lcs.statueLinked = this.log.hasLinkedStatue;
+    lcs.memoryPulse = this.state.memoryPulseTimer;
+    lcs.astroX = interpAstro.x;
+    lcs.astroY = interpAstro.y;
+    lcs.astroFacing = this.astronaut.facing;
+    lcs.astroJetpacking = this.astronaut.jetpacking;
+    lcs.gunFiring = this.gun.isFiring;
+    lcs.gunMode = this.gun.activeFireMode;
+    lcs.gunAimAngle = aimAngle;
+    lcs.gunEndX = this.gun.currentBeamEndX;
+    lcs.gunEndY = this.gun.currentBeamEndY;
+    lcs.gunHitAncient = this.gun.isBeamHittingAncient;
+    lcs.beaconActive = this.beacon.active;
+    lcs.beaconOnPlanet = beaconOnPlanet;
+    if (beaconOnPlanet) {
+      lcs.beaconX = grid.wrapX(
+        this.beacon.prevX + grid.shortestDeltaX(this.beacon.prevX, this.beacon.x) * interpAlpha
+      );
+      lcs.beaconY = this.beacon.prevY + (this.beacon.y - this.beacon.prevY) * interpAlpha;
+      lcs.beaconState = this.beacon.state;
+    }
+
+    this.planet.renderLightingToViewport(
+      ctx,
+      offsetX,
+      offsetY,
+      scale,
+      frame.fracX,
+      frame.fracY,
+      lcs
+    );
     ctx.restore();
   }
 
