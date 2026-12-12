@@ -99,10 +99,14 @@ export class InputManager {
     const vh = window.visualViewport?.height ?? window.innerHeight;
     const minDim = Math.min(vw, vh);
     const maxDim = Math.max(vw, vh);
-    // Treat phone-sized viewports (e.g. 844x390 landscape / 390x844 portrait) as touch-first on initial load;
-    // any real mouse move or keypress dynamically hot-switches back to PC mode immediately.
-    const mobileViewport = minDim <= 430 && maxDim <= 932;
-    return coarse || (noHover && touchCapable) || mobileViewport;
+    const isPortrait = vh > vw;
+    // Treat coarse-pointer phones/tablets (<=1024px), narrow portrait touch devices,
+    // and phone-sized viewports (e.g. 844x390 landscape / 390x844 & 360x800 portrait) as touch-first.
+    // Real mouse/keyboard input dynamically hot-switches back to PC mode on fine-pointer devices.
+    const coarseCompact = vw <= 1024 && coarse;
+    const narrowPortraitTouch = isPortrait && vw <= 820 && touchCapable;
+    const mobileViewport = minDim <= 480 && maxDim <= 960;
+    return coarse || coarseCompact || (noHover && touchCapable) || narrowPortraitTouch || mobileViewport;
   }
 
   public refreshCanvasRect(): void {

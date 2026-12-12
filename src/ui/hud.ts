@@ -51,9 +51,16 @@ export interface HudUpdateData {
 }
 
 export class HudUI {
+  private readonly gaugesEl: HTMLDivElement;
+  private readonly centerColEl: HTMLDivElement;
+  private readonly timerEl: HTMLDivElement;
+  private readonly portraitBarsRow: HTMLDivElement;
+  private readonly portraitMetaRow: HTMLDivElement;
+  private readonly o2Row: HTMLDivElement;
   private readonly o2Fill: HTMLDivElement;
   private readonly o2Val: HTMLSpanElement;
   private readonly atmoBadge: HTMLDivElement;
+  private readonly fuelRow: HTMLDivElement;
   private readonly fuelFill: HTMLDivElement;
   private readonly fuelVal: HTMLSpanElement;
   private readonly sandRow: HTMLDivElement;
@@ -127,6 +134,10 @@ export class HudUI {
   private lastBeaconKey = '';
   private lastMicroKey = '';
   private lastMicroPos = '';
+  private isPortrait = false;
+  private lastPortraitLayout: boolean | null = null;
+  private vpTopCss = 0;
+  private vpBottomCss = 0;
 
   constructor(
     container: HTMLElement,
@@ -147,8 +158,15 @@ export class HudUI {
     // Left gauges
     const gauges = document.createElement('div');
     gauges.className = 'hud-gauges';
+    this.gaugesEl = gauges;
+
+    this.portraitBarsRow = document.createElement('div');
+    this.portraitBarsRow.className = 'hud-portrait-bars';
+    this.portraitMetaRow = document.createElement('div');
+    this.portraitMetaRow.className = 'hud-portrait-meta';
 
     const o2 = this.createGaugeRow('O₂', 'o2');
+    this.o2Row = o2.row;
     this.o2Fill = o2.fill;
     this.o2Val = o2.val;
 
@@ -157,6 +175,7 @@ export class HudUI {
     this.atmoBadge.textContent = '地表大气 · 自动供氧';
 
     const fuel = this.createGaugeRow('燃料', 'fuel');
+    this.fuelRow = fuel.row;
     this.fuelFill = fuel.fill;
     this.fuelVal = fuel.val;
 
@@ -183,9 +202,11 @@ export class HudUI {
     // Center timer + space target telemetry
     const centerCol = document.createElement('div');
     centerCol.className = 'hud-center-col';
+    this.centerColEl = centerCol;
 
     const timer = document.createElement('div');
     timer.className = 'hud-timer';
+    this.timerEl = timer;
     this.timerMain = document.createElement('div');
     this.timerMain.className = 'timer-main prelude';
 
@@ -388,6 +409,34 @@ export class HudUI {
     return { buf32: this.periBuf32, flush: () => this.periCtx.putImageData(this.periImg, 0, 0) };
   }
 
+  public setPortraitLayout(isPortrait: boolean, vpTopCss: number, vpBottomCss: number): void {
+    this.isPortrait = isPortrait;
+    this.vpTopCss = vpTopCss;
+    this.vpBottomCss = vpBottomCss;
+    this.lastMicroPos = '';
+
+    if (this.lastPortraitLayout === isPortrait) return;
+    this.lastPortraitLayout = isPortrait;
+
+    if (isPortrait) {
+      this.portraitBarsRow.replaceChildren(this.o2Row, this.fuelRow, this.sandRow);
+      this.portraitMetaRow.replaceChildren(this.atmoBadge, this.timelineEl);
+      this.gaugesEl.replaceChildren(this.portraitBarsRow, this.portraitMetaRow, this.gunPill);
+      this.timerEl.replaceChildren(this.timerMain, this.timerSub);
+      this.centerColEl.replaceChildren(this.timerEl, this.spaceTelemetryEl, this.scrubPill);
+    } else {
+      this.gaugesEl.replaceChildren(
+        this.o2Row,
+        this.atmoBadge,
+        this.fuelRow,
+        this.sandRow,
+        this.gunPill
+      );
+      this.timerEl.replaceChildren(this.timerMain, this.timelineEl, this.scrubPill, this.timerSub);
+      this.centerColEl.replaceChildren(this.timerEl, this.spaceTelemetryEl);
+    }
+  }
+
   /**
    * Strict dirty-checked floating micro-telemetry label anchored ~14px above crosshair/mouse
    * with viewport edge & bottom touch-zone anti-clipping.
@@ -404,8 +453,14 @@ export class HudUI {
     const vw = window.visualViewport?.width ?? window.innerWidth;
     const vh = window.visualViewport?.height ?? window.innerHeight;
     const padX = Math.min(vw * 0.42, Math.min(130, Math.max(58, s.text.length * 5.6 + 16)) + 8);
-    const minY = vh <= 460 ? 52 : 70;
-    const maxY = Math.max(minY + 12, vh - (s.isTouch ? 134 : 46));
+    const minY = this.isPortrait
+      ? Math.max(40, this.vpTopCss + 26)
+      : vh <= 460
+        ? 52
+        : 70;
+    const maxY = this.isPortrait
+      ? Math.max(minY + 12, this.vpBottomCss - 8)
+      : Math.max(minY + 12, vh - (s.isTouch ? 134 : 46));
     const tx = Math.round(Math.max(padX, Math.min(vw - padX, s.clientX)));
     const ty = Math.round(Math.max(minY, Math.min(maxY, s.clientY - 14)));
 

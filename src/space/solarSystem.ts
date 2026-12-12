@@ -86,6 +86,13 @@ export interface SpaceWaypointHitbox {
   hitRadius: number;
 }
 
+export interface SpaceSafeInsets {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+}
+
 interface SpaceStar {
   x: number;
   y: number;
@@ -497,7 +504,8 @@ export class SolarSystem {
     exploreBadges?: PlanetExploreBadgeMap,
     beaconBadge?: PlanetBeaconBadge | null,
     orreryPreview?: OrreryPreviewState | null,
-    renderOrbitTime = this.orbitTime
+    renderOrbitTime = this.orbitTime,
+    safeInsets?: SpaceSafeInsets
   ): void {
     this.lastClickTargets.length = 0;
 
@@ -668,9 +676,10 @@ export class SolarSystem {
     drawCircle(ctx, sunSX, sunSY, sunR, true);
 
     // Draw planets & track on-screen click targets
-    const edgePadX = 36;
-    const edgeMinY = 44;
-    const edgeMaxY = viewH - 30;
+    const edgeLeft = safeInsets?.left ?? 36;
+    const edgeRight = viewW - (safeInsets?.right ?? 36);
+    const edgeMinY = safeInsets?.top ?? 44;
+    const edgeMaxY = viewH - (safeInsets?.bottom ?? 30);
     const tmpPos = this.tmp;
 
     for (const p of this.planets) {
@@ -810,13 +819,16 @@ export class SolarSystem {
         const dx = px - halfW;
         const dy = py - halfH;
         const ang = Math.atan2(dy, dx);
-        const maxDx = halfW - edgePadX;
-        const maxDyTop = halfH - edgeMinY;
-        const maxDyBot = edgeMaxY - halfH;
+        const maxDxLeft = Math.max(8, halfW - edgeLeft);
+        const maxDxRight = Math.max(8, edgeRight - halfW);
+        const maxDyTop = Math.max(8, halfH - edgeMinY);
+        const maxDyBot = Math.max(8, edgeMaxY - halfH);
 
         let t = Infinity;
-        if (Math.abs(dx) > 0.001) {
-          t = Math.min(t, Math.abs(maxDx / dx));
+        if (dx < -0.001) {
+          t = Math.min(t, Math.abs(maxDxLeft / dx));
+        } else if (dx > 0.001) {
+          t = Math.min(t, Math.abs(maxDxRight / dx));
         }
         if (dy < -0.001) {
           t = Math.min(t, Math.abs(maxDyTop / dy));
@@ -825,8 +837,8 @@ export class SolarSystem {
         }
         if (!Number.isFinite(t)) t = 0;
 
-        const ix = halfW + dx * t;
-        const iy = halfH + dy * t;
+        const ix = Math.max(edgeLeft, Math.min(edgeRight, halfW + dx * t));
+        const iy = Math.max(edgeMinY, Math.min(edgeMaxY, halfH + dy * t));
 
         // Allow clicking edge indicator directly to lock onto this planet
         this.lastClickTargets.push({ planet: p, sx: ix, sy: iy, hitRadius: 18 });
@@ -848,8 +860,10 @@ export class SolarSystem {
         ctx.stroke();
         ctx.restore();
 
-        // Compact readable pill slightly inward from arrow
-        const labelX = Math.max(40, Math.min(viewW - 40, ix - Math.cos(ang) * 16));
+        // Compact readable pill slightly inward from arrow (strictly clamped to safe rect)
+        const labelPadX = Math.max(40, edgeLeft);
+        const labelMaxX = Math.min(viewW - 40, edgeRight);
+        const labelX = Math.max(labelPadX, Math.min(labelMaxX, ix - Math.cos(ang) * 16));
         const labelY = Math.max(edgeMinY + 6, Math.min(edgeMaxY - 4, iy - Math.sin(ang) * 14));
         const statusGlyph = badgeInfo ? (badgeInfo.completed ? ' ✓' : ' ✦') : '';
         const hasBeaconHere = beaconBadge?.planetId === p.id;
@@ -867,7 +881,11 @@ export class SolarSystem {
           isLocked ? 1.2 : 0.8
         );
         if (hasBeaconHere && beaconBadge) {
-          const subY = labelY + (labelY > viewH - 46 ? -14 : 14);
+          const preferAbove = labelY > edgeMaxY - 18;
+          const subY = Math.max(
+            edgeMinY + 6,
+            Math.min(edgeMaxY - 4, labelY + (preferAbove ? -14 : 14))
+          );
           this.drawTagPill(
             ctx,
             labelX,
