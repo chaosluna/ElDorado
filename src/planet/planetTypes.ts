@@ -24,9 +24,7 @@ export type InteractableKind =
   | 'hw_hollow_tablet'
   | 'comet_hollow_archive'
   | 'hg_hollow_seal'
-  | 'hw_sunwell_stele'
-  | 'hg_light_stele'
-  | 'comet_light_stele';
+  | 'hw_sunwell_stele';
 
 export function isHiddenHollowInteractable(kind: InteractableKind): boolean {
   return (

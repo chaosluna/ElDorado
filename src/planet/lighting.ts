@@ -52,6 +52,7 @@ interface LightEntry {
   tint: LightTintKind;
   tintAlpha: number;
   tintScale: number;
+  clipBeaconVis: boolean;
 }
 
 interface AtmoKeyframe {
@@ -77,6 +78,9 @@ const LAVA_CELL_SIZE = 16; // Divides 720, 560, 256, and 240 evenly -> seamless 
 export const BEACON_STRONG_LIGHT_RADIUS = 70;
 const BEACON_STRONG_LIGHT_RADIUS_SQ = BEACON_STRONG_LIGHT_RADIUS * BEACON_STRONG_LIGHT_RADIUS;
 const STRONG_SKYLIGHT_MAX_DARKNESS = 0.26;
+const BEACON_VIS_RAYS = 64;
+const BEACON_RAY_STEP = 2;
+const BEACON_WALL_PENETRATION = 2.5;
 
 /**
  * Branchless O(1) opacity table for skylight occlusion.
@@ -93,6 +97,24 @@ OPAQUE_TABLE[Material.GRASS] = 1;
 OPAQUE_TABLE[Material.BASALT] = 1;
 OPAQUE_TABLE[Material.ANCIENT_GATE] = 1;
 OPAQUE_TABLE[Material.THICK_ICE] = 1;
+
+/**
+ * Branchless O(1) opacity table for Scout Beacon 2D visibility raycasting.
+ * Transparent (0): EMPTY, GLASS, WATER, STEAM, FIRE.
+ * Opaque (1): all solid walls, sand, ice, lava, and ancient gates.
+ */
+const BEACON_OPAQUE_TABLE = new Uint8Array(16);
+BEACON_OPAQUE_TABLE[Material.BEDROCK] = 1;
+BEACON_OPAQUE_TABLE[Material.RUIN_STONE] = 1;
+BEACON_OPAQUE_TABLE[Material.SOIL] = 1;
+BEACON_OPAQUE_TABLE[Material.WOOD] = 1;
+BEACON_OPAQUE_TABLE[Material.SAND] = 1;
+BEACON_OPAQUE_TABLE[Material.LAVA] = 1;
+BEACON_OPAQUE_TABLE[Material.THIN_ICE] = 1;
+BEACON_OPAQUE_TABLE[Material.GRASS] = 1;
+BEACON_OPAQUE_TABLE[Material.BASALT] = 1;
+BEACON_OPAQUE_TABLE[Material.ANCIENT_GATE] = 1;
+BEACON_OPAQUE_TABLE[Material.THICK_ICE] = 1;
 
 // Homeworld (壁炉星) 180s loop: Clear Day -> Golden-Orange Dusk -> Deep Starry Night -> Red-Giant Crimson
 const HOMEWORLD_KEYS: readonly AtmoKeyframe[] = [
@@ -373,6 +395,12 @@ export class PlanetLightingSystem {
   private strongBeaconX = 0;
   private strongBeaconY = 0;
 
+  private readonly beaconRayCos: Float32Array;
+  private readonly beaconRaySin: Float32Array;
+  private readonly beaconPolySx: Float32Array;
+  private readonly beaconPolySy: Float32Array;
+  private beaconVisValid = false;
+
   private readonly cutoutSprite: HTMLCanvasElement;
   private readonly glowSprites: Record<Exclude<LightTintKind, 'none'>, HTMLCanvasElement>;
   private readonly lights: LightEntry[];
@@ -412,6 +440,18 @@ export class PlanetLightingSystem {
       red: createGlowSprite(64, 255, 84, 68),
     };
 
+    // Pre-computed unit directions & reusable vertex buffers for zero-GC 64-ray beacon visibility polygon
+    this.beaconRayCos = new Float32Array(BEACON_VIS_RAYS);
+    this.beaconRaySin = new Float32Array(BEACON_VIS_RAYS);
+    this.beaconPolySx = new Float32Array(BEACON_VIS_RAYS);
+    this.beaconPolySy = new Float32Array(BEACON_VIS_RAYS);
+    const angleStep = (Math.PI * 2) / BEACON_VIS_RAYS;
+    for (let i = 0; i < BEACON_VIS_RAYS; i++) {
+      const a = i * angleStep;
+      this.beaconRayCos[i] = Math.cos(a);
+      this.beaconRaySin[i] = Math.sin(a);
+    }
+
     // Fixed zero-GC point-light pool
     this.lights = new Array<LightEntry>(MAX_LIGHTS);
     for (let i = 0; i < MAX_LIGHTS; i++) {
@@ -423,6 +463,7 @@ export class PlanetLightingSystem {
         tint: 'none',
         tintAlpha: 0,
         tintScale: 1,
+        clipBeaconVis: false,
       };
     }
   }
@@ -570,10 +611,79 @@ export class PlanetLightingSystem {
       }
       step++;
       if (step > 1 && step < totalSteps - 1) {
-        if (y >= 0 && y < h && OPAQUE_TABLE[cells[y * w + x]]) {
+        if (y >= 0 && y < h && BEACON_OPAQUE_TABLE[cells[y * w + x]]) {
           return false;
         }
       }
+    }
+    return true;
+  }
+
+  /**
+   * Zero-GC 64-ray 2D visibility polygon around the active Scout Beacon (2px step with 1px hit refinement).
+   * Rays pass cleanly through EMPTY, GLASS, WATER, STEAM, and FIRE, stop at opaque solids (+2.5px wall edge),
+   * and wrap seamlessly across circular planet world boundaries.
+   */
+  private computeBeaconVisibility(
+    grid: CellularGrid,
+    baseCamX: number,
+    baseCamY: number,
+    wx: number,
+    wy: number,
+    maxRadius: number
+  ): boolean {
+    const offW = this.offW;
+    const offH = this.offH;
+    const sx = offW * 0.5 + grid.shortestDeltaX(baseCamX + offW * 0.5, wx);
+    const sy = wy - baseCamY;
+    if (sx + maxRadius < 0 || sx - maxRadius > offW || sy + maxRadius < 0 || sy - maxRadius > offH) {
+      return false;
+    }
+
+    const w = grid.width;
+    const h = grid.height;
+    const cells = grid.cells;
+    const rayCos = this.beaconRayCos;
+    const raySin = this.beaconRaySin;
+    const polySx = this.beaconPolySx;
+    const polySy = this.beaconPolySy;
+    const maxDist = maxRadius + 2;
+
+    for (let i = 0; i < BEACON_VIS_RAYS; i++) {
+      const cos = rayCos[i];
+      const sin = raySin[i];
+      let hitDist = maxDist;
+
+      for (let d = BEACON_RAY_STEP; d <= maxDist; d += BEACON_RAY_STEP) {
+        const iy = Math.floor(wy + sin * d);
+        if (iy < 0) continue;
+        if (iy >= h) {
+          hitDist = d;
+          break;
+        }
+        let ix = Math.floor(wx + cos * d) % w;
+        if (ix < 0) ix += w;
+        if (BEACON_OPAQUE_TABLE[cells[iy * w + ix]]) {
+          // 1px refinement back-check keeps edge crisp and guarantees zero bleed through 4px walls
+          const prevD = d - 1;
+          const piy = Math.floor(wy + sin * prevD);
+          let hitAtPrev = false;
+          if (piy >= h) {
+            hitAtPrev = true;
+          } else if (piy >= 0) {
+            let pix = Math.floor(wx + cos * prevD) % w;
+            if (pix < 0) pix += w;
+            hitAtPrev = BEACON_OPAQUE_TABLE[cells[piy * w + pix]] !== 0;
+          }
+          const exactHit = hitAtPrev ? prevD : d;
+          hitDist = exactHit + BEACON_WALL_PENETRATION;
+          if (hitDist > maxDist) hitDist = maxDist;
+          break;
+        }
+      }
+
+      polySx[i] = sx + cos * hitDist;
+      polySy[i] = sy + sin * hitDist;
     }
     return true;
   }
@@ -710,20 +820,43 @@ export class PlanetLightingSystem {
 
     // 3. Collect all point lights into fixed pool (zero allocations)
     this.lightCount = 0;
+    this.beaconVisValid = false;
     this.collectSceneLights(grid, meta, baseCamX, baseCamY, animTick, dyn);
     this.collectLavaAndFireLights(grid, meta, baseCamX, baseCamY, animTick);
 
     // 4. Punch out darkness mask with pre-rendered radial light sprite (`destination-out`)
+    // Active Scout Beacon lights are clipped to the 2D visibility polygon so walls strictly block light!
     if (this.lightCount > 0) {
       lctx.globalCompositeOperation = 'destination-out';
       lctx.imageSmoothingEnabled = true;
       const sprite = this.cutoutSprite;
+      let clipped = false;
       for (let i = 0; i < this.lightCount; i++) {
         const lt = this.lights[i];
         if (lt.cutoutAlpha <= 0.005 || lt.radius <= 0.5) continue;
+        const needClip = lt.clipBeaconVis && this.beaconVisValid;
+        if (needClip && !clipped) {
+          lctx.save();
+          lctx.beginPath();
+          lctx.moveTo(this.beaconPolySx[0], this.beaconPolySy[0]);
+          for (let k = 1; k < BEACON_VIS_RAYS; k++) {
+            lctx.lineTo(this.beaconPolySx[k], this.beaconPolySy[k]);
+          }
+          lctx.closePath();
+          lctx.clip();
+          clipped = true;
+        } else if (!needClip && clipped) {
+          lctx.restore();
+          lctx.globalCompositeOperation = 'destination-out';
+          lctx.imageSmoothingEnabled = true;
+          clipped = false;
+        }
         lctx.globalAlpha = lt.cutoutAlpha;
         const r = lt.radius;
         lctx.drawImage(sprite, lt.sx - r, lt.sy - r, r * 2, r * 2);
+      }
+      if (clipped) {
+        lctx.restore();
       }
       lctx.globalCompositeOperation = 'source-over';
       lctx.globalAlpha = 1;
@@ -762,17 +895,45 @@ export class PlanetLightingSystem {
     );
 
     // 2. Subtle additive color-temperature halos (`lighter`) using pre-rendered sprites
+    // Clip Scout Beacon color halos to the exact sub-pixel transformed 2D visibility polygon
     if (this.lightCount > 0) {
       ctx.globalCompositeOperation = 'lighter';
       const sprites = this.glowSprites;
+      let clipped = false;
       for (let i = 0; i < this.lightCount; i++) {
         const lt = this.lights[i];
         if (lt.tint === 'none' || lt.tintAlpha <= 0.005) continue;
+        const needClip = lt.clipBeaconVis && this.beaconVisValid;
+        if (needClip && !clipped) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(
+            offsetX + (this.beaconPolySx[0] - fracX) * scale,
+            offsetY + (this.beaconPolySy[0] - fracY) * scale
+          );
+          for (let k = 1; k < BEACON_VIS_RAYS; k++) {
+            ctx.lineTo(
+              offsetX + (this.beaconPolySx[k] - fracX) * scale,
+              offsetY + (this.beaconPolySy[k] - fracY) * scale
+            );
+          }
+          ctx.closePath();
+          ctx.clip();
+          clipped = true;
+        } else if (!needClip && clipped) {
+          ctx.restore();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.imageSmoothingEnabled = true;
+          clipped = false;
+        }
         const r = lt.radius * lt.tintScale * scale;
         const cx = offsetX + (lt.sx - fracX) * scale;
         const cy = offsetY + (lt.sy - fracY) * scale;
         ctx.globalAlpha = lt.tintAlpha;
         ctx.drawImage(sprites[lt.tint], cx - r, cy - r, r * 2, r * 2);
+      }
+      if (clipped) {
+        ctx.restore();
       }
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
@@ -804,7 +965,8 @@ export class PlanetLightingSystem {
     tint: LightTintKind,
     tintAlpha: number,
     tintScale = 0.85,
-    alwaysVisibleTint = false
+    alwaysVisibleTint = false,
+    clipBeaconVis = false
   ): void {
     if (this.lightCount >= MAX_LIGHTS) return;
     const offW = this.offW;
@@ -830,6 +992,7 @@ export class PlanetLightingSystem {
     slot.tint = tint;
     slot.tintAlpha = finalTintAlpha;
     slot.tintScale = tintScale;
+    slot.clipBeaconVis = clipBeaconVis;
   }
 
   private collectSceneLights(
@@ -882,10 +1045,19 @@ export class PlanetLightingSystem {
       } else {
         const breath = (0.5 + 0.5 * Math.sin(animTick * 0.07)) * 2.5;
         const beaconR = BEACON_STRONG_LIGHT_RADIUS + breath;
-        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, beaconR, 1.0, 'cyan', 0.22, 0.9, true);
+        this.beaconVisValid = this.computeBeaconVisibility(
+          grid,
+          baseCamX,
+          baseCamY,
+          dyn.beaconX,
+          dyn.beaconY,
+          beaconR
+        );
+        const clip = this.beaconVisValid;
+        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, beaconR, 1.0, 'cyan', 0.22, 0.9, true, clip);
         // Clear luminous warm-white core for crisp cave visibility
-        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 36 + breath * 0.4, 1.0, 'white', 0.18, 0.78, true);
-        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 18, 0.9, 'warm', 0.1, 0.72, true);
+        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 36 + breath * 0.4, 1.0, 'white', 0.18, 0.78, true, clip);
+        this.pushWorldLight(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, 18, 0.9, 'warm', 0.1, 0.72, true, clip);
       }
     }
 
@@ -1080,8 +1252,6 @@ export class PlanetLightingSystem {
           }
           break;
         case 'hw_sunwell_stele':
-        case 'hg_light_stele':
-        case 'comet_light_stele':
           this.pushWorldLight(
             grid,
             baseCamX,
