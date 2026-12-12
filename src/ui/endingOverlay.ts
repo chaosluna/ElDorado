@@ -1,6 +1,32 @@
 import { EndingState } from '../core/gameState';
 import { EndingKind } from '../core/types';
 
+const SUBTITLES: Record<EndingKind, readonly [string, string, string]> = {
+  triad: [
+    '三段回响越过星海，轻轻碰到了发红的太阳……',
+    '坍缩被短暂摁在了这一秒，余烬化作安静的星云。',
+    '✦ 恒星回响已奏响 · 外环奇点仍在低鸣 ✦',
+  ],
+  tetrad: [
+    '四段频率连成圆环，碎空奇点伸出紫金长桥……',
+    '失控余焰涌入白洞——星环余晖在深空睁眼。',
+    '✦ 黄金乡余晖已点亮 · 三枚核心仍待归位 ✦',
+  ],
+  true: [
+    '青、金、紫三道核心流光汇入赫利俄斯……',
+    '屏息后的纯白散去——蓝白新生恒星亮起。',
+    '✦ 永不熄灭的篝火 · 时间循环彻底终结 ✦',
+  ],
+};
+
+function mk<K extends 'div' | 'button'>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (tag === 'button') (el as HTMLButtonElement).type = 'button';
+  el.className = cls;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
 export class EndingOverlayUI {
   private readonly root: HTMLDivElement;
   private readonly subtitleEl: HTMLDivElement;
@@ -27,74 +53,44 @@ export class EndingOverlayUI {
       onNewJourney: () => void;
     }
   ) {
-    this.root = document.createElement('div');
-    this.root.className = 'ending-overlay';
+    this.root = mk('div', 'ending-overlay');
+    this.subtitleEl = mk('div', 'ending-subtitle');
+    this.panelEl = mk('div', 'ending-panel');
 
-    // Top poetic subtitle banner
-    this.subtitleEl = document.createElement('div');
-    this.subtitleEl.className = 'ending-subtitle';
-
-    // Completion stats panel
-    this.panelEl = document.createElement('div');
-    this.panelEl.className = 'ending-panel';
-
-    const header = document.createElement('div');
-    header.className = 'ending-header';
-    this.endingTitleEl = document.createElement('div');
-    this.endingTitleEl.className = 'ending-title';
-    this.endingTitleEl.textContent = '✦ 恒星回响 · 黄金乡的黎明';
-    this.endingBadgeEl = document.createElement('div');
-    this.endingBadgeEl.className = 'ending-badge';
+    const header = mk('div', 'ending-header');
+    this.endingTitleEl = mk('div', 'ending-title', '✦ 恒星回响 · 黄金乡的黎明');
+    this.endingBadgeEl = mk('div', 'ending-badge');
     header.append(this.endingTitleEl, this.endingBadgeEl);
 
-    const poem = document.createElement('div');
-    poem.className = 'ending-poem';
+    const poem = mk('div', 'ending-poem');
     this.poemEl = poem;
 
-    // Illuminated 3/4 Resonance Frequency Badges
-    const freqRow = document.createElement('div');
-    freqRow.className = 'ending-freq-row';
-    freqRow.innerHTML = `
-      <span class="ending-freq-pill flame">▲-04 焰脉频率</span>
-      <span class="ending-freq-pill sand">◆-19 流沙频率</span>
-      <span class="ending-freq-pill frost">✦-82 霜轨频率</span>
-      <span class="ending-freq-pill hollow">●-61 碎空频率</span>
-    `;
+    const freqRow = mk('div', 'ending-freq-row');
+    freqRow.innerHTML =
+      '<span class="ending-freq-pill flame">▲-04 焰脉频率</span>' +
+      '<span class="ending-freq-pill sand">◆-19 流沙频率</span>' +
+      '<span class="ending-freq-pill frost">✦-82 霜轨频率</span>' +
+      '<span class="ending-freq-pill hollow">●-61 碎空频率</span>';
     this.freqRowEl = freqRow;
     this.hollowPillEl = freqRow.querySelector('.hollow') as HTMLSpanElement;
 
-    // Completion Stats Grid
-    const statsGrid = document.createElement('div');
-    statsGrid.className = 'ending-stats-grid';
-
+    const statsGrid = mk('div', 'ending-stats-grid');
     const loopBox = this.createStatBox('经历时间循环');
     this.loopValEl = loopBox.val;
-
     const timeBox = this.createStatBox('本次冲刺耗时');
     this.timeValEl = timeBox.val;
-
     const logBox = this.createStatBox('推理日志探索度');
     this.logValEl = logBox.val;
-
     statsGrid.append(loopBox.box, timeBox.box, logBox.box);
 
-    // Action buttons: Continue Exploring / New Journey
-    const actions = document.createElement('div');
-    actions.className = 'ending-actions';
-
-    const continueBtn = document.createElement('button');
-    continueBtn.type = 'button';
-    continueBtn.className = 'ending-btn primary';
-    continueBtn.textContent = '继续探索太阳系';
+    const actions = mk('div', 'ending-actions');
+    const continueBtn = mk('button', 'ending-btn primary', '继续探索太阳系');
     continueBtn.addEventListener('click', () => {
       this.hide();
       callbacks.onContinueExplore();
     });
 
-    this.newJourneyBtn = document.createElement('button');
-    this.newJourneyBtn.type = 'button';
-    this.newJourneyBtn.className = 'ending-btn secondary';
-    this.newJourneyBtn.textContent = '开启新周目（清空日志）';
+    this.newJourneyBtn = mk('button', 'ending-btn secondary', '开启新周目（清空日志）');
     this.newJourneyBtn.addEventListener('click', () => {
       if (!this.armedNewJourney) {
         this.armedNewJourney = true;
@@ -107,7 +103,6 @@ export class EndingOverlayUI {
     });
 
     actions.append(continueBtn, this.newJourneyBtn);
-
     this.panelEl.append(header, poem, freqRow, statsGrid, actions);
     this.root.append(this.subtitleEl, this.panelEl);
     container.append(this.root);
@@ -118,23 +113,31 @@ export class EndingOverlayUI {
     this.armedNewJourney = false;
     this.lastStage = -1;
     this.currentKind = state.kind;
+    const isTrue = state.kind === 'true';
     const isTetrad = state.kind === 'tetrad';
+    const isFour = state.kind !== 'triad';
 
     this.newJourneyBtn.textContent = '开启新周目（清空日志）';
     this.newJourneyBtn.classList.remove('armed');
     this.panelEl.classList.toggle('tetrad', isTetrad);
-    this.freqRowEl.classList.toggle('four', isTetrad);
-    this.hollowPillEl.style.display = isTetrad ? 'inline-block' : 'none';
+    this.panelEl.classList.toggle('true-ending', isTrue);
+    this.freqRowEl.classList.toggle('four', isFour);
+    this.hollowPillEl.style.display = isFour ? 'inline-block' : 'none';
 
-    if (isTetrad) {
-      this.endingTitleEl.textContent = '✦ 真终局 · 黄金乡的黎明';
+    if (isTrue) {
+      this.endingTitleEl.textContent = '✦ 真结局 · 永不熄灭的篝火';
       this.poemEl.textContent =
-        '三分钟的倒数终于停了下来。索伦与莱拉留在石碑上的遗憾，由你亲手画上了圆环——篝火不必再熄灭，明天真的来了。';
+        '你背着整个星系的重量跑完了最后一程。记忆不必再倒带，流沙与崩桥都归于安静——艾拉还在篝火边等你讲完这一整片宇宙的故事。';
+      this.endingBadgeEl.textContent = '✦ 黄金冲刺达成：3/3 实体核心单循环归位';
+    } else if (isTetrad) {
+      this.endingTitleEl.textContent = '✦ 星环结局 · 黄金乡余晖';
+      this.poemEl.textContent =
+        '四段频率虽已齐鸣，却少了三枚活着的先民核心——循环仍留着微弱余震，不妨回篝火找艾拉聊聊。';
       this.endingBadgeEl.textContent = state.isOneLoopSpeedrun
-        ? '⚡ 单循环四频真终局速通'
+        ? '⚡ 单循环四频星环速通'
         : state.isFullLog
-          ? `✦ ${state.discoveredCount}/${state.totalCount} 全星图真终局`
-          : '✦ 四频齐鸣 · 真终局';
+          ? `✦ ${state.discoveredCount}/${state.totalCount} 全星图星环结局`
+          : '✦ 四频齐鸣 · 星环结局';
     } else {
       this.endingTitleEl.textContent = '✦ 恒星回响 · 静止的黄昏';
       this.poemEl.textContent =
@@ -160,28 +163,13 @@ export class EndingOverlayUI {
 
   public update(elapsed: number): void {
     if (!this.visible) return;
-    const stage = elapsed < 1.8 ? 0 : elapsed < 3.6 ? 1 : 2;
+    const isTrue = this.currentKind === 'true';
+    const stage = elapsed < (isTrue ? 2.15 : 1.8) ? 0 : elapsed < (isTrue ? 3.9 : 3.6) ? 1 : 2;
     if (stage !== this.lastStage) {
       this.lastStage = stage;
-      const isTetrad = this.currentKind === 'tetrad';
-      if (stage === 0) {
-        this.subtitleEl.textContent = isTetrad
-          ? '四段频率连成完整的环，碎空奇点向太阳伸出紫金长桥……'
-          : '三段回响越过星海，轻轻碰到了发红的太阳……';
-        this.subtitleEl.classList.add('visible');
-      } else if (stage === 1) {
-        this.subtitleEl.textContent = isTetrad
-          ? '失控的余焰涌入白洞重归平静——新的星环在深空缓缓睁眼。'
-          : '坍缩被短暂摁在了这一秒，余烬化作安静的星云。';
-        this.subtitleEl.classList.add('visible');
-        this.panelEl.classList.add('revealed');
-      } else {
-        this.subtitleEl.textContent = isTetrad
-          ? '✦ 黄金乡的新纪元已启幕 · 感谢走完这片星系 ✦'
-          : '✦ 恒星回响已奏响 · 外环的奇点仍在黑暗里低鸣 ✦';
-        this.subtitleEl.classList.add('visible');
-        this.panelEl.classList.add('revealed');
-      }
+      this.subtitleEl.textContent = SUBTITLES[this.currentKind][stage];
+      this.subtitleEl.classList.add('visible');
+      if (stage >= 1) this.panelEl.classList.add('revealed');
     }
   }
 
@@ -194,14 +182,9 @@ export class EndingOverlayUI {
   }
 
   private createStatBox(label: string) {
-    const box = document.createElement('div');
-    box.className = 'ending-stat-box';
-    const lbl = document.createElement('div');
-    lbl.className = 'ending-stat-label';
-    lbl.textContent = label;
-    const val = document.createElement('div');
-    val.className = 'ending-stat-val';
-    box.append(lbl, val);
+    const box = mk('div', 'ending-stat-box');
+    const val = mk('div', 'ending-stat-val');
+    box.append(mk('div', 'ending-stat-label', label), val);
     return { box, val };
   }
 }

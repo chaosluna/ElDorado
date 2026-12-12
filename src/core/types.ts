@@ -8,7 +8,7 @@ export type ClueRegion = 'homeworld' | 'hourglass' | 'comet' | 'hollow';
 
 export type ResonanceCode = '▲-04' | '◆-19' | '✦-82' | '●-61';
 
-export type EndingKind = 'triad' | 'tetrad';
+export type EndingKind = 'triad' | 'tetrad' | 'true';
 
 export type RelicId = 'memory_core' | 'sand_prism' | 'singularity_core';
 
@@ -49,7 +49,8 @@ export type ClueId =
   | 'hollow_surface'
   | 'hollow_observatory'
   | 'hollow_freq'
-  | 'hollow_debris';
+  | 'hollow_debris'
+  | 'true_ending_rite';
 
 export interface ClueDefinition {
   id: ClueId;

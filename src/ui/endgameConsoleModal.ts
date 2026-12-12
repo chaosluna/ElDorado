@@ -1,12 +1,11 @@
 import { ShipLog } from '../core/shipLog';
-import { ClueId, EndingKind, ResonanceCode } from '../core/types';
+import { ClueId, EndingKind, RELIC_LIST, ResonanceCode } from '../core/types';
 
 type ResonanceSymbol = '▲' | '◆' | '✦' | '●';
 
 const SYMBOLS: ResonanceSymbol[] = ['▲', '◆', '✦', '●'];
 
 interface SlotSpec {
-  id: string;
   clueIds: ClueId[];
   code: ResonanceCode;
   title: string;
@@ -14,52 +13,24 @@ interface SlotSpec {
   accentClass: string;
   targetSymbol: ResonanceSymbol;
   targetNumber: number;
-  optional?: boolean;
 }
 
-const SLOT_SPECS: SlotSpec[] = [
-  {
-    id: 'flame',
-    clueIds: ['homeworld_freq'],
-    code: '▲-04',
-    title: '槽位 I · 焰脉频率',
-    planetHint: '壁炉星 · 溪谷地热腔',
-    accentClass: 'slot-flame',
-    targetSymbol: '▲',
-    targetNumber: 4,
-  },
-  {
-    id: 'sand',
-    clueIds: ['hourglass_freq'],
-    code: '◆-19',
-    title: '槽位 II · 流沙频率',
-    planetHint: '沙漏星 · 流沙神殿上殿',
-    accentClass: 'slot-sand',
-    targetSymbol: '◆',
-    targetNumber: 19,
-  },
-  {
-    id: 'frost',
-    clueIds: ['comet_core_freq'],
-    code: '✦-82',
-    title: '槽位 III · 霜轨频率',
-    planetHint: '冰彗星 · 寒核圣殿',
-    accentClass: 'slot-frost',
-    targetSymbol: '✦',
-    targetNumber: 82,
-  },
-  {
-    id: 'hollow',
-    clueIds: ['hollow_freq', 'hollow_debris'],
-    code: '●-61',
-    title: '槽位 IV · 碎空频率',
-    planetHint: '碎空星 · 奇点圣殿 / 白洞残骸',
-    accentClass: 'slot-hollow',
-    targetSymbol: '●',
-    targetNumber: 61,
-    optional: true,
-  },
-];
+const SLOT_SPECS: SlotSpec[] = (
+  [
+    [['homeworld_freq'], '▲-04', '槽位 I · 焰脉频率', '壁炉星 · 溪谷地热腔', 'slot-flame', '▲', 4],
+    [['hourglass_freq'], '◆-19', '槽位 II · 流沙频率', '沙漏星 · 流沙神殿上殿', 'slot-sand', '◆', 19],
+    [['comet_core_freq'], '✦-82', '槽位 III · 霜轨频率', '冰彗星 · 寒核圣殿', 'slot-frost', '✦', 82],
+    [['hollow_freq', 'hollow_debris'], '●-61', '槽位 IV · 碎空频率', '碎空星 · 奇点圣殿 / 白洞残骸', 'slot-hollow', '●', 61],
+  ] as const
+).map(([clueIds, code, title, planetHint, accentClass, targetSymbol, targetNumber]) => ({
+  clueIds: [...clueIds],
+  code,
+  title,
+  planetHint,
+  accentClass,
+  targetSymbol,
+  targetNumber,
+}));
 
 interface SlotRuntime {
   spec: SlotSpec;
@@ -73,10 +44,21 @@ interface SlotRuntime {
   fillBtn: HTMLButtonElement;
 }
 
+function mk<K extends 'div' | 'span' | 'button'>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (tag === 'button') (el as HTMLButtonElement).type = 'button';
+  el.className = cls;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
 export class EndgameConsoleModal {
   private readonly backdrop: HTMLDivElement;
   private readonly card: HTMLDivElement;
   private readonly slotsGrid: HTMLDivElement;
+  private readonly relicWrap: HTMLDivElement;
+  private readonly relicCountEl: HTMLSpanElement;
+  private readonly relicSlotEls: HTMLDivElement[] = [];
   private readonly fourthToggleBtn: HTMLButtonElement;
   private readonly log: ShipLog;
   private readonly statusBar: HTMLDivElement;
@@ -86,6 +68,7 @@ export class EndgameConsoleModal {
 
   private openFlag = false;
   private fourthExpanded = false;
+  private relicMask = 0;
   private isActivating = false;
   private pendingTimer: number | null = null;
   private readonly onSuccess: (kind: EndingKind) => void;
@@ -112,65 +95,51 @@ export class EndgameConsoleModal {
     this.onPreviewFrequency = callbacks.onPreviewFrequency;
     this.onClose = callbacks.onClose;
 
-    this.backdrop = document.createElement('div');
-    this.backdrop.className = 'modal-backdrop';
-
-    const card = document.createElement('div');
-    card.className = 'modal-card wide endgame-console-card';
+    this.backdrop = mk('div', 'modal-backdrop');
+    const card = mk('div', 'modal-card wide endgame-console-card');
     this.card = card;
 
-    const header = document.createElement('div');
-    header.className = 'modal-header';
-    const title = document.createElement('div');
-    title.className = 'modal-title';
-    title.textContent = '✦ 恒星回响调谐核心 — 古代共鸣频率';
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'modal-close';
-    closeBtn.textContent = '✕';
+    const header = mk('div', 'modal-header');
+    const title = mk('div', 'modal-title', '✦ 恒星回响调谐核心 — 古代共鸣频率');
+    const closeBtn = mk('button', 'modal-close', '✕');
     closeBtn.addEventListener('click', () => this.close());
     header.append(title, closeBtn);
 
-    const body = document.createElement('div');
-    body.className = 'modal-body endgame-console-body';
+    const body = mk('div', 'modal-body endgame-console-body');
 
-    const intro = document.createElement('div');
-    intro.className = 'console-intro';
-    intro.textContent =
-      '调谐三颗星体的古代共鸣符文与数值可奏响恒星回响；亦可展开第四谐振槽接入碎空频率（●）触发四频圆满谐振。';
+    const relicWrap = mk('div', 'console-relics');
+    this.relicWrap = relicWrap;
+    this.relicCountEl = mk('span', 'console-relic-tag');
 
-    const slotsGrid = document.createElement('div');
-    slotsGrid.className = 'console-slots-grid';
+    const relicList = mk('div', 'console-relic-list');
+    for (const r of RELIC_LIST) {
+      const slot = mk('div', `console-relic-slot ${r.cls}`, `${r.icon} ${r.name}`);
+      this.relicSlotEls.push(slot);
+      relicList.append(slot);
+    }
+    relicWrap.append(this.relicCountEl, relicList);
+
+    const intro = mk(
+      'div',
+      'console-intro',
+      '三频暂定星云，四频唤起星环余晖；同循环带齐三核并奏四频，终结循环。'
+    );
+
+    const slotsGrid = mk('div', 'console-slots-grid');
     this.slotsGrid = slotsGrid;
 
     for (let i = 0; i < SLOT_SPECS.length; i++) {
       const spec = SLOT_SPECS[i];
-      const slotCard = document.createElement('div');
-      slotCard.className = `console-slot ${spec.accentClass}`;
+      const slotCard = mk('div', `console-slot ${spec.accentClass}`);
+      const slotHead = mk('div', 'console-slot-title', spec.title);
+      const readoutEl = mk('div', 'console-slot-readout');
+      const dialRow = mk('div', 'console-dial-row');
 
-      const slotHead = document.createElement('div');
-      slotHead.className = 'console-slot-title';
-      slotHead.textContent = spec.title;
-
-      const readoutEl = document.createElement('div');
-      readoutEl.className = 'console-slot-readout';
-
-      // Dial controls row: Symbol cycle + Number stepper / direct numeric input
-      const dialRow = document.createElement('div');
-      dialRow.className = 'console-dial-row';
-
-      const symBtn = document.createElement('button');
-      symBtn.type = 'button';
-      symBtn.className = 'console-sym-btn';
+      const symBtn = mk('button', 'console-sym-btn');
       symBtn.title = '点击切换古代共鸣符文';
 
-      const numGroup = document.createElement('div');
-      numGroup.className = 'console-num-group';
-
-      const decBtn = document.createElement('button');
-      decBtn.type = 'button';
-      decBtn.className = 'console-step-btn';
-      decBtn.textContent = '−';
+      const numGroup = mk('div', 'console-num-group');
+      const decBtn = mk('button', 'console-step-btn', '−');
       decBtn.setAttribute('aria-label', `${spec.title} 数值减一`);
 
       const numInput = document.createElement('input');
@@ -180,22 +149,14 @@ export class EndgameConsoleModal {
       numInput.className = 'console-num-input';
       numInput.setAttribute('aria-label', `${spec.title} 两位频率数值`);
 
-      const incBtn = document.createElement('button');
-      incBtn.type = 'button';
-      incBtn.className = 'console-step-btn';
-      incBtn.textContent = '+';
+      const incBtn = mk('button', 'console-step-btn', '+');
       incBtn.setAttribute('aria-label', `${spec.title} 数值加一`);
 
       numGroup.append(decBtn, numInput, incBtn);
       dialRow.append(symBtn, numGroup);
 
-      const hintEl = document.createElement('div');
-      hintEl.className = 'console-slot-hint';
-
-      const fillBtn = document.createElement('button');
-      fillBtn.type = 'button';
-      fillBtn.className = 'console-fill-btn';
-      fillBtn.textContent = '一键共振填入';
+      const hintEl = mk('div', 'console-slot-hint');
+      const fillBtn = mk('button', 'console-fill-btn', '一键共振填入');
 
       slotCard.append(slotHead, readoutEl, dialRow, hintEl, fillBtn);
       slotsGrid.append(slotCard);
@@ -213,6 +174,17 @@ export class EndgameConsoleModal {
       };
       this.slots.push(rt);
 
+      const preview = (hover: boolean) => {
+        if (!this.isActivating && this.isSlotKnown(rt.spec)) this.onPreviewFrequency(rt.spec.code, hover);
+      };
+      const stepNum = (delta: number, tone = true) => {
+        if (this.isActivating) return;
+        rt.numVal = (rt.numVal + delta + 100) % 100;
+        this.clearSlotErrors();
+        this.renderSlot(rt);
+        if (tone) this.onTone();
+      };
+
       symBtn.addEventListener('click', () => {
         if (this.isActivating) return;
         rt.symbolIdx = (rt.symbolIdx + 1) % SYMBOLS.length;
@@ -225,39 +197,14 @@ export class EndgameConsoleModal {
         }
       });
 
-      const previewHover = () => {
-        if (this.isActivating || !this.isSlotKnown(rt.spec)) return;
-        this.onPreviewFrequency(rt.spec.code, true);
-      };
-      symBtn.addEventListener('mouseenter', previewHover);
-      readoutEl.addEventListener('mouseenter', previewHover);
-      readoutEl.addEventListener('click', () => {
-        if (this.isActivating || !this.isSlotKnown(rt.spec)) return;
-        this.onPreviewFrequency(rt.spec.code, false);
-      });
-      hintEl.addEventListener('click', () => {
-        if (this.isActivating || !this.isSlotKnown(rt.spec)) return;
-        this.onPreviewFrequency(rt.spec.code, false);
-      });
-
-      decBtn.addEventListener('click', () => {
-        if (this.isActivating) return;
-        rt.numVal = (rt.numVal + 99) % 100;
-        this.clearSlotErrors();
-        this.renderSlot(rt);
-        this.onTone();
-      });
-
-      incBtn.addEventListener('click', () => {
-        if (this.isActivating) return;
-        rt.numVal = (rt.numVal + 1) % 100;
-        this.clearSlotErrors();
-        this.renderSlot(rt);
-        this.onTone();
-      });
+      symBtn.addEventListener('mouseenter', () => preview(true));
+      readoutEl.addEventListener('mouseenter', () => preview(true));
+      readoutEl.addEventListener('click', () => preview(false));
+      hintEl.addEventListener('click', () => preview(false));
+      decBtn.addEventListener('click', () => stepNum(-1));
+      incBtn.addEventListener('click', () => stepNum(1));
 
       numInput.addEventListener('keydown', (e) => {
-        // Prevent game keyboard bindings while typing directly in frequency input
         e.stopPropagation();
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -265,14 +212,9 @@ export class EndgameConsoleModal {
         } else if (e.key === 'Escape') {
           e.preventDefault();
           this.close();
-        } else if (e.key === 'ArrowUp') {
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
           e.preventDefault();
-          rt.numVal = (rt.numVal + 1) % 100;
-          this.renderSlot(rt);
-        } else if (e.key === 'ArrowDown') {
-          e.preventDefault();
-          rt.numVal = (rt.numVal + 99) % 100;
-          this.renderSlot(rt);
+          stepNum(e.key === 'ArrowUp' ? 1 : -1, false);
         }
       });
 
@@ -296,9 +238,7 @@ export class EndgameConsoleModal {
       });
     }
 
-    this.fourthToggleBtn = document.createElement('button');
-    this.fourthToggleBtn.type = 'button';
-    this.fourthToggleBtn.className = 'console-fourth-toggle';
+    this.fourthToggleBtn = mk('button', 'console-fourth-toggle');
     this.fourthToggleBtn.addEventListener('click', () => {
       if (this.isActivating) return;
       this.fourthExpanded = !this.fourthExpanded;
@@ -308,16 +248,10 @@ export class EndgameConsoleModal {
       this.refreshStatusHint();
     });
 
-    this.statusBar = document.createElement('div');
-    this.statusBar.className = 'console-status';
+    this.statusBar = mk('div', 'console-status');
+    const footerActions = mk('div', 'console-actions');
 
-    const footerActions = document.createElement('div');
-    footerActions.className = 'console-actions';
-
-    this.fillAllBtn = document.createElement('button');
-    this.fillAllBtn.type = 'button';
-    this.fillAllBtn.className = 'console-btn secondary';
-    this.fillAllBtn.textContent = '✦ 一键填入已发现频率';
+    this.fillAllBtn = mk('button', 'console-btn secondary', '✦ 一键填入已发现频率');
     this.fillAllBtn.addEventListener('click', () => {
       if (this.isActivating) return;
       const active = this.getActiveSlots();
@@ -341,15 +275,12 @@ export class EndgameConsoleModal {
       }
     });
 
-    this.submitBtn = document.createElement('button');
-    this.submitBtn.type = 'button';
-    this.submitBtn.className = 'console-btn primary';
-    this.submitBtn.textContent = '✦ 启动恒星回响调谐';
+    this.submitBtn = mk('button', 'console-btn primary', '✦ 启动恒星回响调谐');
     this.submitBtn.addEventListener('click', () => this.submit());
 
     footerActions.append(this.fillAllBtn, this.submitBtn);
 
-    body.append(intro, slotsGrid, this.fourthToggleBtn, this.statusBar, footerActions);
+    body.append(relicWrap, intro, slotsGrid, this.fourthToggleBtn, this.statusBar, footerActions);
     card.append(header, body);
     this.backdrop.append(card);
     this.backdrop.addEventListener('click', (e) => {
@@ -363,13 +294,27 @@ export class EndgameConsoleModal {
     return this.openFlag;
   }
 
-  public open(): void {
+  public open(relicMask = 0): void {
     this.clearPendingTimer();
     this.openFlag = true;
     this.isActivating = false;
+    this.relicMask = relicMask & 7;
 
-    // Auto-expand 4th slot if hollow_freq or hollow_debris is already recorded in ShipLog
-    this.fourthExpanded = this.isSlotKnown(this.slots[3].spec);
+    const hasAllRelics = this.hasAllRelics();
+    let ownedCount = 0;
+    for (let i = 0; i < RELIC_LIST.length; i++) {
+      const r = RELIC_LIST[i];
+      const owned = (this.relicMask & r.bit) !== 0;
+      if (owned) ownedCount++;
+      const el = this.relicSlotEls[i];
+      el.classList.toggle('owned', owned);
+      el.title = `${r.icon} ${r.name}（${r.origin} · ${owned ? '本轮已携带' : '本轮未获取'}）`;
+    }
+    this.relicWrap.classList.toggle('all-ready', hasAllRelics);
+    this.relicCountEl.textContent = hasAllRelics ? '✦ 核心 3/3 就位' : `实体核心 ${ownedCount}/3`;
+
+    // Auto-expand 4th slot if hollow_freq/hollow_debris is recorded or all 3 relics are carried
+    this.fourthExpanded = this.isSlotKnown(this.slots[3].spec) || hasAllRelics;
 
     for (let i = 0; i < this.slots.length; i++) {
       const rt = this.slots[i];
@@ -406,17 +351,33 @@ export class EndgameConsoleModal {
     return this.fourthExpanded ? this.slots : this.slots.slice(0, 3);
   }
 
+  private hasAllRelics(): boolean {
+    return this.relicMask === 7;
+  }
+
+  private getRelicCount(): number {
+    const m = this.relicMask;
+    return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1);
+  }
+
   private syncFourthSlotUI(): void {
     const fourth = this.slots[3];
     const expanded = this.fourthExpanded;
+    const trueReady = expanded && this.hasAllRelics();
     fourth.cardEl.style.display = expanded ? 'flex' : 'none';
     this.slotsGrid.classList.toggle('has-four', expanded);
     this.card.classList.toggle('tetrad-mode', expanded);
+    this.card.classList.toggle('true-mode', trueReady);
+    this.submitBtn.classList.toggle('true-mode', trueReady);
     this.fourthToggleBtn.classList.toggle('expanded', expanded);
     this.fourthToggleBtn.textContent = expanded
-      ? '[ − 收起第四谐振槽（切换回三频普通调谐） ]'
-      : '[ + 展开第四谐振槽 · 碎空共振（●） ]';
-    this.submitBtn.textContent = expanded ? '✦ 启动四频圆满谐振' : '✦ 启动恒星回响调谐';
+      ? '[ − 收起第四谐振槽（回三频调谐） ]'
+      : '[ + 展开第四谐振槽 · 碎空（●） ]';
+    this.submitBtn.textContent = trueReady
+      ? '✦ 嵌入三核 · 终结时间循环'
+      : expanded
+        ? '✦ 启动四频星环谐振'
+        : '✦ 启动恒星回响调谐';
     const knownActive = this.getActiveSlots().filter((rt) => this.isSlotKnown(rt.spec)).length;
     this.fillAllBtn.style.display = knownActive > 0 ? 'inline-flex' : 'none';
   }
@@ -425,23 +386,20 @@ export class EndgameConsoleModal {
     const active = this.getActiveSlots();
     const need = active.length;
     const knownCount = active.filter((rt) => this.isSlotKnown(rt.spec)).length;
+    const trueReady = need === 4 && this.hasAllRelics();
     if (knownCount === need) {
       this.setStatus(
-        need === 4
-          ? '✦ 已集齐全部 4 段共鸣频率！一键填入并启动四频圆满谐振（真终局）。'
-          : '飞船日志已集齐全部 3 段共鸣频率！可一键共振填入并启动调谐。',
+        trueReady
+          ? '✦ 三核就位、四频齐鸣！填入即可嵌入三核终结循环（真结局）。'
+          : need === 4
+            ? `已集齐 4 频（核心 ${this.getRelicCount()}/3）：可启星环结局，携齐三核进真结局。`
+            : '日志已集齐 3 段共鸣频率！可一键填入并启动调谐。',
         'ready'
       );
     } else if (knownCount > 0) {
-      this.setStatus(
-        `已收录 ${knownCount} / ${need} 段频率。仍可手动输入全部频率完成纯知识调谐！`,
-        'info'
-      );
+      this.setStatus(`已收录 ${knownCount}/${need} 段频率，也可手动输入调谐。`, 'info');
     } else {
-      this.setStatus(
-        '尚未在日志中收录共鸣频率（懂规律的探索者也可直接手动调谐输入）。',
-        'info'
-      );
+      this.setStatus('日志尚未收录频率，懂规律者可直接手动调谐。', 'info');
     }
   }
 
@@ -509,12 +467,18 @@ export class EndgameConsoleModal {
       return;
     }
 
-    const kind: EndingKind = this.fourthExpanded ? 'tetrad' : 'triad';
+    const kind: EndingKind = !this.fourthExpanded
+      ? 'triad'
+      : this.hasAllRelics()
+        ? 'true'
+        : 'tetrad';
     this.isActivating = true;
     this.setStatus(
-      kind === 'tetrad'
-        ? '✦ 四段古代频率圆满共振！正在拉起紫金引力虹吸桥、重塑黄金乡新生星环...'
-        : '✦ 三段古代频率完美共振！正在唤醒恒星赫利俄斯回响场...',
+      kind === 'true'
+        ? '✦ 三核归位 · 四频闭合！正在彻底终结时间循环...'
+        : kind === 'tetrad'
+          ? '✦ 四频圆满共振！正在点亮黄金乡星环余晖...'
+          : '✦ 三频完美共振！正在唤醒赫利俄斯回响场...',
       'success'
     );
     this.pendingTimer = window.setTimeout(() => {

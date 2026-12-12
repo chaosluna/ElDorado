@@ -283,12 +283,7 @@ class ElDoradoGame {
           return true;
         }
         if (!e.repeat) {
-          let idx = -1;
-          if (e.code === 'Digit1' || e.code === 'Numpad1' || e.key === '1') idx = 0;
-          else if (e.code === 'Digit2' || e.code === 'Numpad2' || e.key === '2') idx = 1;
-          else if (e.code === 'Digit3' || e.code === 'Numpad3' || e.key === '3') idx = 2;
-          else if (e.code === 'Digit4' || e.code === 'Numpad4' || e.key === '4') idx = 3;
-          else if (e.code === 'Digit5' || e.code === 'Numpad5' || e.key === '5') idx = 4;
+          const idx = '12345'.indexOf(e.key);
           if (idx >= 0 && this.hud.selectDialogueChoice(idx)) {
             e.preventDefault();
             return true;
@@ -297,10 +292,7 @@ class ElDoradoGame {
         if (
           e.code === 'Tab' ||
           e.code === 'Space' ||
-          e.code === 'ArrowUp' ||
-          e.code === 'ArrowDown' ||
-          e.code === 'ArrowLeft' ||
-          e.code === 'ArrowRight'
+          e.code.startsWith('Arrow')
         ) {
           e.preventDefault();
         }
@@ -380,6 +372,7 @@ class ElDoradoGame {
         this.orreryScrubSec = null;
         this.sound.stopAllContinuous();
         this.log.discover('echo_core');
+        this.log.discover('true_ending_rite');
         this.state.triggerEnding(kind);
         if (this.state.ending) {
           this.endingOverlay.show(this.state.ending);
@@ -1266,27 +1259,10 @@ class ElDoradoGame {
       }
       for (const act of mechEvents.sensorActivated) {
         this.sound.playSensorProgress(1, act.kind);
-        const s = act.sensor;
-        if (s.id === 'obs_sand_lamp') {
-          this.sound.playClueChime(false);
-          this.hud.showToast(
-            '✦ 试验感应皿已注满金沙！观测站穹顶星图灯点亮——沙漏星也有同源机关'
-          );
-        } else if (s.id === 'hg_sand_scale') {
-          this.hud.showToast('✦ 左秤压重感应皿已充能满格！上殿古代光门已开启！');
-        } else if (s.id === 'hw_hydro_sensor') {
-          this.hud.showToast('✦ 沉沙水感皿蓄水达标！深层隐藏密室光门已开启！');
-        } else if (s.id === 'comet_hydro_sensor') {
-          this.hud.showToast('✦ 寒核水感皿蓄水达标！再激活汽压皿即可开启双联光门');
-        } else if (s.id === 'comet_steam_sensor') {
-          this.hud.showToast('✦ 寒核汽压皿稳压达标！');
-        } else if (s.id === 'hg_hydro_sensor') {
-          this.hud.showToast('✦ 沙下水感皿蓄水达标！沙下秘室光门已开启！');
-        } else if (s.id === 'hw_sunwell_light') {
-          this.hud.showToast('✦ 日晷光敏晶皿充能满格！地下日晷密室光门已开启！');
-        } else if (s.id === 'hollow_steam_sensor') {
-          this.hud.showToast('✦ 暗腔汽压皿稳压达标！天文台西下方维护光门已开启！');
-        }
+        const sid = act.sensor.id;
+        if (sid === 'obs_sand_lamp') this.sound.playClueChime(false);
+        const msg = SENSOR_TOASTS[sid];
+        if (msg) this.hud.showToast(msg);
       }
       for (const d of mechEvents.doorsToggled) {
         this.sound.playGateToggle(d.open);
@@ -1338,28 +1314,18 @@ class ElDoradoGame {
       const dozeCtx = this.getDozeContext();
       if (dozeCtx) {
         this.performDoze(dozeCtx.placeName, dozeCtx.safeX, dozeCtx.safeY);
-      } else if (
-        this.state.loop.phase === 'ACTIVE' &&
-        this.activeOxygenVent &&
-        !this.planet.isVentDozeSafe(this.activeOxygenVent)
-      ) {
-        this.hud.showToast('⚠ 该补氧晶簇位于易掩埋区域，无法安全打盹快进！');
-      } else if (
-        this.state.loop.phase !== 'ACTIVE' &&
-        (this.activeOxygenVent ||
-          this.currentInteractable?.kind === 'campfire' ||
-          this.currentInteractable?.kind === 'ship')
-      ) {
-        this.hud.showToast('时间静止中，激活观测站记忆雕像开启时间循环后可打盹快进');
-      } else if (
-        this.state.loop.phase === 'ACTIVE' &&
-        this.currentInteractable?.kind === 'ship' &&
-        this.planet.planetId === 'homeworld' &&
-        !this.state.shipUnlocked
-      ) {
-        this.hud.showToast('飞船尚未解锁，请先输入发射密码或在篝火、补氧晶簇旁打盹快进');
       } else {
-        this.hud.showToast('需在篝火、船舱或补氧晶簇旁才可打盹快进');
+        const k = this.currentInteractable?.kind;
+        const active = this.state.loop.phase === 'ACTIVE';
+        const msg =
+          active && this.activeOxygenVent && !this.planet.isVentDozeSafe(this.activeOxygenVent)
+            ? '⚠ 该补氧晶簇位于易掩埋区域，无法安全打盹快进！'
+            : !active && (this.activeOxygenVent || k === 'campfire' || k === 'ship')
+              ? '时间静止中，激活观测站记忆雕像开启时间循环后可打盹快进'
+              : active && k === 'ship' && this.planet.planetId === 'homeworld' && !this.state.shipUnlocked
+                ? '飞船尚未解锁，请先输入发射密码或在篝火、补氧晶簇旁打盹快进'
+                : '需在篝火、船舱或补氧晶簇旁才可打盹快进';
+        this.hud.showToast(msg);
       }
     } else if (snap.interactPressed && this.currentInteractable) {
       this.handlePlanetInteract(this.currentInteractable);
@@ -1494,44 +1460,17 @@ class ElDoradoGame {
   } | null {
     if (this.state.mode !== 'PLANET' || this.state.loop.phase !== 'ACTIVE') return null;
     const meta = this.planet.meta;
-
-    if (this.currentInteractable?.kind === 'campfire') {
-      return {
-        desktop: '篝火打盹（快进 30s）',
-        touch: '打盹 +30s',
-        placeName: '篝火旁',
-        safeX: meta.spawnX,
-        safeY: meta.spawnY,
-        viaPrimary: true,
-      };
+    const k = this.currentInteractable?.kind;
+    if (k === 'campfire') {
+      return { desktop: '篝火打盹（快进 30s）', touch: '打盹 +30s', placeName: '篝火旁', safeX: meta.spawnX, safeY: meta.spawnY, viaPrimary: true };
     }
-
-    const onAlien = this.planet.planetId !== 'homeworld';
-    if (
-      this.currentInteractable?.kind === 'ship' &&
-      (onAlien || (this.state.shipUnlocked && this.log.hasLinkedStatue))
-    ) {
-      return {
-        desktop: '船舱打盹（快进 30s）',
-        touch: '打盹 +30s',
-        placeName: '飞船舱内',
-        safeX: meta.shipX - 18,
-        safeY: meta.shipY,
-        viaPrimary: false,
-      };
+    if (k === 'ship' && (this.planet.planetId !== 'homeworld' || (this.state.shipUnlocked && this.log.hasLinkedStatue))) {
+      return { desktop: '船舱打盹（快进 30s）', touch: '打盹 +30s', placeName: '飞船舱内', safeX: meta.shipX - 18, safeY: meta.shipY, viaPrimary: false };
     }
-
     if (this.activeOxygenVent && this.planet.isVentDozeSafe(this.activeOxygenVent)) {
-      return {
-        desktop: '晶簇旁打盹（快进 30s）',
-        touch: '晶簇打盹 +30s',
-        placeName: this.activeOxygenVent.label,
-        safeX: this.activeOxygenVent.x,
-        safeY: this.activeOxygenVent.y,
-        viaPrimary: false,
-      };
+      const v = this.activeOxygenVent;
+      return { desktop: '晶簇旁打盹（快进 30s）', touch: '晶簇打盹 +30s', placeName: v.label, safeX: v.x, safeY: v.y, viaPrimary: false };
     }
-
     return null;
   }
 
@@ -1608,7 +1547,8 @@ class ElDoradoGame {
     const hasAllFourFreqs = hasThreeBaseFreqs && hasHollowFreq;
     const hasAllRelics = this.state.inventory.hasAll;
     const relicCount = this.state.inventory.count;
-    const readyForTrueRite = hasAllFourFreqs || this.log.has('echo_core');
+    const readyForTrueRite =
+      hasAllFourFreqs || this.log.has('echo_core') || this.log.has('true_ending_rite');
 
     let greeting: string;
     if (!this.log.launchCodeKnown) {
@@ -1662,28 +1602,17 @@ class ElDoradoGame {
         '“你是说每隔三分半太阳就炸一次，只有你记着一切？听着像胡话……可你连旧飞船的启动码都背得出来，我信你。先民留下雕像和共鸣频率，八成就是为了拦住这一刻。”';
     }
 
+    const ask = (label: string, reply: string): DialogueChoice => ({
+      label,
+      action: () => {
+        this.sound.playUiClick(true);
+        this.hud.updateDialogueText(reply);
+      },
+    });
     const choices: DialogueChoice[] = [
-      {
-        label: '下一步去哪逛逛？',
-        action: () => {
-          this.sound.playUiClick(true);
-          this.hud.updateDialogueText(nextStepReply);
-        },
-      },
-      {
-        label: '采样枪和信标怎么顺手？',
-        action: () => {
-          this.sound.playUiClick(true);
-          this.hud.updateDialogueText(toolsReply);
-        },
-      },
-      {
-        label: '太阳和循环是怎么回事？',
-        action: () => {
-          this.sound.playUiClick(true);
-          this.hud.updateDialogueText(loreReply);
-        },
-      },
+      ask('下一步去哪逛逛？', nextStepReply),
+      ask('采样枪和信标怎么顺手？', toolsReply),
+      ask('太阳和循环是怎么回事？', loreReply),
     ];
 
     if (this.state.loop.phase === 'ACTIVE') {
@@ -1782,7 +1711,7 @@ class ElDoradoGame {
         this.log.discover('echo_core');
         this.resetInputAndTouches();
         this.sound.playUiClick(true);
-        this.endgameConsole.open();
+        this.endgameConsole.open(this.state.inventory.bitmask);
         break;
 
       case 'relic_sand_prism':
@@ -1806,6 +1735,7 @@ class ElDoradoGame {
 
   private collectRelic(id: RelicId, extraFlag: string, prefix: string, effect: string): void {
     if (!this.state.inventory.add(id)) return;
+    this.log.discover('true_ending_rite');
     this.planet.meta.extras[extraFlag] = true;
     this.cameraShakeTimer = 0.45;
     this.sound.playClueChime(true);
@@ -1855,6 +1785,7 @@ class ElDoradoGame {
               this.hud.hideDialogue(true);
               this.resetInputAndTouches();
               if (this.state.inventory.add('memory_core')) {
+                this.log.discover('true_ending_rite');
                 this.planet.openObservatoryEastGate();
                 this.sound.playGateToggle(false);
                 this.hud.showToast(
@@ -2255,7 +2186,11 @@ class ElDoradoGame {
     hd.beacon = hudBeacon;
     const relicMask = this.state.inventory.bitmask;
     hd.relicMask = relicMask;
-    hd.showRelics = relicMask > 0 || this.hasAllFourFreqs() || this.log.has('echo_core');
+    hd.showRelics =
+      relicMask > 0 ||
+      this.hasAllFourFreqs() ||
+      this.log.has('echo_core') ||
+      this.log.has('true_ending_rite');
     hd.anchorDetached = (relicMask & 1) !== 0;
     this.hud.update(hd);
 
@@ -2312,10 +2247,7 @@ class ElDoradoGame {
       ctx.fillStyle = `rgba(6, 10, 24, ${alpha.toFixed(3)})`;
       ctx.fillRect(0, 0, cw, ch);
       if (alpha > 0.25) {
-        ctx.fillStyle = `rgba(235, 224, 255, ${Math.min(1, alpha * 1.3).toFixed(3)})`;
-        ctx.font = `bold ${Math.max(13, Math.floor(overlayFontBase * 0.022))}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText(this.dozeOverlayLabel, cw * 0.5, overlayCenterY, cw * 0.9);
+        this.drawOverlayText(ctx, this.dozeOverlayLabel, `rgba(235, 224, 255, ${Math.min(1, alpha * 1.3).toFixed(3)})`, cw, overlayCenterY, overlayFontBase);
       }
     }
 
@@ -2339,20 +2271,14 @@ class ElDoradoGame {
           ctx.fillRect(0, 0, cw, ch);
         }
         if (veilAlpha > 0.35) {
-          ctx.fillStyle = veilAlpha > 0.85 ? '#26124d' : `rgba(255, 245, 255, ${veilAlpha.toFixed(3)})`;
-          ctx.font = `bold ${Math.max(13, Math.floor(overlayFontBase * 0.022))}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.fillText(tr.label, cw * 0.5, overlayCenterY, cw * 0.9);
+          this.drawOverlayText(ctx, tr.label, veilAlpha > 0.85 ? '#26124d' : `rgba(255, 245, 255, ${veilAlpha.toFixed(3)})`, cw, overlayCenterY, overlayFontBase);
         }
       } else {
         const alpha = p < 0.5 ? p * 2 : (1 - p) * 2;
         ctx.fillStyle = `rgba(5, 10, 22, ${Math.min(1, alpha)})`;
         ctx.fillRect(0, 0, cw, ch);
         if (alpha > 0.35) {
-          ctx.fillStyle = `rgba(225, 245, 255, ${alpha})`;
-          ctx.font = `bold ${Math.max(13, Math.floor(overlayFontBase * 0.022))}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.fillText(tr.label, cw * 0.5, overlayCenterY, cw * 0.9);
+          this.drawOverlayText(ctx, tr.label, `rgba(225, 245, 255, ${alpha})`, cw, overlayCenterY, overlayFontBase);
         }
       }
     }
@@ -2400,13 +2326,25 @@ class ElDoradoGame {
       if (veilAlpha > 0.001) {
         ctx.fillStyle = `rgba(240, 250, 255, ${veilAlpha.toFixed(3)})`;
         ctx.fillRect(0, 0, cw, ch);
-
-        ctx.fillStyle = `rgba(14, 24, 48, ${veilAlpha.toFixed(3)})`;
-        ctx.font = `bold ${Math.max(14, Math.floor(overlayFontBase * 0.024))}px sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.fillText(sn.reason, cw * 0.5, overlayCenterY, cw * 0.9);
+        this.drawOverlayText(ctx, sn.reason, `rgba(14, 24, 48, ${veilAlpha.toFixed(3)})`, cw, overlayCenterY, overlayFontBase, 0.024, 14);
       }
     }
+  }
+
+  private drawOverlayText(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    color: string,
+    cw: number,
+    y: number,
+    fontBase: number,
+    ratio = 0.022,
+    minPx = 13
+  ): void {
+    ctx.fillStyle = color;
+    ctx.font = `bold ${Math.max(minPx, Math.floor(fontBase * ratio))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(text, cw * 0.5, y, cw * 0.9);
   }
 
   private renderPlanetView(ctx: CanvasRenderingContext2D, cw: number, ch: number, alpha: number): void {
@@ -2621,6 +2559,17 @@ class ElDoradoGame {
     ctx.imageSmoothingEnabled = false;
   }
 }
+
+const SENSOR_TOASTS: Record<string, string> = {
+  obs_sand_lamp: '✦ 试验感应皿已注满金沙！观测站穹顶星图灯点亮——沙漏星也有同源机关',
+  hg_sand_scale: '✦ 左秤压重感应皿已充能满格！上殿古代光门已开启！',
+  hw_hydro_sensor: '✦ 沉沙水感皿蓄水达标！深层隐藏密室光门已开启！',
+  comet_hydro_sensor: '✦ 寒核水感皿蓄水达标！再激活汽压皿即可开启双联光门',
+  comet_steam_sensor: '✦ 寒核汽压皿稳压达标！',
+  hg_hydro_sensor: '✦ 沙下水感皿蓄水达标！沙下秘室光门已开启！',
+  hw_sunwell_light: '✦ 日晷光敏晶皿充能满格！地下日晷密室光门已开启！',
+  hollow_steam_sensor: '✦ 暗腔汽压皿稳压达标！天文台西下方维护光门已开启！',
+};
 
 const STATIC_INTERACT_LABELS: Record<string, readonly [string, string]> = {
   npc_ela: ['与 领航员艾拉 对话', '对话'],
