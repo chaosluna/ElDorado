@@ -9,6 +9,66 @@ const drawCircle = (ctx: CanvasRenderingContext2D, x: number, y: number, r: numb
   else ctx.stroke();
 };
 
+// Precomputed unit-circle dash vertices (16 crisp dashes) to avoid expensive ctx.setLineDash() per frame
+const DASH_RING_SEGS = 16;
+const DASH_RING_COS = new Float32Array(DASH_RING_SEGS * 2);
+const DASH_RING_SIN = new Float32Array(DASH_RING_SEGS * 2);
+for (let i = 0; i < DASH_RING_SEGS; i++) {
+  const a0 = (i / DASH_RING_SEGS) * TAU;
+  const a1 = ((i + 0.56) / DASH_RING_SEGS) * TAU;
+  DASH_RING_COS[i * 2] = Math.cos(a0);
+  DASH_RING_SIN[i * 2] = Math.sin(a0);
+  DASH_RING_COS[i * 2 + 1] = Math.cos(a1);
+  DASH_RING_SIN[i * 2 + 1] = Math.sin(a1);
+}
+
+const drawDashedRing = (ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) => {
+  ctx.beginPath();
+  for (let i = 0; i < DASH_RING_SEGS * 2; i += 2) {
+    ctx.moveTo(cx + DASH_RING_COS[i] * r, cy + DASH_RING_SIN[i] * r);
+    ctx.lineTo(cx + DASH_RING_COS[i + 1] * r, cy + DASH_RING_SIN[i + 1] * r);
+  }
+  ctx.stroke();
+};
+
+const drawDashedLine = (
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  dashLen = 4,
+  gapLen = 3
+) => {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  if (dist < 0.5) return;
+  const inv = 1 / dist;
+  const ux = dx * inv;
+  const uy = dy * inv;
+  const step = dashLen + gapLen;
+  ctx.beginPath();
+  for (let d = 0; d < dist; d += step) {
+    const end = d + dashLen < dist ? d + dashLen : dist;
+    ctx.moveTo(x0 + ux * d, y0 + uy * d);
+    ctx.lineTo(x0 + ux * end, y0 + uy * end);
+  }
+  ctx.stroke();
+};
+
+const ORBIT_MAP_HALF_W = 264;
+const ORBIT_MAP_HALF_H = 236;
+const ORBIT_MAP_W = ORBIT_MAP_HALF_W * 2;
+const ORBIT_MAP_H = ORBIT_MAP_HALF_H * 2;
+const MAX_TEXT_SPRITES = 96;
+
+interface CachedTextSprite {
+  canvas: HTMLCanvasElement;
+  w: number;
+  h: number;
+}
+
 export const COMET_MELT_HEAT_THRESHOLD = 0.65;
 export const ORBIT_LEAD_ARC_SECONDS = 10;
 const HEAT_DIST_FAR = 190;
@@ -109,6 +169,7 @@ export class SolarSystem {
   public readonly orbits: Float32Array[] = [];
   private readonly leadX = new Float32Array(20);
   private readonly leadY = new Float32Array(20);
+  private readonly clickTargetPool: SpaceWaypointHitbox[] = [];
   private readonly twCache = new Map<string, number>();
   private readonly tmp = { x: 0, y: 0 };
   private cachedCometThermalArc: CometThermalArc | null = null;
@@ -116,6 +177,12 @@ export class SolarSystem {
   private bgW = 0;
   private bgH = 0;
   private coronas: HTMLCanvasElement[] | null = null;
+  private orbitMapC: HTMLCanvasElement | null = null;
+  private orbitMapKey = '';
+  private spriteScale = 0;
+  private readonly pillSprites = new Map<string, CachedTextSprite>();
+  private readonly labelSprites = new Map<string, CachedTextSprite>();
+  private measureCtx: CanvasRenderingContext2D | null = null;
 
   constructor() {
     this.planets = [
@@ -210,6 +277,9 @@ export class SolarSystem {
 
     this.stars = this.generateStarfield(160);
     this.cachedCometThermalArc = this.getCometThermalArc(28);
+    for (let i = 0; i < 8; i++) {
+      this.clickTargetPool.push({ planet: this.planets[0], sx: 0, sy: 0, hitRadius: 0 });
+    }
     this.initCaches();
     this.update(0);
     this.prevOrbitTime = this.orbitTime;
@@ -250,6 +320,7 @@ export class SolarSystem {
     });
     const w = document.createElement('canvas').getContext('2d');
     if (w) {
+      this.measureCtx = w;
       const sample = this.planets.map((p) => p.name).join('') + '☀✦✓◎0123456789m';
       for (const f of ['bold 9.5px sans-serif', 'bold 8.5px monospace', 'bold 7.5px sans-serif', '8px sans-serif']) {
         w.font = f; w.fillText(sample, 0, 12);
@@ -257,33 +328,198 @@ export class SolarSystem {
     }
   }
 
+  private pushClickTarget(planet: PlanetBody, sx: number, sy: number, hitRadius: number): void {
+    const idx = this.lastClickTargets.length;
+    let slot = this.clickTargetPool[idx];
+    if (!slot) {
+      slot = { planet, sx, sy, hitRadius };
+      this.clickTargetPool.push(slot);
+    } else {
+      slot.planet = planet;
+      slot.sx = sx;
+      slot.sy = sy;
+      slot.hitRadius = hitRadius;
+    }
+    this.lastClickTargets.push(slot);
+  }
+
+  private quantizeSpriteScale(renderScale: number): number {
+    const clamped = renderScale < 1 ? 1 : renderScale > 2.5 ? 2.5 : renderScale;
+    const q = Math.round(clamped * 4) * 0.25;
+    if (q !== this.spriteScale) {
+      this.spriteScale = q;
+      this.pillSprites.clear();
+      this.labelSprites.clear();
+    }
+    return q;
+  }
+
   public ensureBg(cw: number, ch: number): HTMLCanvasElement | null {
-    if (typeof document === 'undefined' || cw <= 0 || ch <= 0) return null;
-    if (this.bgC && this.bgW === cw && this.bgH === ch) return this.bgC;
+    const iw = cw | 0;
+    const ih = ch | 0;
+    if (typeof document === 'undefined' || iw <= 0 || ih <= 0) return null;
+    if (this.bgC && this.bgW === iw && this.bgH === ih) return this.bgC;
     const c = (this.bgC ??= document.createElement('canvas'));
-    c.width = this.bgW = cw; c.height = this.bgH = ch;
+    c.width = this.bgW = iw;
+    c.height = this.bgH = ih;
     const g = c.getContext('2d', { alpha: false });
     if (!g) return null;
     g.fillStyle = '#050814';
-    g.fillRect(0, 0, cw, ch);
-    const neb = g.createRadialGradient(cw * 0.5, ch * 0.5, 10, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.65);
+    g.fillRect(0, 0, iw, ih);
+    const neb = g.createRadialGradient(iw * 0.5, ih * 0.5, 10, iw * 0.5, ih * 0.5, Math.max(iw, ih) * 0.65);
     neb.addColorStop(0, 'rgba(22,34,68,.45)');
     neb.addColorStop(0.55, 'rgba(10,16,36,.25)');
     neb.addColorStop(1, 'rgba(5,8,20,0)');
-    g.fillStyle = neb; g.fillRect(0, 0, cw, ch);
-    const ps = Math.max(1, Math.round(Math.min(cw, ch) / 480));
+    g.fillStyle = neb;
+    g.fillRect(0, 0, iw, ih);
+    const ps = Math.max(1, Math.round(Math.min(iw, ih) / 480));
     for (let i = 32; i < this.stars.length; i++) {
       const s = this.stars[i];
       g.fillStyle = `rgba(210,228,255,${(s.alpha * 0.85).toFixed(2)})`;
-      g.fillRect((s.x * cw / 1400) | 0, (s.y * ch / 900) | 0, s.size * ps, s.size * ps);
+      g.fillRect((s.x * iw / 1400) | 0, (s.y * ih / 900) | 0, s.size * ps, s.size * ps);
     }
     return c;
   }
 
   public drawBg(ctx: CanvasRenderingContext2D, cw: number, ch: number): void {
-    const bg = this.ensureBg(cw, ch);
+    const iw = cw | 0;
+    const ih = ch | 0;
+    const bg = this.ensureBg(iw, ih);
     if (bg) ctx.drawImage(bg, 0, 0);
-    else { ctx.fillStyle = '#050814'; ctx.fillRect(0, 0, cw, ch); }
+    else { ctx.fillStyle = '#050814'; ctx.fillRect(0, 0, iw, ih); }
+  }
+
+  private ensureOrbitMap(
+    lockedId: PlanetBody['id'] | null,
+    isHotNow: boolean,
+    qScale: number
+  ): HTMLCanvasElement | null {
+    if (typeof document === 'undefined') return null;
+    const key = `${lockedId ?? ''}|${isHotNow ? 1 : 0}|${qScale}`;
+    if (this.orbitMapC && this.orbitMapKey === key) return this.orbitMapC;
+    this.orbitMapKey = key;
+
+    const c = (this.orbitMapC ??= document.createElement('canvas'));
+    const pw = Math.ceil(ORBIT_MAP_W * qScale);
+    const ph = Math.ceil(ORBIT_MAP_H * qScale);
+    if (c.width !== pw || c.height !== ph) {
+      c.width = pw;
+      c.height = ph;
+    }
+    const g = c.getContext('2d');
+    if (!g) return null;
+
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, pw, ph);
+    g.setTransform(qScale, 0, 0, qScale, ORBIT_MAP_HALF_W * qScale, ORBIT_MAP_HALF_H * qScale);
+
+    for (let pi = 0; pi < this.planets.length; pi++) {
+      const p = this.planets[pi];
+      const poly = this.orbits[pi];
+      const isLocked = p.id === lockedId;
+      g.strokeStyle = isLocked
+        ? 'rgba(110, 245, 255, 0.42)'
+        : p.id === 'homeworld'
+          ? 'rgba(105, 226, 156, 0.22)'
+          : 'rgba(130, 175, 225, 0.16)';
+      g.lineWidth = isLocked ? 1.4 : 1;
+      g.beginPath();
+      for (let i = 0; i < poly.length; i += 2) {
+        if (i === 0) g.moveTo(poly[i], poly[i + 1]);
+        else g.lineTo(poly[i], poly[i + 1]);
+      }
+      g.stroke();
+    }
+
+    const thermalArc = (this.cachedCometThermalArc ??= this.getCometThermalArc(28));
+    if (thermalArc && thermalArc.points.length >= 2) {
+      const pts = thermalArc.points;
+      const p0 = pts[0];
+      const p1 = pts[pts.length - 1];
+
+      g.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        if (i === 0) g.moveTo(pts[i].x, pts[i].y);
+        else g.lineTo(pts[i].x, pts[i].y);
+      }
+      g.strokeStyle = isHotNow ? 'rgba(255, 158, 66, 0.34)' : 'rgba(255, 148, 62, 0.2)';
+      g.lineWidth = isHotNow ? 6.5 : 5;
+      g.lineCap = 'round';
+      g.stroke();
+
+      g.strokeStyle = '#ff983c';
+      g.lineWidth = isHotNow ? 2.6 : 2;
+      g.stroke();
+
+      const q1 = pts.length >> 2;
+      const q3 = pts.length - q1;
+      g.beginPath();
+      for (let i = q1; i < q3; i++) {
+        if (i === q1) g.moveTo(pts[i].x, pts[i].y);
+        else g.lineTo(pts[i].x, pts[i].y);
+      }
+      g.strokeStyle = '#58e4ff';
+      g.lineWidth = isHotNow ? 2.4 : 1.8;
+      g.stroke();
+
+      g.fillStyle = '#ffc978';
+      g.beginPath();
+      g.arc(p0.x, p0.y, 2.2, 0, TAU);
+      g.arc(p1.x, p1.y, 2.2, 0, TAU);
+      g.fill();
+    }
+
+    return c;
+  }
+
+  public drawCachedLabel(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    baselineY: number,
+    text: string,
+    font: string,
+    color: string,
+    renderScale = this.spriteScale || 1
+  ): void {
+    if (typeof document === 'undefined') {
+      ctx.font = font;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = color;
+      ctx.fillText(text, cx, baselineY);
+      return;
+    }
+    const qScale = this.quantizeSpriteScale(renderScale);
+    const key = `${font}|${color}|${text}`;
+    let sp = this.labelSprites.get(key);
+    if (!sp) {
+      if (this.labelSprites.size >= MAX_TEXT_SPRITES) {
+        const first = this.labelSprites.keys().next().value;
+        if (first !== undefined) this.labelSprites.delete(first);
+      }
+      const mc = (this.measureCtx ??= document.createElement('canvas').getContext('2d'));
+      let tw = text.length * 7;
+      if (mc) {
+        mc.font = font;
+        tw = mc.measureText(text).width;
+      }
+      const w = Math.ceil(tw + 6);
+      const h = 16;
+      const c = document.createElement('canvas');
+      c.width = Math.max(2, Math.ceil(w * qScale));
+      c.height = Math.max(2, Math.ceil(h * qScale));
+      const g = c.getContext('2d');
+      if (g) {
+        g.setTransform(qScale, 0, 0, qScale, 0, 0);
+        g.font = font;
+        g.textAlign = 'center';
+        g.textBaseline = 'alphabetic';
+        g.fillStyle = color;
+        g.fillText(text, w * 0.5, 12);
+      }
+      sp = { canvas: c, w, h };
+      this.labelSprites.set(key, sp);
+    }
+    ctx.drawImage(sp.canvas, cx - sp.w * 0.5, baselineY - 12, sp.w, sp.h);
   }
 
   public orbitXY(p: PlanetBody, timeSec: number, out: { x: number; y: number }): void {
@@ -316,15 +552,19 @@ export class SolarSystem {
     if (lockedId) {
       const locked = this.getPlanetById(lockedId);
       if (!locked) return null;
-      const d = Math.hypot(shipX - locked.x, shipY - locked.y);
-      return d <= locked.interactRadius ? locked : null;
+      const dx = shipX - locked.x;
+      const dy = shipY - locked.y;
+      return dx * dx + dy * dy <= locked.interactRadius * locked.interactRadius ? locked : null;
     }
     let best: PlanetBody | null = null;
-    let bestD = Infinity;
-    for (const p of this.planets) {
-      const d = Math.hypot(shipX - p.x, shipY - p.y);
-      if (d <= p.interactRadius && d < bestD) {
-        bestD = d;
+    let bestD2 = Infinity;
+    for (let i = 0; i < this.planets.length; i++) {
+      const p = this.planets[i];
+      const dx = shipX - p.x;
+      const dy = shipY - p.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= p.interactRadius * p.interactRadius && d2 < bestD2) {
+        bestD2 = d2;
         best = p;
       }
     }
@@ -355,7 +595,7 @@ export class SolarSystem {
   }
 
   public getAmbientHeatAt(x: number, y: number): number {
-    const d = Math.hypot(x, y);
+    const d = Math.sqrt(x * x + y * y);
     return Math.max(0, Math.min(1, (HEAT_DIST_FAR - d) / (HEAT_DIST_FAR - HEAT_DIST_NEAR)));
   }
 
@@ -374,8 +614,8 @@ export class SolarSystem {
   public getCometHeatAtTime(timeSec: number): number {
     const comet = this.getPlanetById('comet');
     if (!comet) return 0;
-    const st = this.computeOrbitState(comet, timeSec);
-    return this.getAmbientHeatAt(st.x, st.y);
+    this.orbitXY(comet, timeSec, this.tmp);
+    return this.getAmbientHeatAt(this.tmp.x, this.tmp.y);
   }
 
   /**
@@ -467,13 +707,30 @@ export class SolarSystem {
   public update(dt: number): void {
     this.prevOrbitTime = this.orbitTime;
     this.orbitTime += dt;
-    for (const p of this.planets) {
-      const st = this.computeOrbitState(p, this.orbitTime);
-      p.angle = st.angle;
-      p.x = st.x;
-      p.y = st.y;
-      p.vx = st.vx;
-      p.vy = st.vy;
+    const t = this.orbitTime;
+    for (let i = 0; i < this.planets.length; i++) {
+      const p = this.planets[i];
+      const a = p.initialAngle + p.angularSpeed * t;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const ex = ca * p.orbitRx;
+      const ey = sa * p.orbitRy;
+      const dex = -sa * p.orbitRx * p.angularSpeed;
+      const dey = ca * p.orbitRy * p.angularSpeed;
+      if (p.orbitTilt === 0) {
+        p.x = ex;
+        p.y = ey;
+        p.vx = dex;
+        p.vy = dey;
+      } else {
+        const ct = Math.cos(p.orbitTilt);
+        const st = Math.sin(p.orbitTilt);
+        p.x = ex * ct - ey * st;
+        p.y = ex * st + ey * ct;
+        p.vx = dex * ct - dey * st;
+        p.vy = dex * st + dey * ct;
+      }
+      p.angle = a;
     }
   }
 
@@ -505,9 +762,11 @@ export class SolarSystem {
     beaconBadge?: PlanetBeaconBadge | null,
     orreryPreview?: OrreryPreviewState | null,
     renderOrbitTime = this.orbitTime,
-    safeInsets?: SpaceSafeInsets
+    safeInsets?: SpaceSafeInsets,
+    renderScale = 1
   ): void {
     this.lastClickTargets.length = 0;
+    const qScale = this.quantizeSpriteScale(renderScale);
 
     // 32 bright foreground parallax stars in a single fillStyle pass (zero per-star string allocs!)
     ctx.fillStyle = 'rgba(220, 238, 255, 0.78)';
@@ -522,120 +781,89 @@ export class SolarSystem {
     const halfH = viewH * 0.5;
     const offX = halfW - camX;
     const offY = halfH - camY;
-    const toScreenX = (wx: number) => offX + wx;
-    const toScreenY = (wy: number) => offY + wy;
 
-    // Draw pre-baked orbital guide paths (zero trig per frame!)
-    ctx.save();
-    for (let pi = 0; pi < this.planets.length; pi++) {
-      const p = this.planets[pi];
-      const poly = this.orbits[pi];
-      const isLocked = p.id === lockedId;
-      ctx.strokeStyle = isLocked
-        ? 'rgba(110, 245, 255, 0.42)'
-        : p.id === 'homeworld'
-          ? 'rgba(105, 226, 156, 0.22)'
-          : 'rgba(130, 175, 225, 0.16)';
-      ctx.lineWidth = isLocked ? 1.4 : 1;
-      ctx.beginPath();
-      for (let i = 0; i < poly.length; i += 2) {
-        const sx = offX + poly[i];
-        const sy = offY + poly[i + 1];
-        if (i === 0) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
+    // Static orbital guide paths + Ice Comet perihelion thermal arc from pre-baked offscreen sprite!
+    const thermalArc = (this.cachedCometThermalArc ??= this.getCometThermalArc(28));
+    const cometHeat = this.getPlanetAmbientHeat('comet');
+    const isHotNow = cometHeat >= COMET_MELT_HEAT_THRESHOLD;
+    const orbitMap = this.ensureOrbitMap(lockedId, isHotNow, qScale);
+    if (orbitMap) {
+      ctx.drawImage(
+        orbitMap,
+        offX - ORBIT_MAP_HALF_W,
+        offY - ORBIT_MAP_HALF_H,
+        ORBIT_MAP_W,
+        ORBIT_MAP_H
+      );
+    } else {
+      ctx.save();
+      for (let pi = 0; pi < this.planets.length; pi++) {
+        const p = this.planets[pi];
+        const poly = this.orbits[pi];
+        const isLocked = p.id === lockedId;
+        ctx.strokeStyle = isLocked
+          ? 'rgba(110, 245, 255, 0.42)'
+          : p.id === 'homeworld'
+            ? 'rgba(105, 226, 156, 0.22)'
+            : 'rgba(130, 175, 225, 0.16)';
+        ctx.lineWidth = isLocked ? 1.4 : 1;
+        ctx.beginPath();
+        for (let i = 0; i < poly.length; i += 2) {
+          const sx = offX + poly[i];
+          const sy = offY + poly[i + 1];
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
+      ctx.restore();
     }
 
-    // Ice Comet perihelion melting thermal arc (zero per-frame createLinearGradient!)
-    const thermalArc = (this.cachedCometThermalArc ??= this.getCometThermalArc(28));
     if (thermalArc && thermalArc.points.length >= 2) {
-      const pts = thermalArc.points;
-      const p0 = pts[0];
-      const pMid = pts[pts.length >> 1];
-      const p1 = pts[pts.length - 1];
-      const sx0 = offX + p0.x;
-      const sy0 = offY + p0.y;
-      const sx1 = offX + p1.x;
-      const sy1 = offY + p1.y;
-      const cometHeat = this.getPlanetAmbientHeat('comet');
-      const isHotNow = cometHeat >= COMET_MELT_HEAT_THRESHOLD;
-
-      ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const sx = offX + pts[i].x;
-        const sy = offY + pts[i].y;
-        if (i === 0) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
-      }
-      ctx.strokeStyle = isHotNow ? 'rgba(255, 158, 66, 0.34)' : 'rgba(255, 148, 62, 0.2)';
-      ctx.lineWidth = isHotNow ? 6.5 : 5;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-
-      ctx.strokeStyle = '#ff983c';
-      ctx.lineWidth = isHotNow ? 2.6 : 2;
-      ctx.stroke();
-
-      // Cyan inner peak highlight (middle 50% of perihelion arc)
-      const q1 = pts.length >> 2;
-      const q3 = pts.length - q1;
-      ctx.beginPath();
-      for (let i = q1; i < q3; i++) {
-        const sx = offX + pts[i].x;
-        const sy = offY + pts[i].y;
-        if (i === q1) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
-      }
-      ctx.strokeStyle = '#58e4ff';
-      ctx.lineWidth = isHotNow ? 2.4 : 1.8;
-      ctx.stroke();
-
-      // Crisp thermal window entry/exit pips
-      ctx.fillStyle = '#ffc978';
-      ctx.beginPath();
-      ctx.arc(sx0, sy0, 2.2, 0, Math.PI * 2);
-      ctx.arc(sx1, sy1, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-
+      const pMid = thermalArc.points[thermalArc.points.length >> 1];
       const midSX = offX + pMid.x;
       const midSY = offY + pMid.y;
       if (midSX >= 36 && midSX <= viewW - 36 && midSY >= 28 && midSY <= viewH - 24) {
-        const md = Math.hypot(pMid.x, pMid.y) || 1;
-        ctx.font = 'bold 7.5px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = isHotNow ? '#a6fbff' : 'rgba(255, 206, 138, 0.85)';
-        ctx.fillText('☀ 融冰热区', midSX + (pMid.x / md) * 14, midSY + (pMid.y / md) * 14);
+        const md = Math.sqrt(pMid.x * pMid.x + pMid.y * pMid.y) || 1;
+        this.drawCachedLabel(
+          ctx,
+          midSX + (pMid.x / md) * 14,
+          midSY + (pMid.y / md) * 14,
+          '☀ 融冰热区',
+          'bold 7.5px sans-serif',
+          isHotNow ? '#a6fbff' : 'rgba(255, 206, 138, 0.85)',
+          qScale
+        );
       }
     }
 
-    // Locked target future orbital lead arc (zero-allocation pre-allocated buffers!)
+    // Locked target future orbital lead arc (manual segmented dashes -> zero ctx.setLineDash!)
     if (lockedId) {
       const lp = this.getPlanetById(lockedId);
       if (lp) {
         const segs = 16;
         const ct = Math.cos(lp.orbitTilt);
         const st = Math.sin(lp.orbitTilt);
-        ctx.beginPath();
         for (let i = 0; i <= segs; i++) {
           const dt = (ORBIT_LEAD_ARC_SECONDS * i) / segs;
           const a = lp.initialAngle + lp.angularSpeed * (renderOrbitTime + dt);
           const ex = Math.cos(a) * lp.orbitRx;
           const ey = Math.sin(a) * lp.orbitRy;
-          const wx = ex * ct - ey * st;
-          const wy = ex * st + ey * ct;
-          this.leadX[i] = wx;
-          this.leadY[i] = wy;
-          const sx = offX + wx;
-          const sy = offY + wy;
-          if (i === 0) ctx.moveTo(sx, sy);
-          else ctx.lineTo(sx, sy);
+          this.leadX[i] = ex * ct - ey * st;
+          this.leadY[i] = ex * st + ey * ct;
         }
         ctx.strokeStyle = 'rgba(116, 247, 255, 0.88)';
         ctx.lineWidth = 1.6;
-        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        for (let i = 0; i < segs; i++) {
+          const x0 = offX + this.leadX[i];
+          const y0 = offY + this.leadY[i];
+          const x1 = offX + this.leadX[i + 1];
+          const y1 = offY + this.leadY[i + 1];
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x0 + (x1 - x0) * 0.62, y0 + (y1 - y0) * 0.62);
+        }
         ctx.stroke();
-        ctx.setLineDash([]);
 
         const ex = offX + this.leadX[segs];
         const ey = offY + this.leadY[segs];
@@ -657,7 +885,6 @@ export class SolarSystem {
         ctx.restore();
       }
     }
-    ctx.restore();
 
     // Central Star: Helios (uses pre-rendered 128x128 corona sprite -> 0 createRadialGradient/frame!)
     const sunSX = offX;
@@ -682,22 +909,27 @@ export class SolarSystem {
     const edgeMaxY = viewH - (safeInsets?.bottom ?? 30);
     const tmpPos = this.tmp;
 
-    for (const p of this.planets) {
+    for (let pi = 0; pi < this.planets.length; pi++) {
+      const p = this.planets[pi];
       this.orbitXY(p, renderOrbitTime, tmpPos);
       const pwx = tmpPos.x;
       const pwy = tmpPos.y;
       const px = offX + pwx;
       const py = offY + pwy;
       const isLocked = p.id === lockedId;
-      const dist = Math.hypot(pwx - shipX, pwy - shipY);
-      const relV = Math.hypot(shipVx - p.vx, shipVy - p.vy);
+      const dShipX = pwx - shipX;
+      const dShipY = pwy - shipY;
+      const dist = Math.sqrt(dShipX * dShipX + dShipY * dShipY);
+      const dVx = shipVx - p.vx;
+      const dVy = shipVy - p.vy;
+      const relV = Math.sqrt(dVx * dVx + dVy * dVy);
 
-      // Register planet disc click hitbox
-      this.lastClickTargets.push({ planet: p, sx: px, sy: py, hitRadius: p.radius + 16 });
+      // Register planet disc click hitbox (pooled -> zero GC!)
+      this.pushClickTarget(p, px, py, p.radius + 16);
 
       // Comet icy tail pointing away from Sun (2-pass solid alpha strokes -> 0 createLinearGradient!)
       if (p.id === 'comet') {
-        const dSun = Math.hypot(pwx, pwy) || 1;
+        const dSun = Math.sqrt(pwx * pwx + pwy * pwy) || 1;
         const heat = this.getAmbientHeatAt(pwx, pwy);
         const awayX = pwx / dSun;
         const awayY = pwy / dSun;
@@ -718,14 +950,13 @@ export class SolarSystem {
         ctx.moveTo(px, py);
         ctx.lineTo(px + awayX * (tailLen * 0.52), py + awayY * (tailLen * 0.52));
         ctx.stroke();
+        ctx.lineCap = 'butt';
       }
 
       if (nearestId === p.id) {
         ctx.strokeStyle = p.landable ? '#69e29c' : '#5ee6e6';
         ctx.lineWidth = 1.5;
-        ctx.setLineDash([4, 3]);
-        drawCircle(ctx, px, py, p.interactRadius, false);
-        ctx.setLineDash([]);
+        drawDashedRing(ctx, px, py, p.interactRadius);
       }
 
       ctx.fillStyle = p.colorCore;
@@ -786,16 +1017,24 @@ export class SolarSystem {
             badgeInfo.completed ? 'rgba(10, 32, 24, 0.86)' : 'rgba(32, 24, 12, 0.86)',
             badgeInfo.completed ? 'rgba(105, 226, 156, 0.78)' : 'rgba(245, 180, 84, 0.78)',
             badgeInfo.completed ? '#9ef5c2' : '#ffe29c',
-            0.9
+            0.9,
+            true,
+            qScale
           );
         }
 
-        ctx.font = 'bold 9.5px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = isLocked ? '#74f7ff' : nearestId === p.id ? '#fff4d2' : 'rgba(210, 228, 248, 0.88)';
-        ctx.fillText(isLocked ? `◎ ${p.name}` : p.name, px, py - p.radius - 8);
+        this.drawCachedLabel(
+          ctx,
+          px,
+          py - p.radius - 8,
+          isLocked ? `◎ ${p.name}` : p.name,
+          'bold 9.5px sans-serif',
+          isLocked ? '#74f7ff' : nearestId === p.id ? '#fff4d2' : 'rgba(210, 228, 248, 0.88)',
+          qScale
+        );
         if (isLocked) {
           ctx.font = 'bold 8.5px monospace';
+          ctx.textAlign = 'center';
           ctx.fillStyle = '#ffd880';
           ctx.fillText(`${Math.round(dist)}m · Δv ${relV.toFixed(1)}`, px, py + p.radius + 15);
         }
@@ -811,7 +1050,9 @@ export class SolarSystem {
             beaconBadge.alert ? 'rgba(48, 26, 12, 0.9)' : 'rgba(8, 28, 42, 0.9)',
             beaconBadge.alert ? 'rgba(255, 180, 76, 0.85)' : 'rgba(94, 240, 245, 0.82)',
             beaconBadge.alert ? '#ffe2a6' : '#a6fbff',
-            0.95
+            0.95,
+            true,
+            qScale
           );
         }
       } else {
@@ -840,8 +1081,8 @@ export class SolarSystem {
         const ix = Math.max(edgeLeft, Math.min(edgeRight, halfW + dx * t));
         const iy = Math.max(edgeMinY, Math.min(edgeMaxY, halfH + dy * t));
 
-        // Allow clicking edge indicator directly to lock onto this planet
-        this.lastClickTargets.push({ planet: p, sx: ix, sy: iy, hitRadius: 18 });
+        // Allow clicking edge indicator directly to lock onto this planet (pooled -> zero GC!)
+        this.pushClickTarget(p, ix, iy, 18);
 
         // Directional arrow pointing toward off-screen body
         ctx.save();
@@ -878,7 +1119,9 @@ export class SolarSystem {
           isLocked ? 'rgba(10, 32, 52, 0.92)' : 'rgba(7, 13, 26, 0.84)',
           isLocked ? '#6ef2ff' : p.colorCore,
           isLocked ? '#b8fbff' : '#e6f0ff',
-          isLocked ? 1.2 : 0.8
+          isLocked ? 1.2 : 0.8,
+          false,
+          qScale
         );
         if (hasBeaconHere && beaconBadge) {
           const preferAbove = labelY > edgeMaxY - 18;
@@ -896,7 +1139,9 @@ export class SolarSystem {
             beaconBadge.alert ? 'rgba(48, 26, 12, 0.92)' : 'rgba(8, 28, 42, 0.92)',
             beaconBadge.alert ? 'rgba(255, 180, 76, 0.85)' : 'rgba(94, 240, 245, 0.82)',
             beaconBadge.alert ? '#ffe2a6' : '#a6fbff',
-            0.9
+            0.9,
+            true,
+            qScale
           );
         }
       }
@@ -904,7 +1149,7 @@ export class SolarSystem {
 
     // v0.35 Knowledge-Gated Holographic Orrery Time-Scrub Projection (pure analytical computeOrbitState)
     if (orreryPreview) {
-      this.renderSpaceOrreryGhosts(ctx, viewW, viewH, toScreenX, toScreenY, orreryPreview);
+      this.renderSpaceOrreryGhosts(ctx, viewW, viewH, offX, offY, orreryPreview, qScale);
     }
   }
 
@@ -912,64 +1157,63 @@ export class SolarSystem {
     ctx: CanvasRenderingContext2D,
     viewW: number,
     viewH: number,
-    toScreenX: (wx: number) => number,
-    toScreenY: (wy: number) => number,
-    preview: OrreryPreviewState
+    offX: number,
+    offY: number,
+    preview: OrreryPreviewState,
+    qScale: number
   ): void {
     const scrubSec = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, preview.scrubSec));
     const scrubProg = scrubSec / TIMELINE_WINDOWS.durationSec;
 
-    // Preview Sun radius halo when scrubbing into red-giant / collapse window
-    const sunSX = toScreenX(0);
-    const sunSY = toScreenY(0);
+    // Preview Sun radius halo when scrubbing into red-giant / collapse window (zero setLineDash!)
+    const sunSX = offX;
+    const sunSY = offY;
     const projSunR = this.getSunRadius(scrubProg);
     ctx.save();
-    ctx.setLineDash([3, 3]);
     ctx.strokeStyle =
       scrubSec >= TIMELINE_WINDOWS.redGiantStartSec
         ? 'rgba(255, 118, 92, 0.72)'
         : 'rgba(130, 236, 255, 0.42)';
     ctx.lineWidth = 1.4;
-    drawCircle(ctx, sunSX, sunSY, projSunR + 2, false);
+    drawDashedRing(ctx, sunSX, sunSY, projSunR + 2);
 
-    for (const p of this.planets) {
+    for (let pi = 0; pi < this.planets.length; pi++) {
+      const p = this.planets[pi];
       const unlocked = Boolean(preview.knowledge[p.id]);
       this.orbitXY(p, scrubSec, this.tmp);
-      const gx = toScreenX(this.tmp.x);
-      const gy = toScreenY(this.tmp.y);
+      const gx = offX + this.tmp.x;
+      const gy = offY + this.tmp.y;
 
       if (!unlocked) {
-        ctx.setLineDash([2, 3]);
         ctx.strokeStyle = 'rgba(120, 146, 186, 0.28)';
         ctx.fillStyle = 'rgba(90, 110, 148, 0.14)';
         ctx.lineWidth = 1;
         drawCircle(ctx, gx, gy, p.radius, true);
-        ctx.stroke();
+        drawDashedRing(ctx, gx, gy, p.radius);
         if (gx >= 16 && gx <= viewW - 16 && gy >= 18 && gy <= viewH - 16) {
-          ctx.setLineDash([]);
-          ctx.font = 'bold 7.5px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = 'rgba(155, 178, 212, 0.55)';
-          ctx.fillText('? 未探明', gx, gy - p.radius - 5);
+          this.drawCachedLabel(
+            ctx,
+            gx,
+            gy - p.radius - 5,
+            '? 未探明',
+            'bold 7.5px sans-serif',
+            'rgba(155, 178, 212, 0.55)',
+            qScale
+          );
         }
         continue;
       }
 
       const forecast = this.getMacroForecast(p.id, scrubSec);
-      const liveSX = toScreenX(p.x);
-      const liveSY = toScreenY(p.y);
+      const liveSX = offX + p.x;
+      const liveSY = offY + p.y;
 
-      ctx.setLineDash([3, 3]);
       ctx.strokeStyle = forecast.hot
         ? 'rgba(255, 188, 92, 0.55)'
         : 'rgba(110, 242, 255, 0.48)';
       ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(liveSX, liveSY);
-      ctx.lineTo(gx, gy);
-      ctx.stroke();
+      drawDashedLine(ctx, liveSX, liveSY, gx, gy, 3, 3);
 
-      ctx.setLineDash([]);
       ctx.globalAlpha = 0.48;
       ctx.fillStyle = p.colorCore;
       drawCircle(ctx, gx, gy, p.radius, true);
@@ -996,7 +1240,9 @@ export class SolarSystem {
           forecast.hot ? 'rgba(44, 24, 10, 0.88)' : 'rgba(8, 24, 42, 0.86)',
           forecast.hot ? 'rgba(255, 178, 76, 0.82)' : 'rgba(110, 242, 255, 0.72)',
           forecast.hot ? '#ffe3a8' : '#bdfcff',
-          0.9
+          0.9,
+          true,
+          qScale
         );
 
         if (preview.beaconPlanetId === p.id) {
@@ -1010,7 +1256,9 @@ export class SolarSystem {
             'rgba(10, 32, 46, 0.92)',
             'rgba(105, 244, 188, 0.82)',
             '#a8ffdd',
-            0.9
+            0.9,
+            true,
+            qScale
           );
         }
       }
@@ -1155,10 +1403,57 @@ export class SolarSystem {
     bg: string,
     border: string,
     fg: string,
-    lineW: number
+    lineW: number,
+    cacheSprite = false,
+    qScale = this.spriteScale || 1
   ): void {
+    if (cacheSprite && typeof document !== 'undefined') {
+      const spKey = `${font}|${h}|${bg}|${border}|${fg}|${lineW}|${text}`;
+      let sp = this.pillSprites.get(spKey);
+      if (!sp) {
+        if (this.pillSprites.size >= MAX_TEXT_SPRITES) {
+          const first = this.pillSprites.keys().next().value;
+          if (first !== undefined) this.pillSprites.delete(first);
+        }
+        const mc = (this.measureCtx ??= document.createElement('canvas').getContext('2d'));
+        let tw = text.length * 6;
+        if (mc) {
+          mc.font = font;
+          tw = mc.measureText(text).width;
+        }
+        const pw = tw + 8;
+        const pad = 2;
+        const sw = Math.ceil(pw + pad * 2);
+        const sh = Math.ceil(h + pad * 2);
+        const c = document.createElement('canvas');
+        c.width = Math.max(2, Math.ceil(sw * qScale));
+        c.height = Math.max(2, Math.ceil(sh * qScale));
+        const g = c.getContext('2d');
+        if (g) {
+          g.setTransform(qScale, 0, 0, qScale, 0, 0);
+          const rx = (sw - pw) * 0.5;
+          const ry = (sh - h) * 0.5;
+          g.fillStyle = bg;
+          g.fillRect(rx, ry, pw, h);
+          g.strokeStyle = border;
+          g.lineWidth = lineW;
+          g.strokeRect(rx, ry, pw, h);
+          g.font = font;
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillStyle = fg;
+          g.fillText(text, sw * 0.5, sh * 0.5 + 0.5);
+        }
+        sp = { canvas: c, w: sw, h: sh };
+        this.pillSprites.set(spKey, sp);
+      }
+      ctx.drawImage(sp.canvas, cx - sp.w * 0.5, cy - sp.h * 0.5, sp.w, sp.h);
+      return;
+    }
+
     ctx.font = font;
-    const cacheKey = `${font}|${text.replace(/\d/g, '0')}`;
+    // Fast width cache keyed by font + text length + first 4 chars (avoids per-frame RegExp allocation)
+    const cacheKey = `${font}|${text.length}|${text.slice(0, 4)}`;
     let tw = this.twCache.get(cacheKey);
     if (tw === undefined) {
       if (this.twCache.size > 160) this.twCache.clear();

@@ -243,6 +243,7 @@ body {
   border-radius: 999px;
   padding: 3px 12px;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   font-weight: 600;
   color: #c8f6ff;
@@ -265,6 +266,7 @@ body {
 
 .timer-main {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 16px;
   font-weight: 700;
   letter-spacing: 1px;

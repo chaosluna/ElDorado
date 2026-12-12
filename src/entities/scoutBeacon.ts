@@ -192,6 +192,81 @@ export class ScoutBeacon {
     return out(this.state === 'flying' ? '定位中' : '信标在线');
   }
 
+  /**
+   * Pure analytical + read-only remote telemetry for Space / cross-planet patrol.
+   * Never mutates or steps CellularGrid (zero simulation hitches; full sync still happens on landing).
+   */
+  public evaluateRemoteTelemetry(
+    grid: CellularGrid,
+    meta: PlanetInstanceMeta,
+    heat: number,
+    elapsed: number,
+    lastSyncedElapsed: number
+  ): BeaconTelemetrySummary {
+    const ix = Math.round(this.x);
+    const iy = Math.round(this.y);
+    const out = (tag: string, local = tag, alert = false): BeaconTelemetrySummary => ({
+      localStatus: local,
+      spaceTag: `📡 ${tag}`,
+      alert,
+    });
+
+    const s = PlanetWorld.findNearestBox(grid, meta.sensors, this.x, this.y, 28);
+    if (s) {
+      let estCount = s.count;
+      let estActive = s.active;
+      if (meta.planetId === 'hourglass' && s.id === 'hg_sand_scale' && elapsed > lastSyncedElapsed) {
+        const clampedPrev = Math.max(0, Math.min(180, lastSyncedElapsed));
+        const clampedNow = Math.max(0, Math.min(180, elapsed));
+        const prevNatural = Math.min(310, Math.floor(Math.floor(clampedPrev * 28) * 0.085));
+        const nowNatural = Math.min(310, Math.floor(Math.floor(clampedNow * 28) * 0.085));
+        estCount = Math.min(s.threshold, s.count + Math.max(0, nowNatural - prevNatural));
+        if (estCount >= s.threshold) estActive = true;
+      }
+      const pct = Math.min(100, Math.round((estCount / Math.max(1, s.threshold)) * 100));
+      const displayCount = Math.min(estCount, s.threshold);
+      const kind = getSensorKind(s);
+      const shortKind = kind === 'water' ? '水感皿' : kind === 'steam' ? '汽压皿' : '感应皿';
+      const txt = `${s.label ?? shortKind} ${pct}% (${displayCount}/${s.threshold})`;
+      return estActive ? out(`${shortKind}就绪`, `✦ ${txt}`) : out(`${shortKind} ${pct}%`, txt);
+    }
+
+    if (meta.planetId === 'hourglass') {
+      if (this.state === 'buried') {
+        return out(iy >= 184 ? '下殿已沙满' : '已埋没', '⚠ 已被流沙掩埋', true);
+      }
+      if (ix >= 530 && ix <= 660) {
+        if (elapsed >= 108) return out('漏斗塔已显露');
+        let n = 0;
+        for (let y = 58; y <= 84; y += 6) {
+          for (let x = 584; x <= 612; x += 7) {
+            if (grid.get(x, y) === Material.SAND) n++;
+          }
+        }
+        return out(n <= 1 ? '漏斗塔已显露' : '沙丘封锁中');
+      }
+      if (iy >= 184) {
+        if ((elapsed >= 66 && iy >= 196) || (elapsed >= 58 && ix >= 274 && ix <= 416 && iy >= 200)) {
+          return out('下殿已沙满', '⚠ 已被流沙掩埋', true);
+        }
+        return out(elapsed >= 52 ? '下殿沙升中' : '下殿畅通');
+      }
+    }
+
+    if (meta.planetId === 'comet') {
+      if (meta.extras.fissureMelted || elapsed >= 79.3) return out('北裂隙已融通');
+      if (heat >= 0.65) return out('玄冰融化中');
+      if (this.nearMat(grid, ix, iy, Material.THICK_ICE, 14)) return out('玄冰封锁中');
+    }
+
+    if (this.state === 'buried') return out('已埋没', '⚠ 已被流沙掩埋', true);
+    if (this.state === 'floating') return out('水面漂浮');
+    const d = PlanetWorld.findNearestBox(grid, meta.doors, this.x, this.y, 26);
+    if (d) return out(d.open ? '光门已开启' : '光门闭合');
+    if (this.nearMat(grid, ix, iy, Material.LAVA, 16)) return out('邻近熔岩', '⚠ 邻近熔岩', true);
+    return out(this.state === 'flying' ? '定位中' : '信标在线');
+  }
+
   public renderPeriscope(
     buf32: Uint32Array,
     grid: CellularGrid,
