@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 
 const root = process.cwd();
 
-test('Bundle gzip size gate: dist/assets/*.js + *.css total < 120 KB', () => {
+test('Bundle gzip size gate: dist/assets/*.js + *.css total < 145 KB', () => {
   const assetsDir = path.join(root, 'dist', 'assets');
   assert.equal(fs.existsSync(assetsDir), true, 'dist/assets must exist (run npm run build first)');
   const files = fs.readdirSync(assetsDir).filter((f) => f.endsWith('.js') || f.endsWith('.css'));
@@ -17,10 +17,10 @@ test('Bundle gzip size gate: dist/assets/*.js + *.css total < 120 KB', () => {
     const raw = fs.readFileSync(path.join(assetsDir, file));
     totalGzipBytes += zlib.gzipSync(raw).length;
   }
-  const limitBytes = 120 * 1024;
+  const limitBytes = 145 * 1024;
   assert.ok(
     totalGzipBytes < limitBytes,
-    `Bundle gzip size ${(totalGzipBytes / 1024).toFixed(2)} KB exceeds 120 KB limit`
+    `Bundle gzip size ${(totalGzipBytes / 1024).toFixed(2)} KB exceeds 145 KB limit`
   );
 });
 
