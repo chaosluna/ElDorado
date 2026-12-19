@@ -8,14 +8,117 @@ import { CellularGrid } from '../planet/cellularGrid';
 import { Material } from '../planet/materials';
 import { AntigravityZone } from '../planet/planetTypes';
 
-export interface JetpackParticle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  color: string;
+const MAX_ASTRO_PARTICLES = 48;
+const ASTRO_PARTICLE_COLORS = [
+  '#fff3a8', // 0: jet bright
+  '#ff8c3a', // 1: jet orange
+  '#e2a8ff', // 2: overcharge violet
+  '#ffe680', // 3: overcharge gold
+  '#ffe7a3', // 4: core boost gold
+  '#9cf8ff', // 5: core boost cyan
+  '#e8ffff', // 6: steam bright
+  '#a8eeff', // 7: steam cyan
+  '#ffd98a', // 8: antigrav gold
+  '#c898ff', // 9: antigrav violet
+] as const;
+
+const ASTRO_HALF_W = 3;
+const ASTRO_HEIGHT = 13;
+
+function overlapsSolidAt(grid: CellularGrid, cx: number, bottomY: number): boolean {
+  const left = Math.floor(cx - ASTRO_HALF_W);
+  const right = Math.floor(cx + ASTRO_HALF_W - 0.01);
+  const top = Math.floor(bottomY - ASTRO_HEIGHT);
+  const bottom = Math.floor(bottomY - 0.001);
+  for (let py = top; py <= bottom; py++) {
+    for (let px = left; px <= right; px++) {
+      if (grid.isSolid(px, py)) return true;
+    }
+  }
+  return false;
+}
+
+function countSolidOverlapsAt(grid: CellularGrid, cx: number, bottomY: number): number {
+  const left = Math.floor(cx - ASTRO_HALF_W);
+  const right = Math.floor(cx + ASTRO_HALF_W - 0.01);
+  const top = Math.floor(bottomY - ASTRO_HEIGHT);
+  const bottom = Math.floor(bottomY - 0.001);
+  let count = 0;
+  for (let py = top; py <= bottom; py++) {
+    for (let px = left; px <= right; px++) {
+      if (grid.isSolid(px, py)) count++;
+    }
+  }
+  return count;
+}
+
+function sampleSteamAt(grid: CellularGrid, ax: number, ay: number): number {
+  const cx = Math.floor(ax);
+  const py = Math.floor(ay);
+  let count = 0;
+  const yTop = Math.max(0, py - 16);
+  const yBot = Math.min(grid.height - 1, py + 2);
+  for (let y = yTop; y <= yBot; y++) {
+    for (let dx = -4; dx <= 4; dx++) {
+      if (grid.get(cx + dx, y) === Material.STEAM) count++;
+    }
+  }
+  return count;
+}
+
+function isNearThermalAt(grid: CellularGrid, ax: number, ay: number): boolean {
+  const cx = Math.floor(ax);
+  const py = Math.floor(ay - 6);
+  const yTop = Math.max(0, py - 18);
+  const yBot = Math.min(grid.height - 1, py + 22);
+  for (let y = yTop; y <= yBot; y += 3) {
+    for (let dx = -24; dx <= 24; dx += 3) {
+      const m = grid.get(cx + dx, y);
+      if (m === Material.LAVA || m === Material.FIRE || m === Material.STEAM) return true;
+    }
+  }
+  return false;
+}
+
+function relocateSandGrainAt(
+  grid: CellularGrid,
+  sx: number,
+  sy: number,
+  left: number,
+  right: number,
+  top: number,
+  bottom: number,
+  preferDir: number
+): void {
+  const idx = grid.index(sx, sy);
+  const cv = grid.colorVar[idx];
+  grid.set(sx, sy, Material.EMPTY);
+  const dir = preferDir < 0 ? -1 : 1;
+  for (let r = 1; r <= 6; r++) {
+    const candidates: Array<[number, number]> = [
+      [sx + dir * r, sy - 1],
+      [sx + dir * r, sy],
+      [sx - dir * r, sy - 1],
+      [sx - dir * r, sy],
+      [sx, sy - r],
+      [sx + dir * r, sy - r],
+      [sx - dir * r, sy - r],
+    ];
+    for (const [cx, cy] of candidates) {
+      if (cy < 1 || cy >= grid.height - 1) continue;
+      if (cx >= left && cx <= right && cy >= top && cy <= bottom) continue;
+      const m = grid.get(cx, cy);
+      if (m === Material.EMPTY || m === Material.STEAM || m === Material.FIRE) {
+        grid.set(cx, cy, Material.SAND, cv);
+        return;
+      }
+      if (m === Material.WATER) {
+        grid.set(cx, cy, Material.SAND, cv);
+        grid.set(sx, sy, Material.WATER);
+        return;
+      }
+    }
+  }
 }
 
 export interface AstronautInput {
@@ -66,7 +169,14 @@ export class Astronaut {
   private coyoteTimer = 0;
   private walkAnim = 0;
   private overchargeAnim = 0;
-  private particles: JetpackParticle[] = [];
+  // Pre-allocated 48-slot fixed particle pool (zero per-frame heap allocations)
+  private readonly pX = new Float32Array(MAX_ASTRO_PARTICLES);
+  private readonly pY = new Float32Array(MAX_ASTRO_PARTICLES);
+  private readonly pVx = new Float32Array(MAX_ASTRO_PARTICLES);
+  private readonly pVy = new Float32Array(MAX_ASTRO_PARTICLES);
+  private readonly pLife = new Float32Array(MAX_ASTRO_PARTICLES);
+  private readonly pColor = new Uint8Array(MAX_ASTRO_PARTICLES);
+  private pCount = 0;
 
   constructor(spawnX: number, spawnY: number) {
     this.x = spawnX;
@@ -112,7 +222,24 @@ export class Astronaut {
     this.lavaExposure = 0;
     this.coyoteTimer = 0;
     this.overchargeAnim = 0;
-    this.particles = [];
+    this.pCount = 0;
+  }
+
+  private spawnParticle(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    life: number,
+    colorIdx: number
+  ): void {
+    const idx = this.pCount < MAX_ASTRO_PARTICLES ? this.pCount++ : 0;
+    this.pX[idx] = x;
+    this.pY[idx] = y;
+    this.pVx[idx] = vx;
+    this.pVy[idx] = vy;
+    this.pLife[idx] = life;
+    this.pColor[idx] = colorIdx;
   }
 
   public get isCoreOvercharged(): boolean {
@@ -121,6 +248,19 @@ export class Astronaut {
 
   public triggerCoreOvercharge(duration = CORE_OVERCHARGE_SECONDS): void {
     this.coreOverchargeTimer = Math.max(this.coreOverchargeTimer, Math.max(0, duration));
+    // Burst 8 violet-gold electric arc sparks into fixed pool on activation
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const spd = 22 + Math.random() * 24;
+      this.spawnParticle(
+        this.x + Math.cos(a) * 3,
+        this.y - 8 + Math.sin(a) * 4,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd,
+        0.24 + Math.random() * 0.14,
+        (i & 1) === 0 ? 3 : 2
+      );
+    }
   }
 
   public clearCoreOvercharge(): void {
@@ -145,44 +285,6 @@ export class Astronaut {
   }
 
   /**
-   * Samples STEAM pixel density in the astronaut's torso/feet updraft window.
-   */
-  private sampleSteamDensity(grid: CellularGrid): number {
-    const cx = Math.floor(this.x);
-    const py = Math.floor(this.y);
-    let count = 0;
-    const yTop = Math.max(0, py - 16);
-    const yBot = Math.min(grid.height - 1, py + 2);
-    for (let y = yTop; y <= yBot; y++) {
-      for (let dx = -4; dx <= 4; dx++) {
-        if (grid.get(cx + dx, y) === Material.STEAM) {
-          count++;
-        }
-      }
-    }
-    return count;
-  }
-
-  /**
-   * Zero-GC sparse thermal probe (LAVA / FIRE / STEAM) for airborne Thermal Coil recharge.
-   */
-  private isNearThermalPixel(grid: CellularGrid): boolean {
-    const cx = Math.floor(this.x);
-    const py = Math.floor(this.y - 6);
-    const yTop = Math.max(0, py - 18);
-    const yBot = Math.min(grid.height - 1, py + 22);
-    for (let y = yTop; y <= yBot; y += 3) {
-      for (let dx = -24; dx <= 24; dx += 3) {
-        const m = grid.get(cx + dx, y);
-        if (m === Material.LAVA || m === Material.FIRE || m === Material.STEAM) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  /**
    * Updates physics, jetpack, steam updraft lift, oxygen, and returns death reason if fatal hazard occurs.
    */
   public update(
@@ -198,7 +300,8 @@ export class Astronaut {
     const hasThermal = (upMask & UPGRADE_BIT_THERMAL) !== 0;
     if (this.coreOverchargeTimer > 0) {
       this.coreOverchargeTimer = Math.max(0, this.coreOverchargeTimer - dt);
-      this.overchargeAnim += dt;
+      const rem = this.coreOverchargeTimer;
+      this.overchargeAnim += dt * (rem <= 5 ? 2.2 : rem <= 15 ? 1.55 : 1);
     }
     const overcharged = this.coreOverchargeTimer > 0;
     const wasGrounded = this.grounded;
@@ -292,7 +395,7 @@ export class Astronaut {
     }
 
     // Steam Updraft detection (zero fuel cost!)
-    this.steamDensity = this.sampleSteamDensity(grid);
+    this.steamDensity = sampleSteamAt(grid, this.x, this.y);
     this.inSteamUpdraft = this.steamDensity >= 8;
 
     // Jetpack safety envelope across 0.35G..1.38G:
@@ -332,24 +435,19 @@ export class Astronaut {
       }
       this.fuel = Math.max(0, this.fuel - jetFuelDrain * dt);
 
-      // Spawn jetpack flame particles
+      // Spawn jetpack flame particles into fixed pool
       if (Math.random() < 0.85) {
         const packX = grid.wrapX(this.x - this.facing * 4);
-        this.particles.push({
-          x: packX + (Math.random() - 0.5) * 2,
-          y: this.y - 5,
-          vx: this.vx * 0.25 + (Math.random() - 0.5) * 18,
-          vy: 38 + Math.random() * 28,
-          life: 0.22 + Math.random() * 0.14,
-          maxLife: 0.36,
-          color: overcharged
-            ? Math.random() < 0.5
-              ? '#e2a8ff'
-              : '#ffe680'
-            : Math.random() < 0.45
-              ? '#fff3a8'
-              : '#ff8c3a',
-        });
+        this.spawnParticle(
+          packX + (Math.random() - 0.5) * 2,
+          this.y - 5,
+          this.vx * 0.25 + (Math.random() - 0.5) * 18,
+          38 + Math.random() * 28,
+          0.22 + Math.random() * 0.14,
+          overcharged
+            ? Math.random() < 0.5 ? 2 : 3
+            : Math.random() < 0.45 ? 0 : 1
+        );
       }
     }
 
@@ -370,15 +468,14 @@ export class Astronaut {
       this.grounded = false;
 
       if (Math.random() < 0.7) {
-        this.particles.push({
-          x: grid.wrapX(this.x + (Math.random() - 0.5) * 8),
-          y: this.y - 2 - Math.random() * 7,
-          vx: (Math.random() - 0.5) * 10,
-          vy: -44 - Math.random() * 32,
-          life: 0.22 + Math.random() * 0.16,
-          maxLife: 0.38,
-          color: Math.random() < 0.5 ? '#ffe7a3' : '#9cf8ff',
-        });
+        this.spawnParticle(
+          grid.wrapX(this.x + (Math.random() - 0.5) * 8),
+          this.y - 2 - Math.random() * 7,
+          (Math.random() - 0.5) * 10,
+          -44 - Math.random() * 32,
+          0.22 + Math.random() * 0.16,
+          Math.random() < 0.5 ? 4 : 5
+        );
       }
     } else {
       this.inCoreBoost = false;
@@ -395,15 +492,14 @@ export class Astronaut {
 
       // Rising white airflow streak particles around boots & visor
       if (Math.random() < 0.72) {
-        this.particles.push({
-          x: grid.wrapX(this.x + (Math.random() - 0.5) * 8),
-          y: this.y - 2 - Math.random() * 6,
-          vx: (Math.random() - 0.5) * 10,
-          vy: -48 - Math.random() * 34,
-          life: 0.22 + Math.random() * 0.16,
-          maxLife: 0.38,
-          color: Math.random() < 0.5 ? '#e8ffff' : '#a8eeff',
-        });
+        this.spawnParticle(
+          grid.wrapX(this.x + (Math.random() - 0.5) * 8),
+          this.y - 2 - Math.random() * 6,
+          (Math.random() - 0.5) * 10,
+          -48 - Math.random() * 34,
+          0.22 + Math.random() * 0.16,
+          Math.random() < 0.5 ? 6 : 7
+        );
       }
     }
 
@@ -420,15 +516,14 @@ export class Astronaut {
       this.grounded = false;
 
       if (Math.random() < 0.65) {
-        this.particles.push({
-          x: grid.wrapX(this.x + (Math.random() - 0.5) * 8),
-          y: this.y - 2 - Math.random() * 8,
-          vx: (Math.random() - 0.5) * 8,
-          vy: -40 - Math.random() * 28,
-          life: 0.24 + Math.random() * 0.16,
-          maxLife: 0.4,
-          color: Math.random() < 0.45 ? '#ffd98a' : '#c898ff',
-        });
+        this.spawnParticle(
+          grid.wrapX(this.x + (Math.random() - 0.5) * 8),
+          this.y - 2 - Math.random() * 8,
+          (Math.random() - 0.5) * 8,
+          -40 - Math.random() * 28,
+          0.24 + Math.random() * 0.16,
+          Math.random() < 0.45 ? 8 : 9
+        );
       }
     }
 
@@ -447,7 +542,7 @@ export class Astronaut {
       (env.nearFuelSource ||
         env.nearOxygenVent ||
         this.inSteamUpdraft ||
-        (!this.grounded && this.fuel < 100 && this.isNearThermalPixel(grid)));
+        (!this.grounded && this.fuel < 100 && isNearThermalAt(grid, this.x, this.y)));
     this.inThermalCharge = nearThermal && !this.grounded && this.fuel < 100;
 
     if (!this.jetpacking && (this.grounded || env.nearFuelSource || env.nearOxygenVent || nearThermal)) {
@@ -493,22 +588,31 @@ export class Astronaut {
       }
     }
 
-    // Update exhaust & updraft wind particles
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.x = grid.wrapX(p.x + p.vx * dt);
-      p.y += p.vy * dt;
-      p.life -= dt;
-      if (p.life <= 0) {
-        this.particles.splice(i, 1);
+    // Update fixed-pool exhaust & updraft particles (O(1) swap-remove, zero GC)
+    for (let i = this.pCount - 1; i >= 0; i--) {
+      const nextLife = this.pLife[i] - dt;
+      if (nextLife <= 0) {
+        const last = --this.pCount;
+        if (i !== last) {
+          this.pX[i] = this.pX[last];
+          this.pY[i] = this.pY[last];
+          this.pVx[i] = this.pVx[last];
+          this.pVy[i] = this.pVy[last];
+          this.pLife[i] = this.pLife[last];
+          this.pColor[i] = this.pColor[last];
+        }
+        continue;
       }
+      this.pLife[i] = nextLife;
+      this.pX[i] = grid.wrapX(this.pX[i] + this.pVx[i] * dt);
+      this.pY[i] += this.pVy[i] * dt;
     }
 
     return null;
   }
 
   public isOverlappingSolid(grid: CellularGrid): boolean {
-    return this.overlapsSolid(grid, this.x, this.y);
+    return overlapsSolidAt(grid, this.x, this.y);
   }
 
   /**
@@ -516,7 +620,7 @@ export class Astronaut {
    */
   public ensureSafePosition(grid: CellularGrid, fallbackX: number, fallbackY: number): boolean {
     const blocked = (cx: number, by: number): boolean =>
-      this.overlapsSolid(grid, cx, by) ||
+      overlapsSolidAt(grid, cx, by) ||
       grid.get(Math.floor(cx), Math.floor(by - 2)) === Material.LAVA ||
       grid.get(Math.floor(cx), Math.floor(by - 7)) === Material.LAVA;
 
@@ -558,155 +662,49 @@ export class Astronaut {
     this.prevY = this.y;
     this.vx = 0;
     this.vy = 0;
-    return !this.overlapsSolid(grid, this.x, this.y);
+    return !overlapsSolidAt(grid, this.x, this.y);
   }
 
-  private getHitboxBounds(
-    cx: number,
-    bottomY: number
-  ): { left: number; right: number; top: number; bottom: number } {
-    return {
-      left: Math.floor(cx - this.halfW),
-      right: Math.floor(cx + this.halfW - 0.01),
-      top: Math.floor(bottomY - this.height),
-      bottom: Math.floor(bottomY - 0.001),
-    };
-  }
-
-  private overlapsSolid(grid: CellularGrid, cx: number, bottomY: number): boolean {
-    const { left, right, top, bottom } = this.getHitboxBounds(cx, bottomY);
-
-    for (let py = top; py <= bottom; py++) {
-      for (let px = left; px <= right; px++) {
-        if (grid.isSolid(px, py)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  private countSolidOverlaps(grid: CellularGrid, cx: number, bottomY: number): number {
-    const { left, right, top, bottom } = this.getHitboxBounds(cx, bottomY);
-    let count = 0;
-
-    for (let py = top; py <= bottom; py++) {
-      for (let px = left; px <= right; px++) {
-        if (grid.isSolid(px, py)) {
-          count++;
-        }
-      }
-    }
-    return count;
-  }
-
-  private isInsideBounds(
-    px: number,
-    py: number,
-    box: { left: number; right: number; top: number; bottom: number }
-  ): boolean {
-    return px >= box.left && px <= box.right && py >= box.top && py <= box.bottom;
-  }
-
-  /**
-   * Relocates a loose SAND grain out of the astronaut's hitbox to a nearby open cell (conserving sand where possible).
-   */
-  private relocateSandGrain(
-    grid: CellularGrid,
-    sx: number,
-    sy: number,
-    box: { left: number; right: number; top: number; bottom: number },
-    preferDir: number
-  ): void {
-    const idx = grid.index(sx, sy);
-    const cv = grid.colorVar[idx];
-    grid.set(sx, sy, Material.EMPTY);
-
-    const dir = preferDir < 0 ? -1 : 1;
-    for (let r = 1; r <= 6; r++) {
-      const candidates: Array<[number, number]> = [
-        [sx + dir * r, sy - 1],
-        [sx + dir * r, sy],
-        [sx - dir * r, sy - 1],
-        [sx - dir * r, sy],
-        [sx, sy - r],
-        [sx + dir * r, sy - r],
-        [sx - dir * r, sy - r],
-      ];
-      for (const [cx, cy] of candidates) {
-        if (cy < 1 || cy >= grid.height - 1) continue;
-        if (this.isInsideBounds(cx, cy, box)) continue;
-        const m = grid.get(cx, cy);
-        if (m === Material.EMPTY || m === Material.STEAM || m === Material.FIRE) {
-          grid.set(cx, cy, Material.SAND, cv);
-          return;
-        }
-        if (m === Material.WATER) {
-          grid.set(cx, cy, Material.SAND, cv);
-          grid.set(sx, sy, Material.WATER);
-          return;
-        }
-      }
-    }
-  }
-
-  /**
-   * Resolves any pre-existing solid overlap caused by falling/settling sand or 1px geometry corners.
-   * Guarantees the astronaut is never immobilized by embedded sand or single-pixel snagging.
-   */
   private resolveEmbeddedOverlap(grid: CellularGrid, moveX: number): void {
-    if (!this.overlapsSolid(grid, this.x, this.y)) return;
+    if (!overlapsSolidAt(grid, this.x, this.y)) return;
 
-    const box = this.getHitboxBounds(this.x, this.y);
+    const left = Math.floor(this.x - ASTRO_HALF_W);
+    const right = Math.floor(this.x + ASTRO_HALF_W - 0.01);
+    const top = Math.floor(this.y - ASTRO_HEIGHT);
+    const bottom = Math.floor(this.y - 0.001);
     const sandCells: Array<[number, number]> = [];
-    for (let py = box.top; py <= box.bottom; py++) {
-      for (let px = box.left; px <= box.right; px++) {
-        if (grid.get(px, py) === Material.SAND) {
-          sandCells.push([px, py]);
-        }
+    for (let py = top; py <= bottom; py++) {
+      for (let px = left; px <= right; px++) {
+        if (grid.get(px, py) === Material.SAND) sandCells.push([px, py]);
       }
     }
 
-    // 1. If loose sand encroached into the hitbox, first try rising cleanly onto the sand surface
     if (sandCells.length > 0) {
       for (let up = 1; up <= 6; up++) {
         const ny = this.y - up;
-        if (ny >= this.height + 2 && !this.overlapsSolid(grid, this.x, ny)) {
+        if (ny >= this.height + 2 && !overlapsSolidAt(grid, this.x, ny)) {
           this.y = ny;
           return;
         }
       }
 
-      // If rising hits a ceiling or sand buried torso/sides, gently push the embedded sand grains out of the hitbox
       const preferDir = moveX !== 0 ? -Math.sign(moveX) : -this.facing;
       for (const [px, py] of sandCells) {
-        if (grid.get(px, py) === Material.SAND) {
-          this.relocateSandGrain(grid, px, py, box, preferDir);
-        }
+        if (grid.get(px, py) === Material.SAND) relocateSandGrainAt(grid, px, py, left, right, top, bottom, preferDir);
       }
-      if (!this.overlapsSolid(grid, this.x, this.y)) {
-        return;
-      }
+      if (!overlapsSolidAt(grid, this.x, this.y)) return;
     }
 
-    // 2. General multi-direction micro-unstick search for non-sand solid overlaps (increasing radius 1..6)
     const dir = moveX !== 0 ? Math.sign(moveX) : this.facing;
     for (let r = 1; r <= 6; r++) {
       const offsets: Array<[number, number]> = [
-        [0, -r],
-        [dir * r, -r],
-        [-dir * r, -r],
-        [dir * r, 0],
-        [-dir * r, 0],
-        [0, r],
-        [dir * r, r],
-        [-dir * r, r],
+        [0, -r], [dir * r, -r], [-dir * r, -r], [dir * r, 0], [-dir * r, 0], [0, r], [dir * r, r], [-dir * r, r],
       ];
       for (const [ox, oy] of offsets) {
         const nx = grid.wrapX(this.x + ox);
         const ny = this.y + oy;
         if (ny < this.height + 2 || ny >= grid.height - 1) continue;
-        if (this.overlapsSolid(grid, nx, ny)) continue;
+        if (overlapsSolidAt(grid, nx, ny)) continue;
         const feetM = grid.get(Math.floor(nx), Math.floor(ny - 2));
         const torsoM = grid.get(Math.floor(nx), Math.floor(ny - 7));
         if (feetM === Material.LAVA || torsoM === Material.LAVA) continue;
@@ -717,39 +715,25 @@ export class Astronaut {
     }
   }
 
-  /**
-   * When auto step-up is blocked by an overhead ceiling/platform and ONLY shallow ankle-height loose SAND (<= 4px)
-   * obstructs the next horizontal step, brush those loose grains aside so the astronaut can wade through cleanly.
-   * Tall sand barriers (e.g. blocked doorways > 4px) remain completely solid!
-   */
-  private tryDisplaceAnkleSand(
-    grid: CellularGrid,
-    nextX: number,
-    bottomY: number,
-    moveDir: number
-  ): boolean {
-    const box = this.getHitboxBounds(nextX, bottomY);
+  private tryDisplaceAnkleSand(grid: CellularGrid, nextX: number, bottomY: number, moveDir: number): boolean {
+    const left = Math.floor(nextX - ASTRO_HALF_W);
+    const right = Math.floor(nextX + ASTRO_HALF_W - 0.01);
+    const top = Math.floor(bottomY - ASTRO_HEIGHT);
+    const bottom = Math.floor(bottomY - 0.001);
     const ankleTop = Math.floor(bottomY - 4);
     const sandCells: Array<[number, number]> = [];
-
-    for (let py = box.top; py <= box.bottom; py++) {
-      for (let px = box.left; px <= box.right; px++) {
+    for (let py = top; py <= bottom; py++) {
+      for (let px = left; px <= right; px++) {
         if (!grid.isSolid(px, py)) continue;
-        if (grid.get(px, py) !== Material.SAND || py < ankleTop) {
-          return false;
-        }
+        if (grid.get(px, py) !== Material.SAND || py < ankleTop) return false;
         sandCells.push([px, py]);
       }
     }
-
     if (sandCells.length === 0) return false;
-
     for (const [px, py] of sandCells) {
-      if (grid.get(px, py) === Material.SAND) {
-        this.relocateSandGrain(grid, px, py, box, -moveDir);
-      }
+      if (grid.get(px, py) === Material.SAND) relocateSandGrainAt(grid, px, py, left, right, top, bottom, -moveDir);
     }
-    return !this.overlapsSolid(grid, nextX, bottomY);
+    return !overlapsSolidAt(grid, nextX, bottomY);
   }
 
   private moveHorizontal(dx: number, grid: CellularGrid): void {
@@ -760,13 +744,12 @@ export class Astronaut {
 
     for (let i = 0; i < steps; i++) {
       const nextX = grid.wrapX(this.x + stepSize);
-      if (!this.overlapsSolid(grid, nextX, this.y)) {
+      if (!overlapsSolidAt(grid, nextX, this.y)) {
         this.x = nextX;
       } else {
-        // Attempt smooth auto step-up (1..4px) over sand dunes and stairs
         let stepped = false;
         for (let up = 1; up <= 4; up++) {
-          if (!this.overlapsSolid(grid, nextX, this.y - up)) {
+          if (!overlapsSolidAt(grid, nextX, this.y - up)) {
             this.x = nextX;
             this.y -= up;
             stepped = true;
@@ -779,9 +762,8 @@ export class Astronaut {
           stepped = true;
         }
         if (!stepped) {
-          // Emergency escape: if currently still overlapping solid, allow moving in a direction that strictly reduces overlap
-          const curOverlap = this.countSolidOverlaps(grid, this.x, this.y);
-          if (curOverlap > 0 && this.countSolidOverlaps(grid, nextX, this.y) < curOverlap) {
+          const curOverlap = countSolidOverlapsAt(grid, this.x, this.y);
+          if (curOverlap > 0 && countSolidOverlapsAt(grid, nextX, this.y) < curOverlap) {
             this.x = nextX;
             continue;
           }
@@ -795,7 +777,7 @@ export class Astronaut {
   private moveVertical(dy: number, grid: CellularGrid, moveX = 0): void {
     const steps = Math.ceil(Math.abs(dy));
     if (steps === 0) {
-      this.grounded = this.overlapsSolid(grid, this.x, this.y + 0.05);
+      this.grounded = overlapsSolidAt(grid, this.x, this.y + 0.05);
       return;
     }
 
@@ -809,16 +791,15 @@ export class Astronaut {
         this.vy = Math.max(0, this.vy);
         break;
       }
-      if (!this.overlapsSolid(grid, this.x, nextY)) {
+      if (!overlapsSolidAt(grid, this.x, nextY)) {
         this.y = nextY;
       } else {
-        // When rising (jump/jetpack), gently slide past 1..2px ceiling lip snags
         if (stepSize < 0) {
           let nudged = false;
           const pref = moveX !== 0 ? Math.sign(moveX) : this.facing;
           for (const offset of [pref, -pref, pref * 2, -pref * 2]) {
             const candidateX = grid.wrapX(this.x + offset);
-            if (!this.overlapsSolid(grid, candidateX, nextY)) {
+            if (!overlapsSolidAt(grid, candidateX, nextY)) {
               this.x = candidateX;
               this.y = nextY;
               nudged = true;
@@ -828,16 +809,15 @@ export class Astronaut {
           if (nudged) continue;
         }
 
-        // Emergency escape: if currently overlapping solid, allow moving in a direction that strictly reduces overlap
-        const curOverlap = this.countSolidOverlaps(grid, this.x, this.y);
-        if (curOverlap > 0 && this.countSolidOverlaps(grid, this.x, nextY) < curOverlap) {
+        const curOverlap = countSolidOverlapsAt(grid, this.x, this.y);
+        if (curOverlap > 0 && countSolidOverlapsAt(grid, this.x, nextY) < curOverlap) {
           this.y = nextY;
           continue;
         }
 
         if (stepSize > 0) {
           const snappedY = Math.floor(nextY);
-          if (snappedY >= this.y && !this.overlapsSolid(grid, this.x, snappedY)) {
+          if (snappedY >= this.y && !overlapsSolidAt(grid, this.x, snappedY)) {
             this.y = snappedY;
           }
           this.grounded = true;
@@ -855,16 +835,15 @@ export class Astronaut {
     renderX = this.x,
     renderY = this.y
   ): void {
-    // Draw jetpack & steam updraft wind particles (continuous sub-pixel space)
-    for (const p of this.particles) {
-      const sp = worldToScreen(p.x, p.y);
+    // Draw fixed-pool jetpack, overcharge & updraft particles (zero GC)
+    for (let i = 0; i < this.pCount; i++) {
+      const sp = worldToScreen(this.pX[i], this.pY[i]);
       if (!sp.visible) continue;
-      ctx.fillStyle = p.color;
-      const isUpdraft = p.vy < 0;
-      if (isUpdraft) {
+      ctx.fillStyle = ASTRO_PARTICLE_COLORS[this.pColor[i]];
+      if (this.pVy[i] < -28) {
         ctx.fillRect(sp.sx, sp.sy, 1, 3);
       } else {
-        const sz = p.life > 0.14 ? 2 : 1;
+        const sz = this.pLife[i] > 0.14 ? 2 : 1;
         ctx.fillRect(sp.sx, sp.sy, sz, sz);
       }
     }
@@ -936,34 +915,50 @@ export class Astronaut {
     ctx.fillStyle = '#5ee6e6';
     ctx.fillRect(gx - 1, gy - 1, 2, 2);
 
-    // Core Overcharge procedural violet-gold electric arc silhouette & orbiting sparks (zero per-frame GC)
+    // Core Overcharge 3-stage procedural arc silhouette & orbiting sparks (zero GC)
     if (this.coreOverchargeTimer > 0) {
       const t = this.overchargeAnim;
-      const urgent = this.coreOverchargeTimer <= 6;
-      const blinkOn = !urgent || (((t * 14) | 0) & 1) === 0;
-      if (blinkOn) {
-        const phase = (t * 9) | 0;
-        const rimColor = (phase & 1) === 0 ? 'rgba(218, 152, 255, 0.82)' : 'rgba(255, 224, 118, 0.84)';
-        ctx.fillStyle = rimColor;
-        // Crisp 1px crackling shoulder/helmet rim highlights
-        ctx.fillRect(px - 4, py - 14 + (phase & 1), 1, 3);
-        ctx.fillRect(px + 3, py - 13 - (phase & 1), 1, 3);
-        ctx.fillRect(px - 2, py - 16, 4, 1);
+      const rem = this.coreOverchargeTimer;
+      const crit = rem <= 5;
+      const warn = !crit && rem <= 15;
+      const critFlip = (((rem * 14) | 0) & 1) === 0;
+      const phase = (t * 9) | 0;
+      ctx.fillStyle = crit
+        ? critFlip
+          ? 'rgba(255, 224, 118, 0.92)'
+          : 'rgba(255, 118, 86, 0.9)'
+        : warn
+          ? (phase & 1) === 0
+            ? 'rgba(255, 224, 118, 0.88)'
+            : 'rgba(164, 248, 255, 0.85)'
+          : (phase & 1) === 0
+            ? 'rgba(218, 152, 255, 0.82)'
+            : 'rgba(255, 224, 118, 0.84)';
+      // Crisp 1px crackling shoulder/helmet rim highlights
+      ctx.fillRect(px - 4, py - 14 + (phase & 1), 1, 3);
+      ctx.fillRect(px + 3, py - 13 - (phase & 1), 1, 3);
+      ctx.fillRect(px - 2, py - 16, 4, 1);
 
-        // 4 orbiting violet-gold electric arc sparks around torso center (py - 8)
-        const cy = py - 8;
-        for (let k = 0; k < 4; k++) {
-          const ang = t * (3.6 + k * 0.45) + k * 1.5708;
-          const rad = 6.2 + Math.sin(t * 7.5 + k * 2.1) * 1.6;
-          const ax = px + Math.cos(ang) * rad;
-          const ay = cy + Math.sin(ang) * (rad + 1.5);
-          ctx.fillStyle = (k & 1) === 0 ? '#ffe480' : '#d89eff';
-          ctx.fillRect(ax - 0.5, ay - 0.5, 1.5, 1.5);
-          // Micro arc tick
-          if (((phase + k) & 3) === 0) {
-            ctx.fillStyle = '#a4f8ff';
-            ctx.fillRect(ax + (k < 2 ? 1 : -1.5), ay - 1, 1, 1);
-          }
+      // 4 orbiting electric arc sparks around torso center (py - 8)
+      const cy = py - 8;
+      const baseRad = crit ? 5.0 : 6.2;
+      const radAmp = crit ? 0.9 : 1.6;
+      for (let k = 0; k < 4; k++) {
+        const ang = t * (3.6 + k * 0.45) + k * 1.5708;
+        const rad = baseRad + Math.sin(t * 7.5 + k * 2.1) * radAmp;
+        const ax = px + Math.cos(ang) * rad;
+        const ay = cy + Math.sin(ang) * (rad + (crit ? 0.8 : 1.5));
+        ctx.fillStyle = crit
+          ? (((k & 1) === 0) !== critFlip ? '#ffe480' : '#ff8a64')
+          : warn
+            ? (((k & 1) === 0) !== ((phase & 1) === 0) ? '#ffe480' : '#a4f8ff')
+            : (k & 1) === 0
+              ? '#ffe480'
+              : '#d89eff';
+        ctx.fillRect(ax - 0.5, ay - 0.5, 1.5, 1.5);
+        if (((phase + k) & 3) === 0) {
+          ctx.fillStyle = crit ? '#fff2b0' : '#a4f8ff';
+          ctx.fillRect(ax + (k < 2 ? 1 : -1.5), ay - 1, 1, 1);
         }
       }
     }

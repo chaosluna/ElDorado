@@ -18,51 +18,75 @@ export interface InputSnapshot {
   touchRightActive: boolean;
 }
 
-export class InputManager {
-  public gunMode: GunMode = 'vacuum';
-  public isTouchDevice: boolean;
+function isCoarseNoHover(): boolean {
+  if (typeof window.matchMedia !== 'function') return false;
+  return (
+    window.matchMedia('(pointer: coarse)').matches &&
+    window.matchMedia('(hover: none)').matches
+  );
+}
 
-  private keys = new Set<string>();
-  private jumpEdgeQueued = false;
-  private interactEdgeQueued = false;
-  private dozeEdgeQueued = false;
-  private beaconEdgeQueued = false;
-  private matchVelocityEdgeQueued = false;
-  private cycleTargetEdgeQueued = false;
+function detectInitialTouch(): boolean {
+  const hasMatchMedia = typeof window.matchMedia === 'function';
+  const coarse = hasMatchMedia && window.matchMedia('(pointer: coarse)').matches;
+  const noHover = hasMatchMedia && window.matchMedia('(hover: none)').matches;
+  const touchCapable = (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window;
+  const vw = window.visualViewport?.width ?? window.innerWidth;
+  const vh = window.visualViewport?.height ?? window.innerHeight;
+  const minDim = Math.min(vw, vh);
+  const maxDim = Math.max(vw, vh);
+  const isPortrait = vh > vw;
+  const coarseCompact = vw <= 1024 && coarse;
+  const narrowPortraitTouch = isPortrait && vw <= 820 && touchCapable;
+  const mobileViewport = minDim <= 480 && maxDim <= 960;
+  return coarse || coarseCompact || (noHover && touchCapable) || narrowPortraitTouch || mobileViewport;
+}
 
-  // Mouse state in client coords & cached canvas rect (refreshed only on resize)
-  private mouseClientX = 0;
-  private mouseClientY = 0;
-  private mouseHasMoved = false;
-  private mouseLeftDown = false;
-  private mouseRightDown = false;
-  private canvasRect: { left: number; top: number; width: number; height: number };
+export function createInputManager(
+  canvas: HTMLCanvasElement,
+  callbacks: {
+    onInputModeChange: (isTouch: boolean) => void;
+    onToggleLog: () => void;
+    onEscape: () => void;
+    onCanvasClick: (canvasX: number, canvasY: number) => void;
+    onKeyDownIntercept?: (e: KeyboardEvent) => boolean;
+    isWheelBlocked?: () => boolean;
+  }
+) {
+  let gunMode: GunMode = 'vacuum';
+  let isTouchDevice = detectInitialTouch();
 
-  // Dynamic input-source hot-switching guard against synthesized compatibility mouse events
-  private lastTouchTimestamp = -10000;
+  const keys = new Set<string>();
+  let jumpEdgeQueued = false;
+  let interactEdgeQueued = false;
+  let dozeEdgeQueued = false;
+  let beaconEdgeQueued = false;
+  let matchVelocityEdgeQueued = false;
+  let cycleTargetEdgeQueued = false;
 
-  // Touch virtual joystick & button states
-  private touchLeftX = 0;
-  private touchLeftY = 0;
-  private touchRightX = 0;
-  private touchRightY = 0;
-  private touchRightActive = false;
-  private touchBrakeHeld = false;
-  private touchJumpHeld = false;
-  private touchJetPrev = false;
-  private lastAimAngle = 0;
+  let mouseClientX = 0;
+  let mouseClientY = 0;
+  let mouseHasMoved = false;
+  let mouseLeftDown = false;
+  let mouseRightDown = false;
+  let canvasRect = { left: 0, top: 0, width: Math.max(1, window.innerWidth), height: Math.max(1, window.innerHeight) };
 
-  private canvas: HTMLCanvasElement;
-  private onInputModeChange: (isTouch: boolean) => void;
-  private onToggleLog: () => void;
-  private onEscape: () => void;
-  private onCanvasClick: (canvasX: number, canvasY: number) => void;
-  private onKeyDownIntercept?: (e: KeyboardEvent) => boolean;
-  private isWheelBlocked?: () => boolean;
+  let lastTouchTimestamp = -10000;
 
-  // Viewport transform info provided by renderer so mouse coords map accurately to 320x180
-  private viewRect = { x: 0, y: 0, w: 320, h: 180, internalW: 320, internalH: 180 };
-  private readonly snapOut: InputSnapshot = {
+  let touchLeftX = 0;
+  let touchLeftY = 0;
+  let touchRightX = 0;
+  let touchRightY = 0;
+  let touchRightActive = false;
+  let touchBrakeHeld = false;
+  let touchJumpHeld = false;
+  let touchJetPrev = false;
+  let lastAimAngle = 0;
+
+  const { onInputModeChange, onToggleLog, onEscape, onCanvasClick, onKeyDownIntercept, isWheelBlocked } = callbacks;
+
+  let viewRect = { x: 0, y: 0, w: 320, h: 180, internalW: 320, internalH: 180 };
+  const snapOut: InputSnapshot = {
     moveX: 0,
     moveY: 0,
     jumpPressed: false,
@@ -80,61 +104,12 @@ export class InputManager {
     touchRightActive: false,
   };
 
-  constructor(
-    canvas: HTMLCanvasElement,
-    callbacks: {
-      onInputModeChange: (isTouch: boolean) => void;
-      onToggleLog: () => void;
-      onEscape: () => void;
-      onCanvasClick: (canvasX: number, canvasY: number) => void;
-      onKeyDownIntercept?: (e: KeyboardEvent) => boolean;
-      isWheelBlocked?: () => boolean;
-    }
-  ) {
-    this.canvas = canvas;
-    this.onInputModeChange = callbacks.onInputModeChange;
-    this.onToggleLog = callbacks.onToggleLog;
-    this.onEscape = callbacks.onEscape;
-    this.onCanvasClick = callbacks.onCanvasClick;
-    this.onKeyDownIntercept = callbacks.onKeyDownIntercept;
-    this.isWheelBlocked = callbacks.isWheelBlocked;
+  refreshCanvasRect();
+  bindEvents();
 
-    this.isTouchDevice = InputManager.detectInitialTouch();
-    this.canvasRect = { left: 0, top: 0, width: Math.max(1, window.innerWidth), height: Math.max(1, window.innerHeight) };
-    this.refreshCanvasRect();
-    this.bindEvents();
-  }
-
-  public static isCoarseNoHover(): boolean {
-    if (typeof window.matchMedia !== 'function') return false;
-    return (
-      window.matchMedia('(pointer: coarse)').matches &&
-      window.matchMedia('(hover: none)').matches
-    );
-  }
-
-  public static detectInitialTouch(): boolean {
-    const hasMatchMedia = typeof window.matchMedia === 'function';
-    const coarse = hasMatchMedia && window.matchMedia('(pointer: coarse)').matches;
-    const noHover = hasMatchMedia && window.matchMedia('(hover: none)').matches;
-    const touchCapable = (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window;
-    const vw = window.visualViewport?.width ?? window.innerWidth;
-    const vh = window.visualViewport?.height ?? window.innerHeight;
-    const minDim = Math.min(vw, vh);
-    const maxDim = Math.max(vw, vh);
-    const isPortrait = vh > vw;
-    // Treat coarse-pointer phones/tablets (<=1024px), narrow portrait touch devices,
-    // and phone-sized viewports (e.g. 844x390 landscape / 390x844 & 360x800 portrait) as touch-first.
-    // Real mouse/keyboard input dynamically hot-switches back to PC mode on fine-pointer devices.
-    const coarseCompact = vw <= 1024 && coarse;
-    const narrowPortraitTouch = isPortrait && vw <= 820 && touchCapable;
-    const mobileViewport = minDim <= 480 && maxDim <= 960;
-    return coarse || coarseCompact || (noHover && touchCapable) || narrowPortraitTouch || mobileViewport;
-  }
-
-  public refreshCanvasRect(): void {
-    const r = this.canvas.getBoundingClientRect();
-    this.canvasRect = {
+  function refreshCanvasRect(): void {
+    const r = canvas.getBoundingClientRect();
+    canvasRect = {
       left: r.left,
       top: r.top,
       width: Math.max(1, r.width),
@@ -142,7 +117,7 @@ export class InputManager {
     };
   }
 
-  public setViewportRect(
+  function setViewportRect(
     x: number,
     y: number,
     w: number,
@@ -150,120 +125,120 @@ export class InputManager {
     internalW: number,
     internalH: number
   ): void {
-    this.viewRect = { x, y, w, h, internalW, internalH };
+    viewRect = { x, y, w, h, internalW, internalH };
   }
 
-  public setTouchLeftStick(x: number, y: number): void {
-    this.touchLeftX = x;
-    this.touchLeftY = y;
+  function setTouchLeftStick(x: number, y: number): void {
+    touchLeftX = x;
+    touchLeftY = y;
   }
 
-  public setTouchRightStick(x: number, y: number, active: boolean): void {
-    this.touchRightX = x;
-    this.touchRightY = y;
-    this.touchRightActive = active;
+  function setTouchRightStick(x: number, y: number, active: boolean): void {
+    touchRightX = x;
+    touchRightY = y;
+    touchRightActive = active;
     if (active && Math.hypot(x, y) > 0.15) {
-      this.lastAimAngle = Math.atan2(y, x);
+      lastAimAngle = Math.atan2(y, x);
     }
   }
 
-  public setTouchBrake(held: boolean): void {
-    this.touchBrakeHeld = held;
+  function setTouchBrake(held: boolean): void {
+    touchBrakeHeld = held;
   }
 
-  public setTouchJump(held: boolean): void {
-    if (held && !this.touchJumpHeld) {
-      this.jumpEdgeQueued = true;
+  function setTouchJump(held: boolean): void {
+    if (held && !touchJumpHeld) {
+      jumpEdgeQueued = true;
     }
-    this.touchJumpHeld = held;
+    touchJumpHeld = held;
   }
 
-  public triggerInteract(): void {
-    this.interactEdgeQueued = true;
+  function triggerInteract(): void {
+    interactEdgeQueued = true;
   }
 
-  public triggerDoze(): void {
-    this.dozeEdgeQueued = true;
+  function triggerDoze(): void {
+    dozeEdgeQueued = true;
   }
 
-  public triggerBeacon(): void {
-    this.beaconEdgeQueued = true;
+  function triggerBeacon(): void {
+    beaconEdgeQueued = true;
   }
 
-  public triggerCycleTarget(): void {
-    this.cycleTargetEdgeQueued = true;
+  function triggerCycleTarget(): void {
+    cycleTargetEdgeQueued = true;
   }
 
-  public toggleGunMode(): GunMode {
-    this.gunMode = this.gunMode === 'vacuum' ? 'spray' : 'vacuum';
-    return this.gunMode;
+  function toggleGunMode(): GunMode {
+    gunMode = gunMode === 'vacuum' ? 'spray' : 'vacuum';
+    return gunMode;
   }
 
-  public getCurrentAimAngle(): number {
-    return this.lastAimAngle;
+  function getCurrentAimAngle(): number {
+    return lastAimAngle;
   }
 
-  public getMouseScreenPos(): { sx: number; sy: number; clientX: number; clientY: number } | null {
-    if (this.isTouchDevice || !this.mouseHasMoved) return null;
-    const rect = this.canvasRect;
-    const canvasX = ((this.mouseClientX - rect.left) / rect.width) * this.canvas.width;
-    const canvasY = ((this.mouseClientY - rect.top) / rect.height) * this.canvas.height;
-    const sx = ((canvasX - this.viewRect.x) / Math.max(1, this.viewRect.w)) * this.viewRect.internalW;
-    const sy = ((canvasY - this.viewRect.y) / Math.max(1, this.viewRect.h)) * this.viewRect.internalH;
-    if (sx < 0 || sx > this.viewRect.internalW || sy < 0 || sy > this.viewRect.internalH) {
+  function getMouseScreenPos(): { sx: number; sy: number; clientX: number; clientY: number } | null {
+    if (isTouchDevice || !mouseHasMoved) return null;
+    const rect = canvasRect;
+    const canvasX = ((mouseClientX - rect.left) / rect.width) * canvas.width;
+    const canvasY = ((mouseClientY - rect.top) / rect.height) * canvas.height;
+    const sx = ((canvasX - viewRect.x) / Math.max(1, viewRect.w)) * viewRect.internalW;
+    const sy = ((canvasY - viewRect.y) / Math.max(1, viewRect.h)) * viewRect.internalH;
+    if (sx < 0 || sx > viewRect.internalW || sy < 0 || sy > viewRect.internalH) {
       return null;
     }
-    return { sx, sy, clientX: this.mouseClientX, clientY: this.mouseClientY };
+    return { sx, sy, clientX: mouseClientX, clientY: mouseClientY };
   }
 
-  public internalToClient(sx: number, sy: number): { clientX: number; clientY: number } {
-    const canvasX = this.viewRect.x + (sx / Math.max(1, this.viewRect.internalW)) * this.viewRect.w;
-    const canvasY = this.viewRect.y + (sy / Math.max(1, this.viewRect.internalH)) * this.viewRect.h;
-    const cw = Math.max(1, this.canvas.width);
-    const ch = Math.max(1, this.canvas.height);
+  function internalToClient(sx: number, sy: number): { clientX: number; clientY: number } {
+    const canvasX = viewRect.x + (sx / Math.max(1, viewRect.internalW)) * viewRect.w;
+    const canvasY = viewRect.y + (sy / Math.max(1, viewRect.internalH)) * viewRect.h;
+    const cw = Math.max(1, canvas.width);
+    const ch = Math.max(1, canvas.height);
     return {
-      clientX: this.canvasRect.left + (canvasX / cw) * this.canvasRect.width,
-      clientY: this.canvasRect.top + (canvasY / ch) * this.canvasRect.height,
+      clientX: canvasRect.left + (canvasX / cw) * canvasRect.width,
+      clientY: canvasRect.top + (canvasY / ch) * canvasRect.height,
     };
   }
 
-  public clearTransient(): void {
-    this.keys.clear();
-    this.mouseLeftDown = false;
-    this.mouseRightDown = false;
-    this.touchLeftX = 0;
-    this.touchLeftY = 0;
-    this.touchRightX = 0;
-    this.touchRightY = 0;
-    this.touchRightActive = false;
-    this.touchBrakeHeld = false;
-    this.touchJumpHeld = false;
-    this.touchJetPrev = false;
-    this.jumpEdgeQueued = false;
-    this.interactEdgeQueued = false;
-    this.dozeEdgeQueued = false;
-    this.beaconEdgeQueued = false;
-    this.matchVelocityEdgeQueued = false;
-    this.cycleTargetEdgeQueued = false;
+  function clearTransient(): void {
+    keys.clear();
+    mouseLeftDown = false;
+    mouseRightDown = false;
+    touchLeftX = 0;
+    touchLeftY = 0;
+    touchRightX = 0;
+    touchRightY = 0;
+    touchRightActive = false;
+    touchBrakeHeld = false;
+    touchJumpHeld = false;
+    touchJetPrev = false;
+    jumpEdgeQueued = false;
+    interactEdgeQueued = false;
+    dozeEdgeQueued = false;
+    beaconEdgeQueued = false;
+    matchVelocityEdgeQueued = false;
+    cycleTargetEdgeQueued = false;
   }
 
-  public sample(playerScreenX: number, playerScreenY: number, modalOpen: boolean): InputSnapshot {
+  function sample(playerScreenX: number, playerScreenY: number, modalOpen: boolean): InputSnapshot {
     if (modalOpen) {
-      this.jumpEdgeQueued = false;
-      this.interactEdgeQueued = false;
-      this.dozeEdgeQueued = false;
-      this.beaconEdgeQueued = false;
-      this.matchVelocityEdgeQueued = false;
-      this.cycleTargetEdgeQueued = false;
-      const out = this.snapOut;
+      jumpEdgeQueued = false;
+      interactEdgeQueued = false;
+      dozeEdgeQueued = false;
+      beaconEdgeQueued = false;
+      matchVelocityEdgeQueued = false;
+      cycleTargetEdgeQueued = false;
+      const out = snapOut;
       out.moveX = 0;
       out.moveY = 0;
       out.jumpPressed = false;
       out.jumpHeld = false;
       out.jetpackHeld = false;
-      out.aimAngle = this.lastAimAngle;
+      out.aimAngle = lastAimAngle;
       out.gunFiring = false;
-      out.effectiveGunMode = this.gunMode;
+      out.effectiveGunMode = gunMode;
       out.interactPressed = false;
       out.dozePressed = false;
       out.beaconPressed = false;
@@ -275,88 +250,88 @@ export class InputManager {
     }
 
     // Keyboard axes
-    const kbLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
-    const kbRight = this.keys.has('KeyD') || this.keys.has('ArrowRight');
-    const kbUp = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-    const kbDown = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const kbLeft = keys.has('KeyA') || keys.has('ArrowLeft');
+    const kbRight = keys.has('KeyD') || keys.has('ArrowRight');
+    const kbUp = keys.has('KeyW') || keys.has('ArrowUp');
+    const kbDown = keys.has('KeyS') || keys.has('ArrowDown');
 
     let moveX = (kbRight ? 1 : 0) - (kbLeft ? 1 : 0);
     let moveY = (kbDown ? 1 : 0) - (kbUp ? 1 : 0);
 
     // Combine with touch left joystick
-    if (Math.abs(this.touchLeftX) > 0.08 || Math.abs(this.touchLeftY) > 0.08) {
-      moveX = this.touchLeftX;
-      moveY = this.touchLeftY;
+    if (Math.abs(touchLeftX) > 0.08 || Math.abs(touchLeftY) > 0.08) {
+      moveX = touchLeftX;
+      moveY = touchLeftY;
     }
 
-    const kbJumpHeld = this.keys.has('Space') || kbUp;
+    const kbJumpHeld = keys.has('Space') || kbUp;
 
     // Issue #4: Strict upward cone filter prevents accidental jetpack while walking left/right!
     // Requires deliberate upward push (ny < -0.74) AND predominantly vertical direction (|ny| > |nx| * 1.2)
     const touchStickJetpack =
-      this.touchLeftY < -0.74 && Math.abs(this.touchLeftY) > Math.abs(this.touchLeftX) * 1.2;
-    const touchJetpack = touchStickJetpack || this.touchJumpHeld;
-    const touchJumpEdge = touchStickJetpack && !this.touchJetPrev;
-    this.touchJetPrev = touchStickJetpack;
+      touchLeftY < -0.74 && Math.abs(touchLeftY) > Math.abs(touchLeftX) * 1.2;
+    const touchJetpack = touchStickJetpack || touchJumpHeld;
+    const touchJumpEdge = touchStickJetpack && !touchJetPrev;
+    touchJetPrev = touchStickJetpack;
     const jetpackHeld = kbJumpHeld || touchJetpack;
 
-    const jumpPressed = this.jumpEdgeQueued || touchJumpEdge;
-    this.jumpEdgeQueued = false;
+    const jumpPressed = jumpEdgeQueued || touchJumpEdge;
+    jumpEdgeQueued = false;
 
-    const interactPressed = this.interactEdgeQueued;
-    this.interactEdgeQueued = false;
+    const interactPressed = interactEdgeQueued;
+    interactEdgeQueued = false;
 
-    const dozePressed = this.dozeEdgeQueued;
-    this.dozeEdgeQueued = false;
+    const dozePressed = dozeEdgeQueued;
+    dozeEdgeQueued = false;
 
-    const beaconPressed = this.beaconEdgeQueued;
-    this.beaconEdgeQueued = false;
+    const beaconPressed = beaconEdgeQueued;
+    beaconEdgeQueued = false;
 
-    const matchVelocityPressed = this.matchVelocityEdgeQueued;
-    this.matchVelocityEdgeQueued = false;
+    const matchVelocityPressed = matchVelocityEdgeQueued;
+    matchVelocityEdgeQueued = false;
 
-    const cycleTargetPressed = this.cycleTargetEdgeQueued;
-    this.cycleTargetEdgeQueued = false;
+    const cycleTargetPressed = cycleTargetEdgeQueued;
+    cycleTargetEdgeQueued = false;
 
     // Aim & Sampling Gun fire resolution
-    let aimAngle = this.lastAimAngle;
+    let aimAngle = lastAimAngle;
     let gunFiring = false;
-    let effectiveGunMode: GunMode = this.gunMode;
+    let effectiveGunMode: GunMode = gunMode;
 
-    if (this.touchRightActive && Math.hypot(this.touchRightX, this.touchRightY) > 0.22) {
-      aimAngle = Math.atan2(this.touchRightY, this.touchRightX);
-      this.lastAimAngle = aimAngle;
+    if (touchRightActive && Math.hypot(touchRightX, touchRightY) > 0.22) {
+      aimAngle = Math.atan2(touchRightY, touchRightX);
+      lastAimAngle = aimAngle;
       gunFiring = true;
-      effectiveGunMode = this.gunMode;
-    } else if (!this.isTouchDevice && this.mouseHasMoved) {
-      const rect = this.canvasRect;
-      const canvasX = ((this.mouseClientX - rect.left) / rect.width) * this.canvas.width;
-      const canvasY = ((this.mouseClientY - rect.top) / rect.height) * this.canvas.height;
-      const sx = ((canvasX - this.viewRect.x) / Math.max(1, this.viewRect.w)) * this.viewRect.internalW;
-      const sy = ((canvasY - this.viewRect.y) / Math.max(1, this.viewRect.h)) * this.viewRect.internalH;
+      effectiveGunMode = gunMode;
+    } else if (!isTouchDevice && mouseHasMoved) {
+      const rect = canvasRect;
+      const canvasX = ((mouseClientX - rect.left) / rect.width) * canvas.width;
+      const canvasY = ((mouseClientY - rect.top) / rect.height) * canvas.height;
+      const sx = ((canvasX - viewRect.x) / Math.max(1, viewRect.w)) * viewRect.internalW;
+      const sy = ((canvasY - viewRect.y) / Math.max(1, viewRect.h)) * viewRect.internalH;
       aimAngle = Math.atan2(sy - playerScreenY, sx - playerScreenX);
-      this.lastAimAngle = aimAngle;
+      lastAimAngle = aimAngle;
 
-      if (this.mouseLeftDown) {
+      if (mouseLeftDown) {
         gunFiring = true;
-        effectiveGunMode = this.gunMode;
-      } else if (this.mouseRightDown) {
+        effectiveGunMode = gunMode;
+      } else if (mouseRightDown) {
         gunFiring = true;
-        effectiveGunMode = this.gunMode === 'vacuum' ? 'spray' : 'vacuum';
+        effectiveGunMode = gunMode === 'vacuum' ? 'spray' : 'vacuum';
       }
     } else if (Math.abs(moveX) > 0.2) {
       aimAngle = moveX > 0 ? 0 : Math.PI;
-      this.lastAimAngle = aimAngle;
+      lastAimAngle = aimAngle;
     }
 
     const brakeHeld =
-      this.keys.has('ShiftLeft') ||
-      this.keys.has('ShiftRight') ||
-      this.keys.has('Space') ||
-      this.keys.has('KeyV') ||
-      this.touchBrakeHeld;
+      keys.has('ShiftLeft') ||
+      keys.has('ShiftRight') ||
+      keys.has('Space') ||
+      keys.has('KeyV') ||
+      touchBrakeHeld;
 
-    const out = this.snapOut;
+    const out = snapOut;
     out.moveX = moveX;
     out.moveY = moveY;
     out.jumpPressed = jumpPressed;
@@ -371,44 +346,44 @@ export class InputManager {
     out.brakeHeld = brakeHeld;
     out.matchVelocityPressed = matchVelocityPressed;
     out.cycleTargetPressed = cycleTargetPressed;
-    out.touchRightActive = this.touchRightActive;
+    out.touchRightActive = touchRightActive;
     return out;
   }
 
-  private setTouchMode(isTouch: boolean): void {
+  function setTouchMode(isTouch: boolean): void {
     // Keep touch controls active on primary coarse/no-hover devices (phones & mobile emulation)
     // even when synthetic mouse clicks or virtual/test keyboard events fire.
-    if (!isTouch && InputManager.isCoarseNoHover()) {
+    if (!isTouch && isCoarseNoHover()) {
       return;
     }
-    if (this.isTouchDevice === isTouch) return;
-    this.isTouchDevice = isTouch;
+    if (isTouchDevice === isTouch) return;
+    isTouchDevice = isTouch;
     if (isTouch) {
-      this.mouseLeftDown = false;
-      this.mouseRightDown = false;
+      mouseLeftDown = false;
+      mouseRightDown = false;
     } else {
-      this.touchLeftX = 0;
-      this.touchLeftY = 0;
-      this.touchRightX = 0;
-      this.touchRightY = 0;
-      this.touchRightActive = false;
-      this.touchBrakeHeld = false;
-      this.touchJumpHeld = false;
-      this.touchJetPrev = false;
+      touchLeftX = 0;
+      touchLeftY = 0;
+      touchRightX = 0;
+      touchRightY = 0;
+      touchRightActive = false;
+      touchBrakeHeld = false;
+      touchJumpHeld = false;
+      touchJetPrev = false;
     }
-    this.onInputModeChange(isTouch);
+    onInputModeChange(isTouch);
   }
 
-  private emitCanvasClickFromClient(clientX: number, clientY: number): void {
-    const rect = this.canvasRect;
-    const canvasX = ((clientX - rect.left) / rect.width) * this.canvas.width;
-    const canvasY = ((clientY - rect.top) / rect.height) * this.canvas.height;
-    this.onCanvasClick(canvasX, canvasY);
+  function emitCanvasClickFromClient(clientX: number, clientY: number): void {
+    const rect = canvasRect;
+    const canvasX = ((clientX - rect.left) / rect.width) * canvas.width;
+    const canvasY = ((clientY - rect.top) / rect.height) * canvas.height;
+    onCanvasClick(canvasX, canvasY);
   }
 
-  private bindEvents(): void {
+  function bindEvents(): void {
     // Disable browser context menu & gesture zoom on canvas
-    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener(
       'gesturestart',
       (e) => e.preventDefault(),
@@ -420,9 +395,9 @@ export class InputManager {
       const coarseQuery = window.matchMedia('(pointer: coarse)');
       const onMediaChange = () => {
         if (coarseQuery.matches) {
-          this.setTouchMode(true);
-        } else if (!InputManager.detectInitialTouch()) {
-          this.setTouchMode(false);
+          setTouchMode(true);
+        } else if (!detectInitialTouch()) {
+          setTouchMode(false);
         }
       };
       if (typeof coarseQuery.addEventListener === 'function') {
@@ -434,8 +409,8 @@ export class InputManager {
     window.addEventListener(
       'touchstart',
       () => {
-        this.lastTouchTimestamp = performance.now();
-        this.setTouchMode(true);
+        lastTouchTimestamp = performance.now();
+        setTouchMode(true);
       },
       { passive: true }
     );
@@ -445,10 +420,10 @@ export class InputManager {
       'pointerdown',
       (e: PointerEvent) => {
         if (e.pointerType === 'touch') {
-          this.lastTouchTimestamp = performance.now();
-          this.setTouchMode(true);
+          lastTouchTimestamp = performance.now();
+          setTouchMode(true);
         } else if (e.pointerType === 'mouse') {
-          this.setTouchMode(false);
+          setTouchMode(false);
         }
       },
       { passive: true }
@@ -458,7 +433,7 @@ export class InputManager {
       'pointermove',
       (e: PointerEvent) => {
         if (e.pointerType === 'mouse' && (Math.abs(e.movementX) > 1 || Math.abs(e.movementY) > 1)) {
-          this.setTouchMode(false);
+          setTouchMode(false);
         }
       },
       { passive: true }
@@ -467,41 +442,41 @@ export class InputManager {
     // Keyboard controls (real keyboard input immediately hot-switches back to PC mode!)
     window.addEventListener('keydown', (e) => {
       if (e.key !== 'Unidentified') {
-        this.setTouchMode(false);
+        setTouchMode(false);
       }
-      if (this.onKeyDownIntercept?.(e)) {
+      if (onKeyDownIntercept?.(e)) {
         return;
       }
       if (e.code === 'Escape') {
-        this.onEscape();
+        onEscape();
         return;
       }
       if (e.code === 'Tab' || e.code === 'KeyL') {
         e.preventDefault();
-        this.onToggleLog();
+        onToggleLog();
         return;
       }
       if (e.code === 'KeyQ' || e.code === 'KeyR') {
-        this.toggleGunMode();
+        toggleGunMode();
         return;
       }
       if ((e.code === 'KeyE' || e.code === 'KeyF') && !e.repeat) {
-        this.interactEdgeQueued = true;
+        interactEdgeQueued = true;
       }
       if (e.code === 'KeyC' && !e.repeat) {
-        this.dozeEdgeQueued = true;
+        dozeEdgeQueued = true;
       }
       if (e.code === 'KeyB' && !e.repeat) {
-        this.beaconEdgeQueued = true;
+        beaconEdgeQueued = true;
       }
       if (e.code === 'KeyT' && !e.repeat) {
-        this.cycleTargetEdgeQueued = true;
+        cycleTargetEdgeQueued = true;
       }
       if (e.code === 'KeyV' && !e.repeat) {
-        this.matchVelocityEdgeQueued = true;
+        matchVelocityEdgeQueued = true;
       }
       if ((e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp') && !e.repeat) {
-        this.jumpEdgeQueued = true;
+        jumpEdgeQueued = true;
       }
       if (
         e.code === 'Space' ||
@@ -512,66 +487,89 @@ export class InputManager {
       ) {
         e.preventDefault();
       }
-      this.keys.add(e.code);
+      keys.add(e.code);
     });
 
     window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.code);
+      keys.delete(e.code);
     });
 
     window.addEventListener('blur', () => {
-      this.clearTransient();
+      clearTransient();
     });
 
     // Mouse aiming & sampling gun firing (guarded against post-touch synthetic mouse events)
-    this.canvas.addEventListener('mousemove', (e) => {
-      if (performance.now() - this.lastTouchTimestamp < 650) return;
-      this.mouseClientX = e.clientX;
-      this.mouseClientY = e.clientY;
-      this.mouseHasMoved = true;
-      if (this.isTouchDevice) {
-        this.setTouchMode(false);
+    canvas.addEventListener('mousemove', (e) => {
+      if (performance.now() - lastTouchTimestamp < 650) return;
+      mouseClientX = e.clientX;
+      mouseClientY = e.clientY;
+      mouseHasMoved = true;
+      if (isTouchDevice) {
+        setTouchMode(false);
       }
     });
 
-    this.canvas.addEventListener('mousedown', (e) => {
-      if (performance.now() - this.lastTouchTimestamp < 650) return;
-      this.mouseClientX = e.clientX;
-      this.mouseClientY = e.clientY;
-      this.mouseHasMoved = true;
-      this.setTouchMode(false);
+    canvas.addEventListener('mousedown', (e) => {
+      if (performance.now() - lastTouchTimestamp < 650) return;
+      mouseClientX = e.clientX;
+      mouseClientY = e.clientY;
+      mouseHasMoved = true;
+      setTouchMode(false);
       if (e.button === 0) {
-        this.mouseLeftDown = true;
-        this.emitCanvasClickFromClient(e.clientX, e.clientY);
+        mouseLeftDown = true;
+        emitCanvasClickFromClient(e.clientX, e.clientY);
       }
-      if (e.button === 2) this.mouseRightDown = true;
+      if (e.button === 2) mouseRightDown = true;
     });
 
     // Allow tapping directly on canvas (e.g. tapping a planet in SPACE mode on touch devices!)
-    this.canvas.addEventListener(
+    canvas.addEventListener(
       'touchstart',
       (e) => {
         const t = e.changedTouches[0];
         if (t) {
-          this.emitCanvasClickFromClient(t.clientX, t.clientY);
+          emitCanvasClickFromClient(t.clientX, t.clientY);
         }
       },
       { passive: true }
     );
 
     window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) this.mouseLeftDown = false;
-      if (e.button === 2) this.mouseRightDown = false;
+      if (e.button === 0) mouseLeftDown = false;
+      if (e.button === 2) mouseRightDown = false;
     });
 
-    this.canvas.addEventListener(
+    canvas.addEventListener(
       'wheel',
       (e) => {
-        if (this.isWheelBlocked?.()) return;
+        if (isWheelBlocked?.()) return;
         e.preventDefault();
-        this.toggleGunMode();
+        toggleGunMode();
       },
       { passive: false }
     );
   }
+
+  return {
+    get gunMode() { return gunMode; },
+    set gunMode(v: GunMode) { gunMode = v; },
+    get isTouchDevice() { return isTouchDevice; },
+    refreshCanvasRect,
+    setViewportRect,
+    setTouchLeftStick,
+    setTouchRightStick,
+    setTouchBrake,
+    setTouchJump,
+    triggerInteract,
+    triggerDoze,
+    triggerBeacon,
+    triggerCycleTarget,
+    toggleGunMode,
+    getCurrentAimAngle,
+    getMouseScreenPos,
+    internalToClient,
+    clearTransient,
+    sample,
+  };
 }
+export type InputManager = ReturnType<typeof createInputManager>;

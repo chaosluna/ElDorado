@@ -24,8 +24,14 @@ test('Bundle gzip size gate: dist/assets/*.js + *.css total < 145 KB', () => {
   );
 });
 
-test('Static hot-path gate: no ctx.shadowBlur in solarSystem.ts or cellularGrid.ts', () => {
-  for (const rel of ['src/space/solarSystem.ts', 'src/planet/cellularGrid.ts']) {
+test('Static hot-path gate: no ctx.shadowBlur in hot-path renderers', () => {
+  for (const rel of [
+    'src/space/solarSystem.ts',
+    'src/planet/cellularGrid.ts',
+    'src/entities/astronaut.ts',
+    'src/planet/planetWorld.ts',
+    'src/space/spaceShip.ts',
+  ]) {
     const src = fs.readFileSync(path.join(root, rel), 'utf8');
     assert.equal(src.includes('shadowBlur'), false, `${rel} must not use shadowBlur`);
   }
