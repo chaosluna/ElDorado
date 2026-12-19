@@ -1,4 +1,9 @@
-import { LoopPhase } from '../core/types';
+import {
+  LoopPhase,
+  UPGRADE_BIT_NOZZLE,
+  UPGRADE_BIT_THERMAL,
+  UPGRADE_BIT_THRUSTER,
+} from '../core/types';
 import { ScoutBeaconState } from '../entities/scoutBeacon';
 import { CellularGrid } from './cellularGrid';
 import { Material, packABGR } from './materials';
@@ -32,10 +37,13 @@ export interface DynamicLightContext {
   statueLinked: boolean;
   memoryPulse: number;
   relicMask: number;
+  upgradeMask: number;
   astroX: number;
   astroY: number;
   astroFacing: number;
   astroJetpacking: boolean;
+  astroCoreOvercharge: boolean;
+  astroOverchargeTimer: number;
   beaconActive: boolean;
   beaconOnPlanet: boolean;
   beaconX: number;
@@ -981,8 +989,19 @@ export class PlanetLightingSystem {
     animTick: number,
     dyn: DynamicLightContext
   ): void {
-    // 1. Astronaut tight close-range anti-softlock micro-glow (just ~1 body length for footing)
-    this.pushWorldLight(dyn.astroX + dyn.astroFacing * 1.2, dyn.astroY - 8, 15, 0.68, 'white', 0.1, 0.68);
+    // 1. Astronaut close-range micro-glow (r=15 normal; temporarily expands to r=36 violet-gold beacon during Core Overcharge!)
+    if (dyn.astroCoreOvercharge) {
+      const urgent = dyn.astroOverchargeTimer > 0 && dyn.astroOverchargeTimer <= 6;
+      const flicker = urgent
+        ? Math.sin(animTick * 0.85) * 3.2
+        : Math.sin(animTick * 0.22) * 1.8;
+      const ax = dyn.astroX + dyn.astroFacing * 1.2;
+      const ay = dyn.astroY - 8;
+      this.pushWorldLight(ax, ay, 36 + flicker, 0.95, 'violet', 0.24, 0.92, true);
+      this.pushWorldLight(ax, ay, 19 + flicker * 0.4, 0.88, 'gold', 0.18, 0.78, true);
+    } else {
+      this.pushWorldLight(dyn.astroX + dyn.astroFacing * 1.2, dyn.astroY - 8, 15, 0.68, 'white', 0.1, 0.68);
+    }
 
     // 2. Jetpack thrust warm exhaust glow (short local glow)
     if (dyn.astroJetpacking) {
@@ -1095,6 +1114,21 @@ export class PlanetLightingSystem {
         case 'relic_singularity_core':
           if ((dyn.relicMask & 4) === 0) {
             this.pushWorldLight(item.x, item.y - 12, 26, 0.85, 'violet', 0.28, 0.85, true);
+          }
+          break;
+        case 'upgrade_thruster_booster':
+          if ((dyn.upgradeMask & UPGRADE_BIT_THRUSTER) === 0) {
+            this.pushWorldLight(item.x, item.y - 12, 28 + Math.sin(animTick * 0.12) * 1.8, 0.86, 'warm', 0.28, 0.86, true);
+          }
+          break;
+        case 'upgrade_thermal_coil':
+          if ((dyn.upgradeMask & UPGRADE_BIT_THERMAL) === 0) {
+            this.pushWorldLight(item.x, item.y - 12, 28 + Math.sin(animTick * 0.12) * 1.8, 0.86, 'gold', 0.28, 0.86, true);
+          }
+          break;
+        case 'upgrade_resonant_nozzle':
+          if ((dyn.upgradeMask & UPGRADE_BIT_NOZZLE) === 0) {
+            this.pushWorldLight(item.x, item.y - 12, 28 + Math.sin(animTick * 0.12) * 1.8, 0.86, 'cyan', 0.28, 0.86, true);
           }
           break;
         case 'hw_hollow_tablet':
@@ -1225,8 +1259,18 @@ export class PlanetLightingSystem {
     const doors = meta.doors;
     for (let i = 0; i < doors.length; i++) {
       const d = doors[i];
+      const cx = d.x + d.w * 0.5;
+      const cy = d.y + d.h * 0.5;
+      if (d.requiresCoreOvercharge) {
+        if (d.open) {
+          this.pushWorldLight(cx, cy, 18, 0.52, 'gold', 0.15, 0.82, true);
+        } else {
+          this.pushWorldLight(cx, cy, 22 + Math.sin(animTick * 0.14) * 1.6, 0.62, 'violet', 0.24, 0.86, true);
+        }
+        continue;
+      }
       if (!d.open) continue;
-      this.pushWorldLight(d.x + d.w * 0.5, d.y + d.h * 0.5, 16, 0.46, 'cyan', 0.12, 0.8);
+      this.pushWorldLight(cx, cy, 16, 0.46, 'cyan', 0.12, 0.8);
     }
   }
 

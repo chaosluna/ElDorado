@@ -1,4 +1,13 @@
-import { DialogueChoice, DialoguePayload, GameMode, GunMode, OxygenStatus, RELIC_LIST, TIMELINE_WINDOWS } from '../core/types';
+import {
+  DialogueChoice,
+  DialoguePayload,
+  GameMode,
+  GunMode,
+  OxygenStatus,
+  RELIC_LIST,
+  TIMELINE_WINDOWS,
+  UPGRADE_LIST,
+} from '../core/types';
 import { BEACON_VIEW_H, BEACON_VIEW_W, ScoutBeaconState } from '../entities/scoutBeacon';
 import { TelemetryTone } from '../planet/planetWorld';
 
@@ -56,6 +65,9 @@ export interface HudUpdateData {
   relicMask: number;
   showRelics: boolean;
   anchorDetached: boolean;
+  coreOverchargeSec: number;
+  spaceOverclockSec: number;
+  upgradeMask: number;
 }
 
 const ATMO_SPECS: Record<OxygenStatus, readonly [string, string, string?]> = {
@@ -93,6 +105,7 @@ export class HudUI {
   private readonly atmoRow: HTMLDivElement;
   private readonly atmoBadge: HTMLDivElement;
   private readonly gravityBadge: HTMLSpanElement;
+  private readonly overchargeBadge: HTMLDivElement;
   private readonly fuelRow: HTMLDivElement;
   private readonly fuelFill: HTMLDivElement;
   private readonly fuelVal: HTMLSpanElement;
@@ -101,6 +114,9 @@ export class HudUI {
   private readonly sandVal: HTMLSpanElement;
   private readonly gunPill: HTMLButtonElement;
   private readonly gunPillText: HTMLSpanElement;
+  private readonly badgeStrip: HTMLDivElement;
+  private readonly upgradeBar: HTMLDivElement;
+  private readonly upgradeSlots: HTMLButtonElement[] = [];
   private readonly relicBar: HTMLDivElement;
   private readonly relicSlots: HTMLButtonElement[] = [];
   private readonly timerMain: HTMLDivElement;
@@ -187,6 +203,10 @@ export class HudUI {
   private lastMicroPos = '';
   private lastRelicMask = -1;
   private lastRelicVisible: boolean | null = null;
+  private lastUpgradeMask = -1;
+  private lastUpgradeVisible: boolean | null = null;
+  private lastBadgeStripVisible: boolean | null = null;
+  private lastOverchargeKey = '';
   private lastAnchorDetached: boolean | null = null;
   private isPortrait = false;
   private lastPortraitLayout: boolean | null = null;
@@ -223,6 +243,8 @@ export class HudUI {
     this.gravityBadge = mk('span', 'gravity-badge norm', '1.00G', '当前有效重力（随深入地心衰减）');
     this.atmoRow.append(this.atmoBadge, this.gravityBadge);
 
+    this.overchargeBadge = mk('div', 'overcharge-badge', '', '星核过载 / 太空超频充能倒计时');
+
     const fuel = this.createGaugeRow('燃料', 'fuel');
     this.fuelRow = fuel.row;
     this.fuelFill = fuel.fill;
@@ -241,6 +263,22 @@ export class HudUI {
       callbacks.onToggleGunMode();
     });
 
+    this.badgeStrip = mk('div', 'hud-badge-strip');
+    this.upgradeBar = mk('div', 'upgrade-bar');
+    for (let i = 0; i < UPGRADE_LIST.length; i++) {
+      const u = UPGRADE_LIST[i];
+      const slot = mk('button', `upgrade-slot ${u.cls}`, u.icon, `${u.icon} ${u.name}（${u.origin} · 未解锁）`);
+      slot.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const owned = (this.lastUpgradeMask & u.bit) !== 0;
+        this.showToast(
+          owned ? `${u.icon} ${u.name}（永久强化）：${u.effect}` : `${u.icon} ${u.name}（未解锁 · 需星核过载破封秘库）`
+        );
+      });
+      this.upgradeSlots.push(slot);
+      this.upgradeBar.append(slot);
+    }
+
     this.relicBar = mk('div', 'relic-bar');
     for (let i = 0; i < RELIC_LIST.length; i++) {
       const r = RELIC_LIST[i];
@@ -253,7 +291,8 @@ export class HudUI {
       this.relicBar.append(slot);
     }
 
-    gauges.append(o2.row, this.atmoRow, fuel.row, sand.row, this.gunPill, this.relicBar);
+    this.badgeStrip.append(this.upgradeBar, this.relicBar);
+    gauges.append(o2.row, this.atmoRow, this.overchargeBadge, fuel.row, sand.row, this.gunPill, this.badgeStrip);
 
     const centerCol = mk('div', 'hud-center-col');
     this.centerColEl = centerCol;
@@ -431,22 +470,32 @@ export class HudUI {
 
     if (this.lastPortraitLayout === isPortrait) return;
     this.lastPortraitLayout = isPortrait;
+    this.lastOverchargeKey = '';
 
     if (isPortrait) {
       this.portraitBarsRow.replaceChildren(this.o2Row, this.fuelRow, this.sandRow);
-      this.portraitMetaRow.replaceChildren(this.atmoBadge, this.gravityBadge, this.timelineEl, this.relicBar);
+      this.portraitMetaRow.replaceChildren(
+        this.atmoBadge,
+        this.gravityBadge,
+        this.overchargeBadge,
+        this.timelineEl,
+        this.upgradeBar,
+        this.relicBar
+      );
       this.gaugesEl.replaceChildren(this.portraitBarsRow, this.portraitMetaRow, this.gunPill);
       this.timerEl.replaceChildren(this.timerMain, this.timerSub);
       this.centerColEl.replaceChildren(this.timerEl, this.spaceTelemetryEl, this.scrubPill);
     } else {
       this.atmoRow.replaceChildren(this.atmoBadge, this.gravityBadge);
+      this.badgeStrip.replaceChildren(this.upgradeBar, this.relicBar);
       this.gaugesEl.replaceChildren(
         this.o2Row,
         this.atmoRow,
+        this.overchargeBadge,
         this.fuelRow,
         this.sandRow,
         this.gunPill,
-        this.relicBar
+        this.badgeStrip
       );
       this.timerEl.replaceChildren(this.timerMain, this.timelineEl, this.scrubPill, this.timerSub);
       this.centerColEl.replaceChildren(this.timerEl, this.spaceTelemetryEl);
@@ -600,10 +649,64 @@ export class HudUI {
       this.muteBtn.title = data.audioMuted ? '音效已静音（点击开启）' : '音效已开启（点击静音）';
     }
 
+    const ocKind =
+      inSpace && data.spaceOverclockSec > 0
+        ? 'space'
+        : !inSpace && data.coreOverchargeSec > 0
+          ? 'core'
+          : 'none';
+    const ocSec =
+      ocKind === 'space'
+        ? Math.ceil(data.spaceOverclockSec)
+        : ocKind === 'core'
+          ? Math.ceil(data.coreOverchargeSec)
+          : 0;
+    const ocUrgent = ocKind === 'space' ? ocSec <= 4 : ocKind === 'core' ? ocSec <= 6 : false;
+    const ocKey = `${ocKind}|${ocSec}|${ocUrgent ? 1 : 0}|${this.isPortrait ? 1 : 0}`;
+    if (ocKey !== this.lastOverchargeKey) {
+      this.lastOverchargeKey = ocKey;
+      if (ocKind === 'none') {
+        this.overchargeBadge.className = 'overcharge-badge';
+        this.overchargeBadge.textContent = '';
+      } else {
+        this.overchargeBadge.className = `overcharge-badge visible${ocKind === 'space' ? ' space' : ''}${ocUrgent ? ' urgent' : ''}`;
+        this.overchargeBadge.textContent = this.isPortrait
+          ? `⚡ ${ocSec}s`
+          : ocKind === 'space'
+            ? `⚡ 太空超频 ${ocSec}s`
+            : `⚡ 星核过载 ${ocSec}s`;
+        this.overchargeBadge.title =
+          ocKind === 'space'
+            ? `太空超频推进中（推力 +35%，剩余 ${ocSec}s）`
+            : `星核过载充能态（照明r=36 · 喷气+25% · 油耗-35% · 可破封星核秘库，剩余 ${ocSec}s）`;
+      }
+    }
+
+    const showUpgrades = data.upgradeMask > 0;
+    if (showUpgrades !== this.lastUpgradeVisible) {
+      this.lastUpgradeVisible = showUpgrades;
+      this.upgradeBar.classList.toggle('visible', showUpgrades);
+    }
+    if (data.upgradeMask !== this.lastUpgradeMask) {
+      this.lastUpgradeMask = data.upgradeMask;
+      for (let i = 0; i < UPGRADE_LIST.length; i++) {
+        const u = UPGRADE_LIST[i];
+        const owned = (data.upgradeMask & u.bit) !== 0;
+        const slot = this.upgradeSlots[i];
+        slot.classList.toggle('owned', owned);
+        slot.title = owned ? `${u.icon} ${u.name}（永久强化 · ${u.effect}）` : `${u.icon} ${u.name}（未解锁）`;
+      }
+    }
+
     const showRelics = data.loopPhase === 'ACTIVE' && data.showRelics;
     if (showRelics !== this.lastRelicVisible) {
       this.lastRelicVisible = showRelics;
       this.relicBar.classList.toggle('visible', showRelics);
+    }
+    const showBadgeStrip = showUpgrades || showRelics;
+    if (showBadgeStrip !== this.lastBadgeStripVisible) {
+      this.lastBadgeStripVisible = showBadgeStrip;
+      this.badgeStrip.classList.toggle('visible', showBadgeStrip);
     }
     if (data.relicMask !== this.lastRelicMask) {
       this.lastRelicMask = data.relicMask;

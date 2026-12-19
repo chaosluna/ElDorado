@@ -1,3 +1,8 @@
+import {
+  SPACE_OVERCLOCK_SECONDS,
+  UPGRADE_BIT_THERMAL,
+  UPGRADE_BIT_THRUSTER,
+} from '../core/types';
 import { OrbitKinematicsOut, PlanetBody, SolarSystem } from './solarSystem';
 
 export interface SpaceShipInput {
@@ -47,6 +52,7 @@ export class SpaceShip {
   public oxygen = 100;
   public isThrusting = false;
   public isMatchingVelocity = false;
+  public overclockTimer = 0;
   public nearestPlanet: PlanetBody | null = null;
   public soiPlanet: PlanetBody | null = null;
   public soiWeight = 0;
@@ -58,7 +64,7 @@ export class SpaceShip {
   private readonly sparkVx = new Float32Array(MAX_SPARKS);
   private readonly sparkVy = new Float32Array(MAX_SPARKS);
   private readonly sparkLife = new Float32Array(MAX_SPARKS);
-  private readonly sparkKind = new Uint8Array(MAX_SPARKS); // 0 = thruster orange, 1 = retro cyan
+  private readonly sparkKind = new Uint8Array(MAX_SPARKS); // 0 = thruster orange, 1 = retro cyan, 2 = overclock violet-gold
   private sparkCount = 0;
 
   // Pre-allocated 16-point orbital breadcrumb ring buffer (zero allocations / shift churn)
@@ -97,6 +103,18 @@ export class SpaceShip {
     this.soiWeight = 0;
   }
 
+  public get isOverclocked(): boolean {
+    return this.overclockTimer > 0;
+  }
+
+  public activateOverclock(duration = SPACE_OVERCLOCK_SECONDS): void {
+    this.overclockTimer = Math.max(this.overclockTimer, Math.max(0, duration));
+  }
+
+  public clearOverclock(): void {
+    this.overclockTimer = 0;
+  }
+
   private computeSoiWeight(
     shipX: number,
     shipY: number,
@@ -132,7 +150,7 @@ export class SpaceShip {
     vx: number,
     vy: number,
     life: number,
-    kind: 0 | 1
+    kind: 0 | 1 | 2
   ): void {
     const idx = this.sparkCount < MAX_SPARKS ? this.sparkCount++ : MAX_SPARKS - 1;
     this.sparkX[idx] = x;
@@ -160,6 +178,7 @@ export class SpaceShip {
     this.oxygen = 100;
     this.isMatchingVelocity = false;
     this.autoMatchActive = false;
+    this.overclockTimer = 0;
     this.soiPlanet = null;
     this.soiWeight = 0;
     this.sparkCount = 0;
@@ -188,6 +207,7 @@ export class SpaceShip {
     this.oxygen = 100;
     this.isMatchingVelocity = false;
     this.autoMatchActive = false;
+    this.overclockTimer = 0;
     this.soiPlanet = null;
     this.soiWeight = 0;
     this.sparkCount = 0;
@@ -221,18 +241,26 @@ export class SpaceShip {
     input: SpaceShipInput,
     solar: SolarSystem,
     loopProgress: number,
-    lockedPlanet: PlanetBody | null
+    lockedPlanet: PlanetBody | null,
+    upgradeMask = 0
   ): string | null {
     this.prevX = this.x;
     this.prevY = this.y;
     this.prevAngle = this.angle;
+    if (this.overclockTimer > 0) {
+      this.overclockTimer = Math.max(0, this.overclockTimer - dt);
+    }
+    const hasThruster = (upgradeMask & UPGRADE_BIT_THRUSTER) !== 0;
+    const hasThermal = (upgradeMask & UPGRADE_BIT_THERMAL) !== 0;
+    const overclocked = this.overclockTimer > 0;
+
     const rawThrustMag = Math.sqrt(input.thrustX * input.thrustX + input.thrustY * input.thrustY);
     const thrustMag = Math.min(1, rawThrustMag);
     this.isThrusting = false;
     this.isMatchingVelocity = false;
 
-    // Gentle cabin O2 consumption in space (~208s endurance; landing on Homeworld refills instantly)
-    this.oxygen = Math.max(0, this.oxygen - 0.48 * dt);
+    // Gentle cabin O2 consumption in space (~208s endurance; -25% with Thermal Coil; landing refills instantly)
+    this.oxygen = Math.max(0, this.oxygen - 0.48 * (hasThermal ? 0.75 : 1) * dt);
     if (this.oxygen <= 0) {
       return '飞船维生氧气耗尽 — 记忆回溯至篝火';
     }
@@ -256,27 +284,31 @@ export class SpaceShip {
       const alongRel = relVx * tx + relVy * ty;
       const responseMult =
         alongRel < 0 ? 1.38 : alongRel < 44 ? 1 + (1 - alongRel / 44) * 0.28 : 1;
+      const thrustMult = (hasThruster ? 1.3 : 1) * (overclocked ? 1.35 : 1);
+      const capMult = Math.min(1.38, (hasThruster ? 1.15 : 1) * (overclocked ? 1.2 : 1));
+      const taperStart = CRUISE_TAPER_START * capMult;
+      const maxCruise = MAX_CRUISE_SPEED * capMult;
       const speedAlong = this.vx * tx + this.vy * ty;
       const cruiseScale =
-        speedAlong > CRUISE_TAPER_START
-          ? Math.max(0, 1 - (speedAlong - CRUISE_TAPER_START) / (MAX_CRUISE_SPEED - CRUISE_TAPER_START))
+        speedAlong > taperStart
+          ? Math.max(0, 1 - (speedAlong - taperStart) / (maxCruise - taperStart))
           : 1;
-      const accel = BASE_THRUST_ACCEL * responseMult * cruiseScale;
+      const accel = BASE_THRUST_ACCEL * thrustMult * responseMult * cruiseScale;
       this.vx += tx * thrustMag * accel * dt;
       this.vy += ty * thrustMag * accel * dt;
       this.fuel = Math.max(0, this.fuel - 3.2 * dt);
 
       // Thruster exhaust (pooled -> zero GC!)
-      if (Math.random() < 0.75) {
+      if (Math.random() < (overclocked ? 0.92 : 0.75)) {
         const backX = -Math.cos(this.angle);
         const backY = -Math.sin(this.angle);
         this.spawnSpark(
           this.x + backX * 7,
           this.y + backY * 7,
-          this.vx + backX * 48 + (Math.random() - 0.5) * 16,
-          this.vy + backY * 48 + (Math.random() - 0.5) * 16,
+          this.vx + backX * (overclocked ? 62 : 48) + (Math.random() - 0.5) * 16,
+          this.vy + backY * (overclocked ? 62 : 48) + (Math.random() - 0.5) * 16,
           0.25 + Math.random() * 0.15,
-          0
+          overclocked ? 2 : 0
         );
       }
     }
@@ -296,7 +328,8 @@ export class SpaceShip {
       const dMag = Math.sqrt(dvx * dvx + dvy * dvy);
       if (dMag > 0.6) {
         this.isMatchingVelocity = true;
-        const decel = Math.min(dMag, (310 + dMag * 2.2) * dt);
+        const matchMult = hasThruster ? 1.35 : 1;
+        const decel = Math.min(dMag, (310 + dMag * 2.2) * matchMult * dt);
         this.vx += (dvx / dMag) * decel;
         this.vy += (dvy / dMag) * decel;
 
@@ -651,6 +684,14 @@ export class SpaceShip {
           ctx.fillRect(px, py, 2, 2);
         }
       }
+      ctx.fillStyle = '#dca4ff';
+      for (let i = 0; i < this.sparkCount; i++) {
+        if (this.sparkKind[i] === 2) {
+          const px = offX + this.sparkX[i] - this.sparkVx[i] * backDt;
+          const py = offY + this.sparkY[i] - this.sparkVy[i] * backDt;
+          ctx.fillRect(px, py, 2.2, 2.2);
+        }
+      }
     }
 
     const sx = offX + interp.x;
@@ -673,6 +714,20 @@ export class SpaceShip {
     ctx.translate(sx, sy);
     ctx.rotate(interp.angle);
 
+    // Space Overclock violet-gold plasma aura ring (zero GC)
+    const overclocked = this.overclockTimer > 0;
+    if (overclocked) {
+      const ocUrgent = this.overclockTimer <= 4;
+      if (!ocUrgent || Math.sin(orbitT * 28) > -0.2) {
+        const ocR = 12.2 + Math.sin(orbitT * 14) * 1.1;
+        ctx.strokeStyle = 'rgba(218, 152, 255, 0.72)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(0, 0, ocR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
     // Retro-RCS ring when matching velocity
     if (this.isMatchingVelocity) {
       ctx.strokeStyle = 'rgba(110, 242, 255, 0.72)';
@@ -684,14 +739,23 @@ export class SpaceShip {
 
     // Thruster flare (smoothly driven by interpolated orbitT for jitter-free 90Hz/120Hz motion)
     if (this.isThrusting) {
-      const flareLen = 14.5 + Math.sin(orbitT * 46) * 2.2;
-      ctx.fillStyle = '#ffbc47';
+      const flareLen = (overclocked ? 19.5 : 14.5) + Math.sin(orbitT * 46) * 2.4;
+      ctx.fillStyle = overclocked ? '#d89cff' : '#ffbc47';
       ctx.beginPath();
-      ctx.moveTo(-6, -3);
+      ctx.moveTo(-6, overclocked ? -3.8 : -3);
       ctx.lineTo(-flareLen, 0);
-      ctx.lineTo(-6, 3);
+      ctx.lineTo(-6, overclocked ? 3.8 : 3);
       ctx.closePath();
       ctx.fill();
+      if (overclocked) {
+        ctx.fillStyle = '#fff0a8';
+        ctx.beginPath();
+        ctx.moveTo(-6, -1.8);
+        ctx.lineTo(-(flareLen * 0.68), 0);
+        ctx.lineTo(-6, 1.8);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
     // Ship hull

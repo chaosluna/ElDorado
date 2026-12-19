@@ -33,7 +33,10 @@ export type InteractableKind =
   | 'comet_core_stele'
   | 'hollow_core_stele'
   | 'relic_sand_prism'
-  | 'relic_singularity_core';
+  | 'relic_singularity_core'
+  | 'upgrade_thruster_booster'
+  | 'upgrade_thermal_coil'
+  | 'upgrade_resonant_nozzle';
 
 export function isHiddenHollowInteractable(kind: InteractableKind): boolean {
   return (
@@ -125,6 +128,8 @@ export interface GridDoor {
   initialOpen?: boolean;
   /** If true, door is opened/closed programmatically (e.g., Memory Statue East Gate) */
   manualOnly?: boolean;
+  /** If true, Core Seal Door (星核共鸣锁): unseals exclusively when an astronaut carrying Core Overcharge approaches (<= 28px) */
+  requiresCoreOvercharge?: boolean;
   // Runtime state
   open: boolean;
 }
@@ -139,6 +144,26 @@ export const mkDoor = (
   logic: 'AND' | 'OR' = 'AND',
   manualOnly = false
 ): GridDoor => ({ id, x, y, w, h, sensorIds, logic, initialOpen: false, manualOnly, open: false });
+
+export const mkCoreSealDoor = (
+  id: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): GridDoor => ({
+  id,
+  x,
+  y,
+  w,
+  h,
+  sensorIds: [],
+  logic: 'AND',
+  initialOpen: false,
+  manualOnly: true,
+  requiresCoreOvercharge: true,
+  open: false,
+});
 
 export interface AntigravityZone {
   x: number;
@@ -192,6 +217,7 @@ export interface PlanetRenderState {
   statueLinked: boolean;
   memoryPulse: number;
   relicMask: number;
+  upgradeMask: number;
   animTick: number;
   isStrongLit: (wx: number, wy: number) => boolean;
 }

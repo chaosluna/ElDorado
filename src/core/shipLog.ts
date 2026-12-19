@@ -1,7 +1,7 @@
-import { ClueDefinition, ClueId, ClueRegion, LAUNCH_CODE, ResonanceCode } from './types';
+import { ClueDefinition, ClueId, ClueRegion, LAUNCH_CODE, ResonanceCode, UPGRADE_LIST, UpgradeId } from './types';
 
 const STORAGE_KEY = 'eldorado_ship_log_v1';
-const SHIP_LOG_VERSION = 6;
+const SHIP_LOG_VERSION = 7;
 
 /**
  * Legacy Sprint 1 clue ID migration map for zero-breakage localStorage compatibility.
@@ -128,10 +128,13 @@ interface PersistedShipLog {
   shipUnlocked: boolean;
   loopCount: number;
   campIntroDismissed?: boolean;
+  upgrades?: string[];
 }
 
 export class ShipLog {
   private discovered = new Set<ClueId>();
+  private upgrades = new Set<UpgradeId>();
+  private upgradeMaskCache = 0;
   private hasLinkedStatueFlag = false;
   private shipUnlockedFlag = false;
   private campIntroDismissedFlag = false;
@@ -174,6 +177,46 @@ export class ShipLog {
 
   public has(id: ClueId): boolean {
     return this.discovered.has(id);
+  }
+
+  public hasUpgrade(id: UpgradeId): boolean {
+    return this.upgrades.has(id);
+  }
+
+  public unlockUpgrade(id: UpgradeId): boolean {
+    if (this.upgrades.has(id)) return false;
+    this.upgrades.add(id);
+    this.rebuildUpgradeMask();
+    this.unread = true;
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  public get upgradeBitmask(): number {
+    return this.upgradeMaskCache;
+  }
+
+  public get upgradeCount(): number {
+    return this.upgrades.size;
+  }
+
+  public get hasAllUpgrades(): boolean {
+    return this.upgradeMaskCache === 7;
+  }
+
+  public get hasAnyCoreLog(): boolean {
+    return this.hasAny('hw_core_log', 'hg_core_log', 'comet_core_log', 'hollow_core_log');
+  }
+
+  private rebuildUpgradeMask(): void {
+    let mask = 0;
+    for (let i = 0; i < UPGRADE_LIST.length; i++) {
+      if (this.upgrades.has(UPGRADE_LIST[i].id)) {
+        mask |= UPGRADE_LIST[i].bit;
+      }
+    }
+    this.upgradeMaskCache = mask;
   }
 
   public get launchCodeKnown(): boolean {
@@ -391,6 +434,8 @@ export class ShipLog {
   public resetAllProgress(): void {
     this.discovered.clear();
     this.discovered.add('campfire_wake');
+    this.upgrades.clear();
+    this.upgradeMaskCache = 0;
     this.timelineKnowledgeDirty = true;
     this.hasLinkedStatueFlag = false;
     this.shipUnlockedFlag = false;
@@ -437,6 +482,15 @@ export class ShipLog {
       if (typeof parsed.loopCount === 'number' && Number.isFinite(parsed.loopCount) && parsed.loopCount >= 1) {
         this.loopCounter = Math.floor(parsed.loopCount);
       }
+      if (Array.isArray(parsed.upgrades)) {
+        for (const rawUp of parsed.upgrades) {
+          if (typeof rawUp !== 'string') continue;
+          if (UPGRADE_LIST.some((u) => u.id === rawUp)) {
+            this.upgrades.add(rawUp as UpgradeId);
+          }
+        }
+        this.rebuildUpgradeMask();
+      }
 
       if (migrated || parsed.version !== SHIP_LOG_VERSION) {
         this.save();
@@ -455,6 +509,7 @@ export class ShipLog {
         shipUnlocked: this.shipUnlockedFlag,
         loopCount: this.loopCounter,
         campIntroDismissed: this.campIntroDismissedFlag,
+        upgrades: Array.from(this.upgrades),
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
