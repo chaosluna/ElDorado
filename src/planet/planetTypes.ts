@@ -27,6 +27,8 @@ export type InteractableKind =
   | 'hw_sunwell_stele'
   | 'hw_deep_stele'
   | 'hw_derrick_stele'
+  | 'hg_deep_stele'
+  | 'hg_twin_stele'
   | 'hollow_surface_stele'
   | 'hollow_obs_stele'
   | 'hollow_freq_stele'

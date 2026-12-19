@@ -1,8 +1,18 @@
-import { LOOP_DURATION_SECONDS } from '../core/types';
+import { LOOP_DURATION_SECONDS, UPGRADE_BIT_THERMAL } from '../core/types';
 import { CellularGrid, PlanetRenderTheme } from './cellularGrid';
 import { Material } from './materials';
-import { drawHollowStele, drawRadialGlow, drawRelicPedestal, evaluateMechanisms, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
 import {
+  drawHollowStele,
+  drawRadialGlow,
+  drawRelicPedestal,
+  drawUpgradePedestal,
+  evaluateMechanisms,
+  fillGridRect as fillRect,
+  lerpZone,
+  syncAllDoorsToGrid,
+} from './mechanisms';
+import {
+  mkCoreSealDoor,
   mkDoor,
   mkInteract,
   mkVent,
@@ -14,7 +24,7 @@ import {
 } from './planetTypes';
 
 export const HOURGLASS_W = 1440;
-export const HOURGLASS_H = 480;
+export const HOURGLASS_H = 768;
 
 export const HOURGLASS_THEME: PlanetRenderTheme = {
   skyTopRGB: [22, 16, 36],
@@ -26,6 +36,16 @@ export const HOURGLASS_THEME: PlanetRenderTheme = {
   horizonY: 94,
   starsMaxY: 90,
   starTintRGB: [25, 12, -10],
+  deepStrata: {
+    l3Y: 229,
+    l4Y: 417,
+    l5Y: 641,
+    l3RGB: [24, 18, 16],
+    l4RGB: [32, 20, 14],
+    l4VeinRGB: [28, 17, 6],
+    l5RGB: [52, 34, 16],
+    coreRGB: [110, 76, 26],
+  },
 };
 
 function computeHourglassSurfaceY(w: number): Int16Array {
@@ -40,10 +60,10 @@ function computeHourglassSurfaceY(w: number): Int16Array {
       y = lerpZone(x, 160, 515, 14, y, 92); // Temple roof desert plateau
     } else if (x >= 530 && x <= 660) {
       y = lerpZone(x, 530, 660, 14, y, 92); // Reverse funnel tower basin
-    } else if (x >= 880 && x <= 1040) {
-      y = lerpZone(x, 880, 1040, 16, y, 92); // Back continent: Wind-Eroded Drilling Outpost
-    } else if (x >= 1120 && x <= 1240) {
-      y = lerpZone(x, 1120, 1240, 14, y, 90); // Back continent: Sand-sea ridge
+    } else if (x >= 880 && x <= 1115) {
+      y = lerpZone(x, 880, 1115, 16, y, 92); // Back continent: Drilling Outpost, Core Seal Vault & West Wind Tower
+    } else if (x >= 1185 && x <= 1260) {
+      y = lerpZone(x, 1185, 1260, 14, y, 92); // Back continent: East Wind Tower & eastern sand-sea plateau
     } else if (x >= 1364 && x <= 1412) {
       y = lerpZone(x, 1364, 1412, 10, y, 92); // West cliff one-way return gate terrace
     }
@@ -58,8 +78,11 @@ function createHourglassMeta(): PlanetInstanceMeta {
     mkVent('vent_hg_mid', 228, 184, 24, '古代补氧晶簇 · 中殿'),
     mkVent('vent_hg_upper', 472, 126, 24, '古代补氧晶簇 · 上层回廊'),
     mkVent('vent_hg_secret', 568, 216, 22, '古代补氧晶簇 · 沙下秘室', false),
-    mkVent('vent_hg_mantle', 232, 318, 24, '古代补氧晶簇 · 深地砂岩窟'),
+    mkVent('vent_hg_mantle', 200, 394, 24, '深地补氧晶簇 · 双楔暗窟'),
+    mkVent('vent_hg_l4_abyss', 272, 580, 24, '深地补氧晶簇 · 高压晶窟'),
+    mkVent('vent_hg_back_shaft', 930, 468, 24, '深地补氧晶簇 · 升井中段'),
     mkVent('vent_hg_back', 932, 92, 24, '古代补氧晶簇 · 钻探前哨'),
+    mkVent('vent_hg_twins', 1100, 92, 24, '古代补氧晶簇 · 风蚀双塔'),
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -111,12 +134,64 @@ function createHourglassMeta(): PlanetInstanceMeta {
       active: false,
       lastStepBucket: 0,
     },
+    {
+      id: 'hg_abyss_sand_sensor',
+      x: 228,
+      y: 381,
+      w: 26,
+      h: 13,
+      targetMaterials: [Material.SAND],
+      threshold: 200,
+      releaseThreshold: 160,
+      latch: true,
+      label: '双楔压重感应皿',
+      conduitPoints: [
+        { x: 254, y: 387 },
+        { x: 262, y: 387 },
+        { x: 262, y: 366 },
+        { x: 292, y: 366 },
+        { x: 292, y: 370 },
+      ],
+      gaugeX: 222,
+      gaugeY: 386,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
+    {
+      id: 'hg_bridge_hydro_sensor',
+      x: 1138,
+      y: 158,
+      w: 34,
+      h: 8,
+      targetMaterials: [Material.WATER],
+      threshold: 135,
+      releaseThreshold: 95,
+      latch: true,
+      label: '深谷水感皿',
+      conduitPoints: [
+        { x: 1171, y: 162 },
+        { x: 1186, y: 162 },
+        { x: 1186, y: 135 },
+        { x: 1189, y: 135 },
+      ],
+      gaugeX: 1132,
+      gaugeY: 165,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
   ];
 
   const doors = [
     mkDoor('hg_vault_door_w', 244, 102, 4, 24, ['hg_sand_scale']),
     mkDoor('hg_vault_door_e', 325, 102, 4, 24, ['hg_sand_scale']),
     mkDoor('hg_hydro_gate', 552, 192, 4, 24, ['hg_hydro_sensor']),
+    mkDoor('hg_abyss_gate', 290, 370, 4, 24, ['hg_abyss_sand_sensor']),
+    mkDoor('hg_twin_bridge_gate', 1188, 136, 4, 24, ['hg_bridge_hydro_sensor']),
+    mkCoreSealDoor('hg_core_seal_door', 996, 68, 4, 24),
     mkDoor('hg_cliff_gate', 1388, 68, 4, 24, [], 'AND', true),
   ];
 
@@ -128,7 +203,10 @@ function createHourglassMeta(): PlanetInstanceMeta {
     mkInteract('relic_sand_prism', 262, 126, 18, '时砂棱芯台座'),
     mkInteract('hg_tower_scroll', 604, 108, 24, '先民时间回溯残卷'),
     mkInteract('hg_hollow_seal', 588, 216, 24, '沙下秘室 · 碎空引力碑文'),
-    mkInteract('hg_core_stele', 994, 92, 24, '钻探前哨 · 索伦钻心碑'),
+    mkInteract('hg_deep_stele', 214, 394, 22, '双楔暗窟 · 莱拉勘探碑'),
+    mkInteract('hg_core_stele', 984, 92, 24, '钻探前哨 · 索伦钻心碑'),
+    mkInteract('upgrade_thermal_coil', 1024, 92, 24, '地热快充线圈（永久强化）'),
+    mkInteract('hg_twin_stele', 1080, 92, 24, '风蚀双塔 · 索伦勘测碑'),
   ];
 
   return {
@@ -143,9 +221,15 @@ function createHourglassMeta(): PlanetInstanceMeta {
     interactables,
     sensors,
     doors,
+    antigravityZones: [
+      { x: 946, y: 580, w: 25, h: 174, accelY: -310, maxUpVy: -58 },
+      { x: 946, y: 420, w: 25, h: 152, accelY: -350, maxUpVy: -52 },
+      { x: 946, y: 260, w: 25, h: 152, accelY: -390, maxUpVy: -50 },
+      { x: 946, y: 88, w: 25, h: 164, accelY: -425, maxUpVy: -48 },
+    ],
     coreTransitZone: {
-      bandTopY: 403,
-      triggerY: 466,
+      bandTopY: 641,
+      triggerY: 754,
       antipodeShiftX: HOURGLASS_W * 0.5,
       glowRGB: [248, 206, 94],
     },
@@ -200,7 +284,7 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
       grid.set(x, sy + dy, Material.SAND);
     }
   }
-  for (let x = 1044; x < 1344; x++) {
+  for (let x = 1246; x < 1344; x++) {
     const sy = surfaceY[x];
     for (let dy = -3; dy < 0; dy++) {
       grid.set(x, sy + dy, Material.SAND);
@@ -451,41 +535,189 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
     }
   }
 
-  // Upper L3 shaft east of repose floor (x = 255..281, y = 248..295 -> 27px wide >= 24px)
-  fr(255, 248, 27, 48, Material.EMPTY);
+  // Upper L3 shaft east of repose floor (x = 255..281, y = 248..287 -> 27px wide >= 24px)
+  fr(255, 248, 27, 40, Material.EMPTY);
   fr(276, 264, 6, 2, Material.RUIN_STONE);
-  fr(255, 280, 6, 2, Material.RUIN_STONE);
+  fr(255, 276, 6, 2, Material.RUIN_STONE);
 
-  // Mid L3 High-Pressure Sandstone Dark Cavern (x = 216..282, y = 296..343; 95% dark)
-  fr(216, 296, 67, 48, Material.EMPTY);
-  fr(218, 318, 28, 5, Material.RUIN_STONE); // Platform for `vent_hg_mantle` (232, 318)
-  fr(275, 310, 8, 2, Material.RUIN_STONE);
-  fr(275, 328, 8, 2, Material.RUIN_STONE);
+  // 10.1 v0.7 Puzzle #1: L3 "高压双楔沙瀑迷宫" (x = 192..320, y = 288..467)
+  // Two serial splitter wedges default-route falling sand straight onto closed `hg_abyss_gate` (290..293).
+  // Building a sand dike on either wedge's east shoulder diverts the stream west into `hg_abyss_sand_sensor` (228..253)!
+  fr(188, 286, 108, 114, Material.RUIN_STONE); // Protective chamber masonry shell
+  fr(192, 288, 98, 106, Material.EMPTY); // Main Twin-Wedge Chamber (floor y = 394)
+  fr(255, 284, 27, 8, Material.EMPTY); // Re-open entry throat from upper L3 shaft
+  // High-pressure ceiling sand fissure nozzle at (246, 290)
+  fr(245, 286, 3, 5, Material.EMPTY);
+  // West climbable wall terraces (20px vertical headroom between each & above y=394 floor)
+  fr(192, 328, 12, 2, Material.RUIN_STONE);
+  fr(192, 350, 12, 2, Material.RUIN_STONE);
+  fr(192, 372, 12, 2, Material.RUIN_STONE);
+  // East approach shelf beside entry drop for rapid dike building
+  fr(278, 326, 12, 2, Material.RUIN_STONE);
 
-  // Lower L3 descent shaft + L4 Golden-Sand Core Cavity (x = 224..252, y = 344..479 -> 29px wide >= 24px!)
+  // Serial Splitter Wedge #1 (peak x=244, y=312..320; sand at x=246 rolls cleanly east off x=256 onto Wedge #2)
+  for (let r = 0; r <= 8; r++) {
+    const wy = 312 + r;
+    const x0 = Math.max(238, 244 - r);
+    const x1 = Math.min(255, 244 + r + 1);
+    for (let wx = x0; wx <= x1; wx++) grid.set(wx, wy, Material.RUIN_STONE);
+  }
+  // Offset dike-anchor stud (x=259..265, y=323): clear of default x=256 stream, catches player-sprayed sand to dam Wedge #1!
+  fr(259, 323, 7, 2, Material.RUIN_STONE);
+
+  // Serial Splitter Wedge #2 (peak x=254, y=342..350; 21px headroom below Wedge #1) + 45-deg slide chute toward gate
+  for (let r = 0; r <= 8; r++) {
+    const wy = 342 + r;
+    const x0 = Math.max(248, 254 - r);
+    const x1 = Math.min(267, 254 + r + 1);
+    for (let wx = x0; wx <= x1; wx++) grid.set(wx, wy, Material.RUIN_STONE);
+  }
+  for (let i = 0; i < 8; i++) {
+    fr(268 + i, 351 + i, 1, 2, Material.RUIN_STONE);
+  }
+
+  // West Sunken Sensor Dish (`hg_abyss_sand_sensor`: x = 228..253, y = 381..393) + smooth <=4px step shoulders
+  fr(225, 380, 3, 14, Material.RUIN_STONE);
+  fr(222, 386, 3, 8, Material.RUIN_STONE);
+  fr(219, 390, 3, 4, Material.RUIN_STONE);
+  fr(254, 381, 3, 13, Material.RUIN_STONE);
+  fr(257, 387, 3, 7, Material.RUIN_STONE);
+  fr(260, 391, 3, 3, Material.RUIN_STONE);
+
+  // Abyssal Gate doorway (`hg_abyss_gate`: x = 290..293, y = 370..393 -> 24px tall) + pre-piled sand bank burying gate
+  fr(290, 370, 4, 24, Material.EMPTY);
+  for (let x = 266; x <= 289; x++) {
+    const topY = Math.max(375, 393 - Math.round(((x - 265) / 24) * 18));
+    for (let y = topY; y <= 393; y++) {
+      if (grid.get(x, y) === Material.EMPTY) grid.set(x, y, Material.SAND);
+    }
+  }
+
+  // East Abyssal Descent Shaft beyond `hg_abyss_gate` (x = 294..320, y = 370..467 -> 27px wide >= 24px)
+  fr(294, 370, 27, 98, Material.EMPTY);
+  fr(314, 408, 7, 2, Material.RUIN_STONE);
+  fr(294, 434, 7, 2, Material.RUIN_STONE);
+  fr(314, 456, 7, 2, Material.RUIN_STONE);
+
+  // 10.2 L4 Upper High-Pressure Phase-Transition Gallery (x = 212..320, y = 468..517, floor y = 518)
+  fr(212, 468, 109, 50, Material.EMPTY);
+  fr(212, 518, 109, 8, Material.RUIN_STONE);
+  // Glass-encased amber magma conduits (fully walled off from shafts; safe ambient light + airborne Thermal Coil recharge!)
+  fr(224, 462, 52, 3, Material.LAVA);
+  fr(224, 465, 52, 3, Material.GLASS);
+  fr(216, 520, 30, 4, Material.LAVA);
+  fr(216, 518, 30, 2, Material.GLASS);
+  // Thin-ice fossil veil across east gallery throat (meltable in 0.5s on descent path)
+  fr(285, 488, 3, 30, Material.THIN_ICE);
+
+  // Serpentine L4 Descent Shaft (x = 254..280, y = 518..579 -> 27px wide >= 24px, drops onto L4 O2 Sanctuary!)
+  fr(254, 518, 27, 62, Material.EMPTY);
+  fr(254, 536, 6, 2, Material.RUIN_STONE);
+  fr(275, 556, 6, 2, Material.RUIN_STONE);
+
+  // 10.3 L4 Lower O2 Sanctuary (x = 212..292, y = 548..579; floor y = 580 holds `vent_hg_l4_abyss` at 272, 580)
+  fr(212, 548, 81, 32, Material.EMPTY);
+  fr(253, 580, 40, 6, Material.RUIN_STONE);
+  fr(212, 580, 12, 6, Material.RUIN_STONE);
+
+  // 10.4 L5 High-Pressure Core Antechamber & Glowing Core Cavity (x = 224..252, y = 580..767 -> 29px wide >= 24px!)
   // Gravity attenuates from 1.38G down to ~0.25G; maps cleanly via +720 shift to back rising well x = 944..972!
-  fr(224, 344, 29, 136, Material.EMPTY);
-  fr(224, 360, 4, 2, Material.RUIN_STONE);
-  fr(249, 378, 4, 2, Material.RUIN_STONE);
-  fr(224, 396, 4, 2, Material.RUIN_STONE);
+  fr(224, 580, 29, 188, Material.EMPTY);
+  fr(208, 636, 61, 42, Material.EMPTY); // L5 Core Antechamber
+  fr(208, 658, 8, 2, Material.RUIN_STONE);
+  fr(261, 658, 8, 2, Material.RUIN_STONE);
+  // Decorative glass-encased molten amber veins framing L5 Core Antechamber & Core Throat
+  fr(202, 640, 4, 34, Material.LAVA);
+  fr(206, 640, 2, 34, Material.GLASS);
+  fr(271, 640, 4, 34, Material.LAVA);
+  fr(269, 640, 2, 34, Material.GLASS);
+  fr(214, 708, 7, 54, Material.LAVA);
+  fr(221, 708, 3, 54, Material.GLASS);
+  fr(256, 708, 7, 54, Material.LAVA);
+  fr(253, 708, 3, 54, Material.GLASS);
 
-  // 11. v0.6 Back Continent "风蚀钻探前哨" (x = 720..1385) & Antipodal Rising Well (x = 944..972)
-  // L4 open antipodal receiver (x = 944..972, y = 381..479 -> 29px wide, 100% open air, exact antipode of 224..252!)
-  fr(944, 381, 29, 99, Material.EMPTY);
-  // Widened L3/L2 climbable rising well (x = 940..976, y = 100..380) with alternating 6px steps every 18px -> 25px clear center!
-  fr(940, 100, 37, 281, Material.EMPTY);
-  for (let ly = 367, side = 0; ly >= 115; ly -= 18, side ^= 1) {
+  // 11. v0.7 Back Continent "风蚀钻探前哨" (x = 720..1385) — Antipodal Rising Well, Core Seal Vault & Twin Towers
+  // 11.1 L5–L2 Antipodal Rising Well (x = 944..972 exact antipode of 224..252; 25px clear updraft center 946..970!)
+  fr(944, 708, 29, 60, Material.EMPTY);
+  fr(934, 708, 7, 54, Material.LAVA);
+  fr(941, 708, 3, 54, Material.GLASS);
+  fr(976, 708, 7, 54, Material.LAVA);
+  fr(973, 708, 3, 54, Material.GLASS);
+  fr(940, 100, 37, 608, Material.EMPTY);
+  for (let ly = 688, side = 0; ly >= 140; ly -= 34, side ^= 1) {
     fr(side === 0 ? 940 : 971, ly, 6, 2, Material.RUIN_STONE);
   }
-  // Top well mouth sealed by 3px meltable THIN_ICE lid (x = 944..972, y = 92..94 -> 20px headroom above top step y = 115!)
+  fr(940, 115, 6, 2, Material.RUIN_STONE); // Top rest step beneath 3px THIN_ICE lid (20px headroom below y=95)
+  // 4 Geological Milestone Chambers along 660px ascent (eliminates monotony + mid-shaft O2 checkpoint)
+  fr(930, 592, 57, 36, Material.EMPTY);
+  fr(930, 614, 8, 2, Material.RUIN_STONE);
+  fr(979, 614, 8, 2, Material.RUIN_STONE);
+  fr(920, 446, 67, 38, Material.EMPTY); // L4 Mid-Shaft O2 Chamber
+  fr(920, 468, 20, 4, Material.RUIN_STONE); // Safe O2 platform outside updraft (`vent_hg_back_shaft` at 930, 468)
+  fr(930, 296, 57, 38, Material.EMPTY);
+  fr(930, 318, 8, 2, Material.RUIN_STONE);
+  fr(979, 318, 8, 2, Material.RUIN_STONE);
+  fr(930, 176, 57, 34, Material.EMPTY);
+  fr(930, 198, 8, 2, Material.RUIN_STONE);
+  fr(979, 198, 8, 2, Material.RUIN_STONE);
+  // Top well mouth sealed by 3px meltable THIN_ICE lid (x = 944..972, y = 92..94)
   fr(944, 92, 29, 8, Material.EMPTY);
   fr(944, 92, 29, 3, Material.THIN_ICE);
 
-  // Wind-Eroded Drilling Outpost stone platform flanking the well mouth (y = 92)
+  // Wind-Eroded Drilling Outpost pads flanking the well mouth (y = 92)
   fr(910, 92, 34, 6, Material.RUIN_STONE); // West pad holding `vent_hg_back` (932, 92)
   fr(906, 94, 4, 4, Material.RUIN_STONE);
-  fr(973, 92, 45, 6, Material.RUIN_STONE); // East pad holding `hg_core_stele` (994, 92)
-  fr(1018, 94, 4, 4, Material.RUIN_STONE);
+  fr(973, 92, 92, 6, Material.RUIN_STONE); // East pad holding `hg_core_stele` (984, 92) & Core Seal Vault
+
+  // 11.2 Back Core Seal Vault (x = 996..1048, y = 60..92) — unlocked ONLY with active Core Overcharge!
+  fr(973, 64, 94, 28, Material.EMPTY); // Ensure clean surface approach across outpost, vault & east terrace
+  fr(996, 60, 53, 32, Material.RUIN_STONE);
+  fr(1000, 64, 44, 28, Material.EMPTY); // Vault interior (floor y = 92 holds `upgrade_thermal_coil` at 1024, 92)
+  fr(996, 68, 4, 24, Material.EMPTY); // Doorway for `hg_core_seal_door` (24px tall)
+  fr(1012, 60, 25, 4, Material.GLASS); // Surface viewing skylight teasing `thermal_coil` inside!
+  // West catwalk step (20px headroom below y=72..91!) & solid east stair block so player crosses smoothly to Twin Towers
+  fr(980, 70, 12, 2, Material.RUIN_STONE);
+  fr(1049, 76, 9, 16, Material.RUIN_STONE);
+
+  // 11.3 v0.7 Puzzle #2: "风蚀双塔 · 深谷水桥" (x = 1068..1240, y = 44..172)
+  // West Wind Tower breezeway (x = 1068..1115, y = 52..97; open 24px passage y = 68..91)
+  fr(1064, 68, 52, 24, Material.EMPTY);
+  fr(1064, 92, 52, 6, Material.RUIN_STONE);
+  fr(1066, 52, 51, 4, Material.RUIN_STONE);
+  fr(1068, 56, 4, 12, Material.RUIN_STONE);
+  fr(1112, 56, 4, 12, Material.RUIN_STONE);
+  // Deep Rift Chasm (x = 1116..1185, y = 92..165 -> 70px wide x 74px deep dark chasm!)
+  fr(1112, 92, 129, 80, Material.RUIN_STONE); // Indestructible chasm & East Tower foundation
+  fr(1116, 80, 70, 86, Material.EMPTY); // Clear any wave soil above y=92 + chasm interior (floor y = 166)
+  // West chasm climbable return steps (20px vertical headroom between each!)
+  fr(1116, 110, 10, 2, Material.RUIN_STONE);
+  fr(1116, 132, 10, 2, Material.RUIN_STONE);
+  fr(1116, 154, 10, 2, Material.RUIN_STONE);
+  // Suspended Glass-Walled Glacial Cistern beneath East Tower arch (x = 1144..1183, y = 110..139; 26px headroom below!)
+  fr(1144, 110, 42, 4, Material.RUIN_STONE); // Ceiling
+  fr(1144, 114, 3, 26, Material.GLASS); // Transparent watertight west window (includes bottom corner seal!)
+  fr(1147, 114, 37, 22, Material.WATER); // 814 water cells (fills sensor + quenches lava trench into obsidian!)
+  fr(1184, 114, 2, 26, Material.RUIN_STONE); // Solid east bulkhead cleanly separating cistern from doorway
+  fr(1147, 136, 14, 4, Material.THIN_ICE); // Beacon-revealed meltable ice plug (~26-29px from chasm floor/steps)
+  fr(1161, 136, 23, 4, Material.GLASS); // Transparent watertight east floor pane
+  // Chasm floor water sensor basin (`hg_bridge_hydro_sensor`: x = 1138..1171, y = 158..165) & east lava trench
+  fr(1136, 162, 2, 4, Material.RUIN_STONE);
+  fr(1172, 162, 3, 4, Material.RUIN_STONE);
+  fr(1175, 162, 11, 4, Material.LAVA); // Quenched by overflowing meltwater into walkable OBSIDIAN bridge + STEAM!
+
+  // East Wind Tower (x = 1186..1240, y = 44..172; 48px sheer wind-cliff wall blocks 1.38G surface jumping!)
+  fr(1186, 46, 54, 114, Material.RUIN_STONE);
+  fr(1183, 44, 58, 5, Material.RUIN_STONE); // Overhang cap preventing surface cheese
+  fr(1186, 136, 6, 24, Material.EMPTY); // Doorway for `hg_twin_bridge_gate` (1188..1191, y = 136..159, sill y = 160)
+  fr(1192, 68, 44, 92, Material.EMPTY); // Interior stairwell chamber (44px wide, 22px clear center)
+  fr(1236, 68, 5, 24, Material.EMPTY); // East surface exit doorway onto y = 92 eastern plateau!
+  // Alternating 11px steps (<=18px climb each, >=20px headroom everywhere!)
+  fr(1225, 146, 11, 2, Material.RUIN_STONE);
+  fr(1192, 130, 11, 2, Material.RUIN_STONE);
+  fr(1225, 116, 11, 2, Material.RUIN_STONE);
+  fr(1192, 98, 11, 2, Material.RUIN_STONE);
+  fr(1224, 92, 12, 2, Material.RUIN_STONE); // East interior exit landing (22px headroom over y=116 step!)
+  fr(1236, 92, 10, 4, Material.RUIN_STONE); // East threshold sill onto plateau
 
   // Create metadata & write closed GridDoors (hg_vault_door_w, hg_vault_door_e, hg_cliff_gate)
   const meta = createHourglassMeta();
@@ -704,6 +936,39 @@ function updateHourglassDynamic(
     }
   }
 
+  // L3 Twin-Wedge High-Pressure Sand Fissure (246, 290): bounded so it never floods chamber
+  if (
+    animTick % 3 === 0 &&
+    grid.get(246, 290) === Material.EMPTY &&
+    (grid.get(278, 375) === Material.EMPTY || grid.get(240, 380) === Material.EMPTY)
+  ) {
+    grid.set(246, 290, Material.SAND);
+  }
+
+  // L4 gallery geothermal vapor & Back Antipodal Rising Well segmented steam updrafts (x = 956..960)
+  if ((animTick & 1) === 0) {
+    const off = (animTick >> 1) % 5;
+    const sx = 956 + off;
+    const sx2 = 960 - off;
+    if (grid.get(sx, 588) === Material.EMPTY) grid.set(sx, 588, Material.STEAM, undefined, 118);
+    if (grid.get(sx2, 456) === Material.EMPTY) grid.set(sx2, 456, Material.STEAM, undefined, 118);
+    if (grid.get(sx, 304) === Material.EMPTY) grid.set(sx, 304, Material.STEAM, undefined, 118);
+    if (grid.get(sx2, 188) === Material.EMPTY) grid.set(sx2, 188, Material.STEAM, undefined, 112);
+  }
+  if ((animTick & 3) === 0) {
+    if (grid.get(228, 514) === Material.EMPTY) {
+      grid.set(228, 514, Material.STEAM, undefined, 68);
+    }
+    // Back Twin Towers cistern soft replenish once ice plug (1154, 138) is melted -> 0% softlock!
+    if (
+      grid.get(1154, 138) !== Material.THIN_ICE &&
+      grid.get(1166, 120) === Material.EMPTY &&
+      grid.get(1154, 154) === Material.EMPTY
+    ) {
+      grid.set(1166, 120, Material.WATER);
+    }
+  }
+
   meta.extras.lastElapsedSec = loopElapsed;
 }
 
@@ -860,7 +1125,7 @@ function renderHourglassProps(
     ctx.fillRect(rx - 1, ry - 22, 2, 2);
   }
 
-  const coreStele = worldToScreen(994, 92);
+  const coreStele = worldToScreen(984, 92);
   if (coreStele.visible) {
     const cx = Math.round(coreStele.sx);
     const cy = Math.round(coreStele.sy);
@@ -877,6 +1142,94 @@ function renderHourglassProps(
     ctx.fillStyle = '#7efcff';
     ctx.fillRect(cx - 2, cy - 7, 5, 1);
     ctx.fillRect(cx - 1, cy - 5, 3, 1);
+  }
+
+  // 10. v0.7 L3 Twin-Wedge Exploration Stele (214, 394) & Wedge Directional Chevron Hints
+  const deepStele = worldToScreen(214, 394);
+  if (deepStele.visible) {
+    const sx = Math.round(deepStele.sx);
+    const sy = Math.round(deepStele.sy);
+    ctx.fillStyle = '#5c4e68';
+    ctx.fillRect(sx - 4, sy - 14, 8, 14);
+    ctx.fillStyle = '#927da6';
+    ctx.fillRect(sx - 3, sy - 16, 6, 2);
+    ctx.fillStyle = (animTick & 15) < 8 ? '#ffe288' : '#7efcff';
+    ctx.fillRect(sx - 2, sy - 11, 4, 1);
+    ctx.fillRect(sx - 1, sy - 8, 3, 1);
+    ctx.fillRect(sx - 2, sy - 5, 4, 1);
+  }
+  const dw1 = worldToScreen(244, 314);
+  if (dw1.visible) {
+    ctx.fillStyle = 'rgba(255, 224, 138, 0.72)';
+    ctx.fillRect(Math.round(dw1.sx) - 3, Math.round(dw1.sy), 2, 1);
+    ctx.fillRect(Math.round(dw1.sx) - 5, Math.round(dw1.sy) + 1, 2, 1);
+  }
+  const dw2 = worldToScreen(254, 344);
+  if (dw2.visible) {
+    ctx.fillStyle = 'rgba(255, 224, 138, 0.72)';
+    ctx.fillRect(Math.round(dw2.sx) - 3, Math.round(dw2.sy), 2, 1);
+    ctx.fillRect(Math.round(dw2.sx) - 5, Math.round(dw2.sy) + 1, 2, 1);
+  }
+
+  // 11. v0.7 Subtle animated core-resonance updraft ribbons in Back Antipodal Rising Well (x = 958)
+  const shaftMid = worldToScreen(958, 420);
+  if (shaftMid.sx >= -32 && shaftMid.sx <= ctx.canvas.width + 32) {
+    const sx = Math.round(shaftMid.sx);
+    const phase = (animTick * 1.5) % 44;
+    ctx.fillStyle = 'rgba(255, 218, 120, 0.28)';
+    for (let wy = 736; wy >= 112; wy -= 44) {
+      const p = worldToScreen(958, wy - phase);
+      if (!p.visible) continue;
+      const py = Math.round(p.sy);
+      ctx.fillRect(sx - 6, py, 1, 7);
+      ctx.fillRect(sx + 5, py + 5, 1, 7);
+    }
+  }
+
+  // 12. v0.7 Back Core Seal Vault Upgrade Pedestal: thermal_coil (1024, 92)
+  const coilPed = worldToScreen(1024, 92);
+  if (coilPed.visible) {
+    drawUpgradePedestal(
+      ctx,
+      Math.round(coilPed.sx),
+      Math.round(coilPed.sy),
+      animTick,
+      (state.upgradeMask & UPGRADE_BIT_THERMAL) !== 0,
+      'thermal_coil'
+    );
+  }
+
+  // 13. v0.7 Back Wind-Eroded Twin Towers Stele (1080, 92) & Tower Beacon Finials
+  const twinStele = worldToScreen(1080, 92);
+  if (twinStele.visible) {
+    const sx = Math.round(twinStele.sx);
+    const sy = Math.round(twinStele.sy);
+    ctx.fillStyle = '#6c584a';
+    ctx.fillRect(sx - 4, sy - 14, 8, 14);
+    ctx.fillStyle = '#9c826b';
+    ctx.fillRect(sx - 3, sy - 16, 6, 2);
+    ctx.fillStyle = (animTick & 15) < 8 ? '#7efcff' : '#ffd87a';
+    ctx.fillRect(sx - 2, sy - 11, 4, 1);
+    ctx.fillRect(sx - 2, sy - 8, 4, 1);
+    ctx.fillRect(sx - 1, sy - 5, 2, 1);
+  }
+  const twWest = worldToScreen(1091, 52);
+  if (twWest.visible) {
+    const tx = Math.round(twWest.sx);
+    const ty = Math.round(twWest.sy);
+    ctx.fillStyle = '#8b735c';
+    ctx.fillRect(tx - 1, ty - 6, 2, 6);
+    ctx.fillStyle = (animTick & 31) < 16 ? '#ffd87a' : '#d68f3c';
+    ctx.fillRect(tx - 1, ty - 8, 2, 2);
+  }
+  const twEast = worldToScreen(1212, 44);
+  if (twEast.visible) {
+    const tx = Math.round(twEast.sx);
+    const ty = Math.round(twEast.sy);
+    ctx.fillStyle = '#8b735c';
+    ctx.fillRect(tx - 1, ty - 7, 2, 7);
+    ctx.fillStyle = (animTick & 15) < 8 ? '#7efcff' : '#ffd87a';
+    ctx.fillRect(tx - 1, ty - 9, 2, 2);
   }
 }
 
