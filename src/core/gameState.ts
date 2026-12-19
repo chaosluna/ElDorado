@@ -55,13 +55,23 @@ export class GameStateMachine {
   public readonly inventory = new LoopInventory();
 
   private onWorldReset: () => void;
-  private onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId, whiteHole?: boolean) => void;
+  private onSwapWorld: (
+    target: 'PLANET' | 'SPACE',
+    targetPlanetId?: PlanetId,
+    whiteHole?: boolean,
+    spaceOverclockSec?: number
+  ) => void;
   private onCoreTransit?: () => void;
 
   constructor(
     log: ShipLog,
     onWorldReset: () => void,
-    onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId, whiteHole?: boolean) => void,
+    onSwapWorld: (
+      target: 'PLANET' | 'SPACE',
+      targetPlanetId?: PlanetId,
+      whiteHole?: boolean,
+      spaceOverclockSec?: number
+    ) => void,
     onCoreTransit?: () => void
   ) {
     this.log = log;
@@ -76,7 +86,8 @@ export class GameStateMachine {
     to: 'PLANET' | 'SPACE',
     label: string,
     targetPlanetId?: PlanetId,
-    whiteHole = false
+    whiteHole = false,
+    spaceOverclockSec = 0
   ): void {
     if (this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
     const from = this.mode === 'SPACE' ? 'SPACE' : 'PLANET';
@@ -85,6 +96,7 @@ export class GameStateMachine {
       to,
       targetPlanetId,
       whiteHole,
+      ...(spaceOverclockSec > 0 ? { spaceOverclockSec } : {}),
       progress: 0,
       duration: 0.9,
       label,
@@ -209,7 +221,8 @@ export class GameStateMachine {
           this.onSwapWorld(
             this.transition.to,
             this.transition.targetPlanetId,
-            this.transition.whiteHole
+            this.transition.whiteHole,
+            this.transition.spaceOverclockSec
           );
         }
       }

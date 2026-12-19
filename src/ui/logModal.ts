@@ -1,5 +1,5 @@
 import { REGION_LABELS, ShipLog, ShipLogNodeState } from '../core/shipLog';
-import { ClueId, ResonanceCode, TIMELINE_WINDOWS } from '../core/types';
+import { ClueId, ResonanceCode, TIMELINE_WINDOWS, UPGRADE_LIST } from '../core/types';
 import { PlanetBody, SolarSystem } from '../space/solarSystem';
 
 const GRAPH_W = 720;
@@ -142,6 +142,7 @@ export class LogModal {
     stats.className = 'log-stats';
     stats.innerHTML = `
       <span class="log-stat-chip">推理节点：${this.log.getDiscoveredCount()} / ${this.log.getTotalCount()}</span>
+      <span class="log-stat-chip">永久强化：${this.log.upgradeCount} / ${UPGRADE_LIST.length}</span>
       <span class="log-stat-chip">当前循环：#${this.log.loopCount}</span>
       <span class="log-stat-chip">飞船权限：${codeStatus}</span>
     `;
@@ -174,6 +175,20 @@ export class LogModal {
       freqBar.append(slot);
     }
     this.body.append(freqBar);
+
+    // 1.25 Permanent Upgrades Badge Strip (cross-loop persisted in ShipLog v7)
+    const upgradeBar = document.createElement('div');
+    upgradeBar.className = 'upgrade-log-bar';
+    for (const u of UPGRADE_LIST) {
+      const owned = this.log.hasUpgrade(u.id);
+      const slot = document.createElement('div');
+      slot.className = `upgrade-log-slot ${u.cls}${owned ? ' unlocked' : ''}`;
+      slot.innerHTML = owned
+        ? `<span class="upgrade-log-head">${u.icon} ${u.name}</span><span class="upgrade-log-meta">${u.effect}</span>`
+        : `<span class="upgrade-log-head">？ 未解锁强化装备</span><span class="upgrade-log-meta">携星核过载电荷破封背面秘库</span>`;
+      upgradeBar.append(slot);
+    }
+    this.body.append(upgradeBar);
 
     // 1.5 Holographic Orrery Time-Scrub Strip (click/drag timeline to preview orbits without extra buttons)
     this.body.append(this.buildOrreryScrubSection());
@@ -398,7 +413,7 @@ export class LogModal {
     const footer = document.createElement('div');
     footer.className = 'log-footer';
     const note = document.createElement('span');
-    note.textContent = '提示：点击任意图谱节点查看详情；超新星重置地形但本日志与共鸣频率永久留存。';
+    note.textContent = '提示：点击任意图谱节点查看详情；超新星重置地形但本日志、共鸣频率与永久强化永久留存。';
 
     const resetAllBtn = document.createElement('button');
     resetAllBtn.type = 'button';

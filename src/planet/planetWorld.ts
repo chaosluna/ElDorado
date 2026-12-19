@@ -1,4 +1,9 @@
-import { LoopPhase } from '../core/types';
+import {
+  LoopPhase,
+  UPGRADE_BIT_NOZZLE,
+  UPGRADE_BIT_THERMAL,
+  UPGRADE_BIT_THRUSTER,
+} from '../core/types';
 import { ScoutBeaconState } from '../entities/scoutBeacon';
 import { CellularGrid, GridStepViewport, StarDot } from './cellularGrid';
 import { DynamicLightContext, PlanetLightingSystem, SkyAtmosphereState } from './lighting';
@@ -15,6 +20,7 @@ import { PlanetManager } from './planetManager';
 import {
   AntigravityZone,
   CoreTransitZone,
+  GridDoor,
   isHiddenHollowInteractable,
   OxygenVent,
   PixelSensorRegion,
@@ -51,7 +57,8 @@ export type TelemetryTone =
   | 'thick-ice'
   | 'basalt'
   | 'lava'
-  | 'gate';
+  | 'gate'
+  | 'core-seal';
 
 export interface MicroTelemetrySample {
   text: string;
@@ -113,6 +120,7 @@ export class PlanetWorld {
       statueLinked: false,
       memoryPulse: 0,
       relicMask: 0,
+      upgradeMask: 0,
       animTick: 0,
       isStrongLit: (wx: number, wy: number) => this.isStrongLit(wx, wy),
     };
@@ -357,7 +365,12 @@ export class PlanetWorld {
     return this.lighting.isStrongLit(this.grid, wx, wy);
   }
 
-  public findNearestInteractable(px: number, py: number, relicMask = 0): PlanetInteractable | null {
+  public findNearestInteractable(
+    px: number,
+    py: number,
+    relicMask = 0,
+    upgradeMask = 0
+  ): PlanetInteractable | null {
     let best: PlanetInteractable | null = null;
     let bestDist2 = Infinity;
     const grid = this.grid;
@@ -368,12 +381,38 @@ export class PlanetWorld {
       }
       if (item.kind === 'relic_sand_prism' && (relicMask & 2) !== 0) continue;
       if (item.kind === 'relic_singularity_core' && (relicMask & 4) !== 0) continue;
+      if (item.kind === 'upgrade_thruster_booster' && (upgradeMask & UPGRADE_BIT_THRUSTER) !== 0) continue;
+      if (item.kind === 'upgrade_thermal_coil' && (upgradeMask & UPGRADE_BIT_THERMAL) !== 0) continue;
+      if (item.kind === 'upgrade_resonant_nozzle' && (upgradeMask & UPGRADE_BIT_NOZZLE) !== 0) continue;
       const dx = grid.shortestDeltaX(px, item.x);
       const dy = py - item.y;
       const d2 = dx * dx + dy * dy;
       if (d2 <= item.radius * item.radius && d2 < bestDist2) {
         bestDist2 = d2;
         best = item;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Zero-GC proximity check for closed Core Seal Doors (星核共鸣锁, dist <= maxDist from astronaut torso to door box).
+   */
+  public findNearestClosedCoreSealDoor(px: number, py: number, maxDist = 28): GridDoor | null {
+    const doors = this.meta.doors;
+    const grid = this.grid;
+    const maxD2 = maxDist * maxDist;
+    let best: GridDoor | null = null;
+    let bestD2 = maxD2;
+    for (let i = 0; i < doors.length; i++) {
+      const d = doors[i];
+      if (!d.requiresCoreOvercharge || d.open) continue;
+      const dx = Math.max(0, Math.abs(grid.shortestDeltaX(d.x + d.w * 0.5, px)) - d.w * 0.5);
+      const dy = Math.max(0, Math.abs(py - (d.y + d.h * 0.5)) - d.h * 0.5);
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = d;
       }
     }
     return best;
@@ -404,7 +443,16 @@ export class PlanetWorld {
     return best;
   }
 
-  public sampleMicroTelemetry(wx: number, wy: number): MicroTelemetrySample | null {
+  public sampleMicroTelemetry(wx: number, wy: number, isCoreOvercharged = false): MicroTelemetrySample | null {
+    const sealDoor = this.findNearestClosedCoreSealDoor(wx, wy, 6);
+    if (sealDoor) {
+      return {
+        text: isCoreOvercharged
+          ? '⚡ 星核共鸣锁 · 靠近即可注入过载电荷破封'
+          : '⚡ 星核共鸣锁 · 需穿过星核携带过载电荷破封',
+        tone: 'core-seal',
+      };
+    }
     const sensor = this.findNearestSensor(wx, wy, 16);
     if (sensor) {
       const displayCount = Math.min(sensor.count, sensor.threshold);
@@ -485,7 +533,8 @@ export class PlanetWorld {
     memoryPulse: number,
     loopPhase: LoopPhase = 'ACTIVE',
     ambientHeat = 0,
-    relicMask = 0
+    relicMask = 0,
+    upgradeMask = 0
   ): PlanetOffscreenFrame {
     const active = this.manager.getActive();
     const { def, grid, meta } = active;
@@ -539,6 +588,7 @@ export class PlanetWorld {
       rs.statueLinked = statueLinked;
       rs.memoryPulse = memoryPulse;
       rs.relicMask = relicMask;
+      rs.upgradeMask = upgradeMask;
       rs.animTick = this.animTick;
       def.renderProps(this.offCtx, meta, w2off, rs);
     }

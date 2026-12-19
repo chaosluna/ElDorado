@@ -292,21 +292,57 @@ body.space-mode #game-canvas {
   filter: brightness(1.15);
 }
 
-/* Single-loop 3-slot relic bar (20x20px pixel micro-slots) */
-.relic-bar { display: none; align-items: center; gap: 4px; margin-top: 2px; }
-.relic-bar.visible { display: flex; }
-.relic-slot, .console-relic-slot {
+/* Single-loop 3-slot relic bar + cross-loop permanent upgrade micro-badges */
+.hud-badge-strip { display: none; align-items: center; justify-content: space-between; gap: 6px; margin-top: 2px; }
+.hud-badge-strip.visible { display: flex; }
+.upgrade-bar, .relic-bar { display: none; align-items: center; gap: 4px; }
+.upgrade-bar.visible, .relic-bar.visible { display: flex; }
+.upgrade-slot, .relic-slot, .console-relic-slot {
   border: 1px dashed rgba(120, 178, 226, 0.36); background: rgba(8, 16, 32, 0.72);
   color: rgba(130, 164, 204, 0.48);
 }
-.relic-slot {
+.upgrade-slot, .relic-slot {
   width: 20px; height: 20px; padding: 0; border-radius: 4px; font-size: 11px; line-height: 1;
   display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
-.relic-slot.owned, .console-relic-slot.owned { border-style: solid; }
+.upgrade-slot.owned, .relic-slot.owned, .console-relic-slot.owned { border-style: solid; }
+.upgrade-slot.u-thrust.owned { border-color: #ff9c54; background: rgba(212, 92, 36, 0.28); color: #ffdfa8; }
+.upgrade-slot.u-coil.owned { border-color: #ffc854; background: rgba(218, 146, 36, 0.26); color: #fff0b4; }
+.upgrade-slot.u-nozzle.owned { border-color: #6ef2ff; background: rgba(42, 168, 206, 0.26); color: #bdfcff; }
 .relic-slot.r-mem.owned, .console-relic-slot.r-mem.owned { border-color: #6ef4ff; background: rgba(46, 175, 198, 0.24); color: #9cfcff; }
 .relic-slot.r-sand.owned, .console-relic-slot.r-sand.owned { border-color: #ffd466; background: rgba(215, 156, 46, 0.24); color: #ffe89c; }
 .relic-slot.r-sing.owned, .console-relic-slot.r-sing.owned { border-color: #cc96ff; background: rgba(154, 92, 232, 0.26); color: #ebd6ff; }
+
+/* Core Overcharge & Space Overclock pulse countdown pill */
+.overcharge-badge {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  padding: 2px 7px;
+  border-radius: 4px;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  background: linear-gradient(90deg, rgba(132, 62, 224, 0.34), rgba(226, 174, 62, 0.28));
+  border: 1px solid rgba(214, 154, 255, 0.85);
+  color: #fff0c2;
+}
+.overcharge-badge.visible { display: flex; }
+.overcharge-badge.space {
+  background: linear-gradient(90deg, rgba(118, 72, 228, 0.36), rgba(64, 204, 238, 0.28));
+  border-color: rgba(138, 236, 255, 0.88);
+  color: #dffaff;
+}
+.overcharge-badge.urgent {
+  border-color: #ffe27a;
+  animation: pulseWarn 0.55s ease-in-out infinite;
+  will-change: transform, opacity;
+}
 
 /* Timer center pill */
 .hud-center-col {
@@ -596,6 +632,7 @@ body.space-mode #game-canvas {
 .micro-telemetry-pill.tone-sensor-light { border-color: rgba(255, 214, 108, 0.9); color: #fff3c4; background: rgba(42, 30, 12, 0.92); }
 .micro-telemetry-pill.tone-sand { border-color: rgba(245, 196, 98, 0.65); color: #ffe8b0; }
 .micro-telemetry-pill.tone-lava { border-color: rgba(255, 110, 76, 0.78); color: #ffc6b8; background: rgba(42, 14, 14, 0.88); }
+.micro-telemetry-pill.tone-core-seal { border-color: rgba(214, 154, 255, 0.9); color: #fff0c2; background: rgba(36, 16, 62, 0.92); }
 
 .hud-btn {
   position: relative;
@@ -1166,6 +1203,32 @@ body.space-mode #game-canvas {
   opacity: 0.85;
 }
 
+/* ShipLog Permanent Upgrades Bar */
+.upgrade-log-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.upgrade-log-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px dashed rgba(130, 180, 230, 0.28);
+  background: rgba(12, 20, 38, 0.72);
+  color: var(--text-dim);
+}
+.upgrade-log-slot.unlocked { border-style: solid; color: #f6f9ff; }
+.upgrade-log-slot.u-thrust.unlocked { border-color: rgba(255, 156, 84, 0.8); background: linear-gradient(180deg, rgba(54, 26, 14, 0.88), rgba(16, 24, 44, 0.88)); }
+.upgrade-log-slot.u-coil.unlocked { border-color: rgba(255, 202, 84, 0.8); background: linear-gradient(180deg, rgba(52, 36, 14, 0.88), rgba(16, 24, 44, 0.88)); }
+.upgrade-log-slot.u-nozzle.unlocked { border-color: rgba(110, 242, 255, 0.8); background: linear-gradient(180deg, rgba(14, 42, 56, 0.88), rgba(14, 24, 44, 0.88)); }
+.upgrade-log-head { font-size: 11.5px; font-weight: 700; }
+.upgrade-log-meta { font-size: 9.5px; opacity: 0.85; line-height: 1.3; }
+
 /* ShipLog Holographic Orrery Time-Scrub Strip */
 .log-orrery-wrap {
   margin-bottom: 10px;
@@ -1681,6 +1744,15 @@ body.space-mode #game-canvas {
   .gravity-badge {
     font-size: 8.5px;
     padding: 1px 4px;
+  }
+  .overcharge-badge {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
+  .upgrade-slot, .relic-slot {
+    width: 18px;
+    height: 18px;
+    font-size: 10px;
   }
   .hud-timer {
     padding: 3px 10px;
@@ -2609,7 +2681,7 @@ body.is-portrait .hud-portrait-bars .gauge-val {
 body.is-portrait .hud-portrait-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
   min-width: 0;
 }
@@ -2620,7 +2692,7 @@ body.is-portrait .hud-portrait-meta .atmo-badge {
   max-width: 100%;
   font-size: 9px;
   line-height: 1.2;
-  padding: 1px 6px;
+  padding: 1px 5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2633,23 +2705,31 @@ body.is-portrait .hud-portrait-meta .gravity-badge {
   padding: 1px 4px;
 }
 
-body.is-portrait .hud-portrait-meta .hud-timeline {
-  flex: 1 1 46%;
-  min-width: 84px;
-  margin: 0;
-  gap: 4px;
+body.is-portrait .hud-portrait-meta .overcharge-badge {
+  font-size: 8.5px;
+  line-height: 1.2;
+  padding: 1px 5px;
 }
 
+body.is-portrait .hud-portrait-meta .hud-timeline {
+  flex: 1 1 32%;
+  min-width: 56px;
+  margin: 0;
+  gap: 3px;
+}
+
+body.is-portrait .hud-portrait-meta .upgrade-bar,
 body.is-portrait .hud-portrait-meta .relic-bar {
   margin-top: 0;
-  gap: 3px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
+body.is-portrait .hud-portrait-meta .upgrade-slot,
 body.is-portrait .hud-portrait-meta .relic-slot {
-  width: 18px;
-  height: 18px;
-  font-size: 10px;
+  width: 17px;
+  height: 17px;
+  font-size: 9.5px;
 }
 
 body.is-portrait .hud-portrait-meta .tl-end {
@@ -3026,6 +3106,17 @@ body.is-portrait .touch-portrait-space-col .touch-action-btn.brake {
   .freq-meta {
     font-size: 9.5px;
     text-align: center;
+  }
+  .upgrade-log-bar {
+    grid-template-columns: 1fr;
+    gap: 5px;
+    margin-bottom: 8px;
+  }
+  .upgrade-log-slot {
+    padding: 4px 8px;
+  }
+  .upgrade-log-head {
+    font-size: 11px;
   }
   .log-orrery-wrap {
     padding: 6px 8px;

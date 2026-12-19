@@ -1,3 +1,4 @@
+import { UpgradeId } from '../core/types';
 import { CellularGrid } from './cellularGrid';
 import { Material } from './materials';
 import { GridDoor, PixelSensorRegion, SensorMediumKind, WorldToScreenFn } from './planetTypes';
@@ -127,6 +128,42 @@ export function drawRelicPedestal(
   ctx.fillRect(sx, cy - 4, 1, 9);
   ctx.fillRect(sx - 3, cy, 7, 1);
   ctx.fillStyle = '#fff';
+  ctx.fillRect(sx, cy, 1, 1);
+}
+
+const UPGRADE_PALETTES: Record<UpgradeId, readonly [string, string, string, string]> = {
+  thruster_booster: ['#ffe596', '#ff8c42', 'rgba(255, 160, 74, 0.36)', 'rgba(255, 120, 48, 0)'],
+  thermal_coil: ['#fff3a8', '#ffad38', 'rgba(255, 198, 72, 0.36)', 'rgba(255, 148, 36, 0)'],
+  resonant_nozzle: ['#d8ffff', '#4ee8ff', 'rgba(94, 240, 255, 0.36)', 'rgba(54, 196, 240, 0)'],
+};
+
+export function drawUpgradePedestal(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  animTick: number,
+  collected: boolean,
+  id: UpgradeId
+): void {
+  // Ancient violet-gold vault plinth
+  ctx.fillStyle = '#3c3456';
+  ctx.fillRect(sx - 6, sy - 5, 12, 5);
+  ctx.fillStyle = '#6c5a94';
+  ctx.fillRect(sx - 7, sy - 6, 14, 2);
+  ctx.fillStyle = collected ? '#5b5272' : '#ffd872';
+  ctx.fillRect(sx - 4, sy - 4, 8, 1);
+  if (collected) return;
+
+  const [hi, mid, glow0, glow1] = UPGRADE_PALETTES[id];
+  const bob = Math.round(Math.sin(animTick * 0.13) * 1.4);
+  const cy = sy - 13 + bob;
+  drawRadialGlow(ctx, sx, cy, 1, 15 + Math.sin(animTick * 0.14) * 2, glow0, glow1);
+  ctx.fillStyle = mid;
+  ctx.fillRect(sx - 3, cy - 3, 7, 7);
+  ctx.fillStyle = (animTick & 15) < 8 ? hi : mid;
+  ctx.fillRect(sx - 1, cy - 4, 3, 9);
+  ctx.fillRect(sx - 4, cy - 1, 9, 3);
+  ctx.fillStyle = '#ffffff';
   ctx.fillRect(sx, cy, 1, 1);
 }
 
@@ -262,7 +299,7 @@ export function evaluateMechanisms(
 
   for (let di = 0; di < doors.length; di++) {
     const door = doors[di];
-    if (door.manualOnly) continue;
+    if (door.manualOnly || door.requiresCoreOvercharge) continue;
 
     let shouldOpen = Boolean(door.initialOpen);
     const ids = door.sensorIds;
@@ -663,6 +700,53 @@ export function renderMechanisms(
     const tx = Math.round(topPos.sx);
     const ty = Math.round(topPos.sy);
     const by = Math.round(botPos.sy);
+
+    if (d.requiresCoreOvercharge) {
+      const dx0 = Math.round(topPos.sx - d.w * 0.5);
+      const dw = d.w;
+      const dh = Math.max(2, by - ty);
+      const blink = (animTick & 15) < 8;
+      if (d.open) {
+        // Unsealed Core Seal Door lintel & threshold violet-gold shimmer
+        ctx.fillStyle = 'rgba(214, 154, 255, 0.85)';
+        ctx.fillRect(dx0 - 1, ty - 1, dw + 2, 1);
+        ctx.fillRect(dx0 - 1, by, dw + 2, 1);
+        ctx.fillStyle = '#ffe588';
+        ctx.fillRect(tx, ty - 2, 1, 2);
+      } else {
+        // Distinct violet-gold electric seal lattice completely overriding cyan ANCIENT_GATE visuals
+        ctx.fillStyle = '#3a1863';
+        ctx.fillRect(dx0, ty, dw, dh);
+        ctx.fillStyle = '#7e3ed4';
+        ctx.fillRect(dx0, ty, 1, dh);
+        if (dw > 1) ctx.fillRect(dx0 + dw - 1, ty, 1, dh);
+
+        // Animated crackling violet-gold energy ribs (zero GC)
+        const waveOff = (animTick >> 2) & 3;
+        for (let ry = 0; ry < dh; ry++) {
+          const band = (ry + waveOff) & 3;
+          if (band === 0) {
+            ctx.fillStyle = blink ? '#d69eff' : '#b26eff';
+            ctx.fillRect(dx0, ty + ry, dw, 1);
+          } else if (band === 2 && ((ry + (animTick >> 3)) & 7) === 0) {
+            ctx.fillStyle = '#ffe27a';
+            ctx.fillRect(dx0, ty + ry, dw, 1);
+          }
+        }
+
+        // Lintel & central Core Resonance diamond keystone
+        const midY = Math.round((ty + by) * 0.5);
+        ctx.fillStyle = blink ? '#ffe88c' : '#d69eff';
+        ctx.fillRect(tx - 2, ty - 2, 5, 2);
+        ctx.fillStyle = '#2d124d';
+        ctx.fillRect(tx - 2, midY - 3, 5, 6);
+        ctx.fillStyle = blink ? '#ffe88c' : '#f2c14e';
+        ctx.fillRect(tx - 1, midY - 2, 3, 4);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(tx, midY - 1, 1, 2);
+      }
+      continue;
+    }
 
     if (d.open) {
       // Subtle lintel & threshold glow indicating an open ancient gate

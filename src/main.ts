@@ -2,7 +2,19 @@ import './styles/main.css';
 import { SoundEngine } from './audio/soundEngine';
 import { DETACHED_REWIND_MSG, GameStateMachine } from './core/gameState';
 import { ShipLog } from './core/shipLog';
-import { ClueId, DialogueChoice, LAUNCH_CODE, LOOP_DURATION_SECONDS, OxygenStatus, RelicId, TIMELINE_WINDOWS } from './core/types';
+import {
+  ClueId,
+  CORE_OVERCHARGE_SECONDS,
+  DialogueChoice,
+  LAUNCH_CODE,
+  LOOP_DURATION_SECONDS,
+  OxygenStatus,
+  RelicId,
+  SPACE_OVERCLOCK_SECONDS,
+  TIMELINE_WINDOWS,
+  UPGRADE_LIST,
+  UpgradeId,
+} from './core/types';
 import { Astronaut } from './entities/astronaut';
 import { SamplingGun } from './entities/samplingGun';
 import { BeaconTelemetrySummary, ScoutBeacon } from './entities/scoutBeacon';
@@ -96,6 +108,7 @@ class ElDoradoGame {
   private lastVentId: string | null = null;
   private lowO2WarnCooldown = 0;
   private coreTransitCooldown = 0;
+  private coreSealHintCooldown = 0;
   private pendingCoreTransitZone: CoreTransitZone | null = null;
   private cameraShakeTimer = 0;
   private dozeOverlayTimer = 0;
@@ -169,6 +182,9 @@ class ElDoradoGame {
     relicMask: 0,
     showRelics: false,
     anchorDetached: false,
+    coreOverchargeSec: 0,
+    spaceOverclockSec: 0,
+    upgradeMask: 0,
   };
   private readonly touchSyncOut: TouchSyncData = {
     mode: 'PLANET',
@@ -199,10 +215,13 @@ class ElDoradoGame {
     statueLinked: false,
     memoryPulse: 0,
     relicMask: 0,
+    upgradeMask: 0,
     astroX: 0,
     astroY: 0,
     astroFacing: 1,
     astroJetpacking: false,
+    astroCoreOvercharge: false,
+    astroOverchargeTimer: 0,
     beaconActive: false,
     beaconOnPlanet: false,
     beaconX: 0,
@@ -229,6 +248,7 @@ class ElDoradoGame {
     this.planet = new PlanetWorld();
     this.astronaut = new Astronaut(this.planet.meta.spawnX, this.planet.meta.spawnY);
     this.gun = new SamplingGun();
+    this.gun.setResonantNozzle(this.log.hasUpgrade('resonant_nozzle'));
     this.beacon = new ScoutBeacon();
     this.solar = new SolarSystem();
     this.ship = new SpaceShip();
@@ -237,7 +257,8 @@ class ElDoradoGame {
     this.state = new GameStateMachine(
       this.log,
       () => this.handleWorldReset(),
-      (target, targetPlanetId, whiteHole) => this.handleWorldSwap(target, targetPlanetId, whiteHole),
+      (target, targetPlanetId, whiteHole, spaceOverclockSec) =>
+        this.handleWorldSwap(target, targetPlanetId, whiteHole, spaceOverclockSec),
       () => this.executeCoreTransitMidpoint()
     );
 
@@ -332,6 +353,8 @@ class ElDoradoGame {
         if (this.endgameConsole.isOpen) this.endgameConsole.close();
         if (this.logModal.isOpen) this.logModal.close();
         this.orreryScrubSec = null;
+        this.astronaut.clearCoreOvercharge();
+        this.ship.clearOverclock();
         this.resetInputAndTouches();
         this.sound.stopAllContinuous();
         this.state.triggerManualReset();
@@ -375,6 +398,8 @@ class ElDoradoGame {
         this.resetInputAndTouches();
         this.hud.hideDialogue();
         this.orreryScrubSec = null;
+        this.astronaut.clearCoreOvercharge();
+        this.ship.clearOverclock();
         this.sound.stopAllContinuous();
         this.log.discover('echo_core');
         this.log.discover('true_ending_rite');
@@ -735,10 +760,12 @@ class ElDoradoGame {
     this.planet.resetForNewLoop();
     this.astronaut.reset(this.planet.meta.spawnX, this.planet.meta.spawnY);
     this.gun.reset();
+    this.gun.setResonantNozzle(this.log.hasUpgrade('resonant_nozzle'));
     this.beacon.reset();
     this.beaconTelemetry = null;
     this.remoteSyncAccum = 0;
     this.ship.clearTrail();
+    this.ship.clearOverclock();
     this.ship.syncPrev();
     this.prevSpaceCamX = this.spaceCamX;
     this.prevSpaceCamY = this.spaceCamY;
@@ -747,10 +774,9 @@ class ElDoradoGame {
     this.lockedPlanetId = null;
     this.activeOxygenVent = null;
     this.lastVentId = null;
-    this.coreTransitCooldown = 0;
-    this.pendingCoreTransitZone = null;
     this.lowO2WarnCooldown = 0;
     this.coreTransitCooldown = 0;
+    this.coreSealHintCooldown = 0;
     this.pendingCoreTransitZone = null;
     this.cameraShakeTimer = 0;
     this.dozeOverlayTimer = 0;
@@ -779,7 +805,8 @@ class ElDoradoGame {
   private handleWorldSwap(
     target: 'PLANET' | 'SPACE',
     targetPlanetId?: PlanetId,
-    whiteHole = false
+    whiteHole = false,
+    spaceOverclockSec = 0
   ): void {
     this.hud.hideDialogue();
     this.hud.clearOxygenWarningToast();
@@ -792,9 +819,11 @@ class ElDoradoGame {
     this.activeOxygenVent = null;
     this.lastVentId = null;
     this.coreTransitCooldown = 0;
+    this.coreSealHintCooldown = 0;
     this.pendingCoreTransitZone = null;
 
     if (target === 'SPACE') {
+      this.astronaut.clearCoreOvercharge();
       this.solar.syncPrev();
       if (whiteHole) {
         const debris = this.solar.getPlanetById('debris') ?? this.solar.getHomeworld();
@@ -804,6 +833,10 @@ class ElDoradoGame {
         const originBody =
           this.solar.getPlanetById(this.planet.planetId) ?? this.solar.getHomeworld();
         this.ship.launchFrom(originBody);
+      }
+      if (spaceOverclockSec > 0) {
+        this.ship.activateOverclock(spaceOverclockSec);
+        this.sound.playSpaceOverclock();
       }
       this.spaceCamX = this.prevSpaceCamX = this.ship.x;
       this.spaceCamY = this.prevSpaceCamY = this.ship.y;
@@ -819,13 +852,21 @@ class ElDoradoGame {
         const debrisOpen = this.solar.isDebrisActive(this.state.loop.elapsed);
         if (debrisOpen) this.wasDebrisOpen = true;
         this.hud.showToast(
-          debrisOpen
-            ? '✦ 已被奇点白洞抛射至外环残骸带！'
-            : '✦ 已被奇点白洞抛射至外环奇点带！（尚无实体残骸抛射）'
+          spaceOverclockSec > 0
+            ? `⚡ 奇点弹射至外环！自带 ${Math.round(spaceOverclockSec)}s 太空超频推进（推力 +35%）`
+            : debrisOpen
+              ? '✦ 已被奇点白洞抛射至外环残骸带！'
+              : '✦ 已被奇点白洞抛射至外环奇点带！（尚无实体残骸抛射）'
+        );
+      } else if (spaceOverclockSec > 0) {
+        this.hud.showToast(
+          `⚡ 星核余能注入推进器！获得 ${Math.round(spaceOverclockSec)}s 太空超频推进（推力 +35%）`
         );
       }
     } else {
       this.ship.clearTrail();
+      this.ship.clearOverclock();
+      this.astronaut.clearCoreOvercharge();
       const destId: PlanetId = targetPlanetId ?? 'homeworld';
       this.planet.switchToPlanet(destId, this.state.loop.elapsed);
       const meta = this.planet.meta;
@@ -998,6 +1039,9 @@ class ElDoradoGame {
     if (!modalOpen && this.state.mode === 'PLANET' && this.coreTransitCooldown > 0) {
       this.coreTransitCooldown = Math.max(0, this.coreTransitCooldown - dt);
     }
+    if (!modalOpen && this.state.mode === 'PLANET' && this.coreSealHintCooldown > 0) {
+      this.coreSealHintCooldown = Math.max(0, this.coreSealHintCooldown - dt);
+    }
     if (this.cameraShakeTimer > 0) {
       this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - dt);
     }
@@ -1103,6 +1147,7 @@ class ElDoradoGame {
         nearFuelSource: nearShipOrCamp,
         gravityScale: effG,
         antigravityZone,
+        upgradeMask: this.log.upgradeBitmask,
       }
     );
 
@@ -1112,6 +1157,7 @@ class ElDoradoGame {
     );
 
     if (deathReason) {
+      this.astronaut.clearCoreOvercharge();
       this.hud.clearOxygenWarningToast();
       this.resetInputAndTouches();
       this.planet.capturePrevCamera();
@@ -1297,6 +1343,25 @@ class ElDoradoGame {
       }
     }
 
+    // CoreSealDoor (星核共鸣锁) exclusive proximity check (dist <= 28px)
+    const nearSealDoor = this.planet.findNearestClosedCoreSealDoor(
+      this.astronaut.x,
+      this.astronaut.y - 7,
+      28
+    );
+    if (nearSealDoor) {
+      if (this.astronaut.isCoreOvercharged) {
+        if (this.planet.openDoorById(nearSealDoor.id)) {
+          this.sound.playCoreSealBreak();
+          this.cameraShakeTimer = 0.35;
+          this.hud.showToast('⚡ 星核过载电荷注入！星核共鸣锁已破封！');
+        }
+      } else if (this.coreSealHintCooldown <= 0) {
+        this.coreSealHintCooldown = 5;
+        this.hud.showToast('⚡ 星核共鸣锁已封印 — 需穿过星核携带过载电荷破封');
+      }
+    }
+
     // Sync strong-light state before 10Hz mechanism evaluation so LightSensors see live beacon & skylight
     this.syncPlanetLight(ambientHeat);
 
@@ -1355,7 +1420,8 @@ class ElDoradoGame {
     this.currentInteractable = this.planet.findNearestInteractable(
       this.astronaut.x,
       this.astronaut.y,
-      this.state.inventory.bitmask
+      this.state.inventory.bitmask,
+      this.log.upgradeBitmask
     );
 
     // Outer-Wilds-style auto-resonance on Homeworld Memory Statue
@@ -1415,10 +1481,12 @@ class ElDoradoGame {
       },
       this.solar,
       this.state.loop.progress,
-      lockedPlanet
+      lockedPlanet,
+      this.log.upgradeBitmask
     );
 
     if (hazard) {
+      this.ship.clearOverclock();
       this.hud.clearOxygenWarningToast();
       this.resetInputAndTouches();
       this.ship.syncPrev();
@@ -1555,6 +1623,9 @@ class ElDoradoGame {
     this.astronaut.ensureSafePosition(this.planet.grid, safeX, safeY);
     this.astronaut.oxygen = 100;
     this.astronaut.fuel = 100;
+    if (this.astronaut.coreOverchargeTimer > 0) {
+      this.astronaut.coreOverchargeTimer = Math.max(0, this.astronaut.coreOverchargeTimer - advanced);
+    }
     this.hud.clearOxygenWarningToast();
 
     if (this.planet.planetId === 'comet') {
@@ -1645,8 +1716,11 @@ class ElDoradoGame {
       nextStepReply = '“三枚核心和四段频率全齐了！趁冰彗星近星融通北裂隙，冲进寒核调谐台彻底终结循环吧。”';
     }
 
-    const toolsReply =
-      '“采样枪正着吸松沙、烤薄冰，翻过来能喷沙——别小看喷沙，垫脚、改沙路、往脆桥上铺一层挡岩浆都靠它。遇到黑洞洞的深地幔或钻不进的小缝？甩颗探测信标进去，既当照明弹，屏上还能远远盯着里头的动静。”';
+    const coreUpgradeHint =
+      this.log.hasAnyCoreLog && !this.log.hasAllUpgrades
+        ? '钻穿星核带出来的那股过载电劲别浪费，趁热冲上星球背面，能冲开先民锁着的装备暗库。'
+        : '';
+    const toolsReply = `“采样枪正着吸松沙、烤薄冰，翻过来能喷沙——别小看喷沙，垫脚、改沙路、往脆桥上铺一层挡岩浆都靠它。遇到黑洞洞的深地幔或钻不进的小缝？甩颗探测信标进去，既当照明弹，屏上还能远远盯着里头的动静。${coreUpgradeHint}”`;
 
     let loreReply: string;
     if (!this.log.hasLinkedStatue) {
@@ -1725,12 +1799,21 @@ class ElDoradoGame {
         this.openElaGuideDialogue();
         break;
 
-      case 'ship':
+      case 'ship': {
         this.log.discover('ship_locked');
+        const overclockSec = this.astronaut.isCoreOvercharged ? SPACE_OVERCLOCK_SECONDS : 0;
         if (this.planet.planetId !== 'homeworld') {
           this.resetInputAndTouches();
           this.sound.playUiClick(false);
-          this.state.beginTransition('SPACE', `主引擎点火 — 正在脱离${this.planet.def.name}...`);
+          this.state.beginTransition(
+            'SPACE',
+            overclockSec > 0
+              ? `⚡ 星核超频点火 — 正在脱离${this.planet.def.name}...`
+              : `主引擎点火 — 正在脱离${this.planet.def.name}...`,
+            undefined,
+            false,
+            overclockSec
+          );
           return;
         }
         if (this.state.shipUnlocked) {
@@ -1741,12 +1824,21 @@ class ElDoradoGame {
           }
           this.resetInputAndTouches();
           this.sound.playUiClick(false);
-          this.state.beginTransition('SPACE', '主引擎点火 — 正在脱离壁炉星大气层...');
+          this.state.beginTransition(
+            'SPACE',
+            overclockSec > 0
+              ? '⚡ 星核超频点火 — 正在脱离壁炉星大气层...'
+              : '主引擎点火 — 正在脱离壁炉星大气层...',
+            undefined,
+            false,
+            overclockSec
+          );
         } else {
           this.resetInputAndTouches();
           this.keypad.open(this.log.launchCodeKnown);
         }
         break;
+      }
 
       case 'code_terminal': {
         const isNew = this.log.discover('launch_code');
@@ -1787,6 +1879,18 @@ class ElDoradoGame {
         this.collectRelic('singularity_core', 'singularitySurge', '◎ 已拾取「奇点星核」', '奇点失去约束——纵身跃入底心可借白洞直抵外环！');
         break;
 
+      case 'upgrade_thruster_booster':
+        this.collectUpgrade('thruster_booster');
+        break;
+
+      case 'upgrade_thermal_coil':
+        this.collectUpgrade('thermal_coil');
+        break;
+
+      case 'upgrade_resonant_nozzle':
+        this.collectUpgrade('resonant_nozzle');
+        break;
+
       default: {
         const stele = STELE_DIALOGUES[item.kind];
         if (stele) {
@@ -1807,6 +1911,19 @@ class ElDoradoGame {
     if (id === 'sand_prism') this.sound.playSandSpray();
     else this.sound.playFrequencyChord('●-61', false);
     this.hud.showToast(`${prefix}（${this.state.inventory.count}/3）· ${effect}`);
+  }
+
+  private collectUpgrade(id: UpgradeId): void {
+    if (!this.log.unlockUpgrade(id)) return;
+    if (id === 'resonant_nozzle') {
+      this.gun.setResonantNozzle(true);
+    }
+    this.cameraShakeTimer = 0.3;
+    this.sound.playUpgradeUnlock();
+    const meta = UPGRADE_LIST.find((u) => u.id === id);
+    if (meta) {
+      this.hud.showToast(`✦ 永久强化解锁：${meta.icon} ${meta.name}（${meta.effect} · 跨循环保留）`);
+    }
   }
 
   private handleSingularityContact(): void {
@@ -1847,10 +1964,14 @@ class ElDoradoGame {
     this.astronaut.y = destY;
     this.astronaut.ensureSafePosition(grid, destX, destY);
     this.astronaut.startCoreTransitBoost(1.4, -78);
+    this.astronaut.triggerCoreOvercharge(CORE_OVERCHARGE_SECONDS);
     this.astronaut.syncPrev();
     this.planet.snapCameraTo(this.astronaut.x, this.astronaut.y - 9);
     this.coreTransitCooldown = 1.8;
-    this.hud.showToast('✦ 穿过地心 — 抵达星球另一面');
+    this.sound.playCoreOvercharge();
+    this.hud.showToast(
+      `⚡ 穿过地心 — 星核过载充能 ${CORE_OVERCHARGE_SECONDS}s！（强照明 · 喷气+25% · 油耗-35%）`
+    );
   }
 
   private activateMemoryStatue(): void {
@@ -2098,11 +2219,12 @@ class ElDoradoGame {
     }
 
     const grid = this.planet.grid;
+    const isOvercharged = this.astronaut.isCoreOvercharged;
     if (!isTouch) {
       const mouse = this.input.getMouseScreenPos();
       if (mouse) {
         const mw = this.planet.screenToWorld(mouse.sx, mouse.sy);
-        const ms = this.planet.sampleMicroTelemetry(mw.wx, mw.wy);
+        const ms = this.planet.sampleMicroTelemetry(mw.wx, mw.wy, isOvercharged);
         if (ms) {
           this.microTelemetryState = {
             ...ms,
@@ -2117,7 +2239,7 @@ class ElDoradoGame {
     }
 
     const aimHit = this.gun.probeAimRay(grid, shoulderX, shoulderY, aimAngle);
-    const rs = this.planet.sampleMicroTelemetry(aimHit.wx, aimHit.wy);
+    const rs = this.planet.sampleMicroTelemetry(aimHit.wx, aimHit.wy, isOvercharged);
     if (rs) {
       const sp = this.planet.worldToScreen(aimHit.wx, aimHit.wy);
       const cl = this.input.internalToClient(sp.sx, sp.sy);
@@ -2293,6 +2415,9 @@ class ElDoradoGame {
       this.log.has('echo_core') ||
       this.log.has('true_ending_rite');
     hd.anchorDetached = (relicMask & 1) !== 0;
+    hd.coreOverchargeSec = this.state.mode === 'PLANET' ? this.astronaut.coreOverchargeTimer : 0;
+    hd.spaceOverclockSec = this.state.mode === 'SPACE' ? this.ship.overclockTimer : 0;
+    hd.upgradeMask = this.log.upgradeBitmask;
     this.hud.update(hd);
 
     this.hud.updateMicroTelemetry(
@@ -2499,6 +2624,7 @@ class ElDoradoGame {
     this.syncPlanetLight(ambientHeat, interpBeaconX, interpBeaconY);
     this.planet.updateRenderCamera(interpAlpha);
     const relicMask = this.state.inventory.bitmask;
+    const upgradeMask = this.log.upgradeBitmask;
     const frame = this.planet.renderToOffscreen(
       this.state.loop.progress,
       this.state.loop.elapsed,
@@ -2507,7 +2633,8 @@ class ElDoradoGame {
       this.state.memoryPulseTimer,
       this.state.loop.phase,
       ambientHeat,
-      relicMask
+      relicMask,
+      upgradeMask
     );
 
     ctx.fillStyle = '#050811';
@@ -2571,10 +2698,13 @@ class ElDoradoGame {
     lcs.statueLinked = this.log.hasLinkedStatue;
     lcs.memoryPulse = this.state.memoryPulseTimer;
     lcs.relicMask = relicMask;
+    lcs.upgradeMask = upgradeMask;
     lcs.astroX = interpAstro.x;
     lcs.astroY = interpAstro.y;
     lcs.astroFacing = this.astronaut.facing;
     lcs.astroJetpacking = this.astronaut.jetpacking;
+    lcs.astroCoreOvercharge = this.astronaut.isCoreOvercharged;
+    lcs.astroOverchargeTimer = this.astronaut.coreOverchargeTimer;
     lcs.beaconActive = this.beacon.active;
     lcs.beaconOnPlanet = beaconOnPlanet;
     if (beaconOnPlanet) {
@@ -2729,6 +2859,9 @@ const STATIC_INTERACT_LABELS: Record<string, readonly [string, string]> = {
   hollow_core_stele: ['阅读 外环残桥 · 莱拉残壁碑', '阅读'],
   relic_sand_prism: ['拾取 时砂棱芯', '拾取棱芯'],
   relic_singularity_core: ['拾取 奇点星核', '拾取星核'],
+  upgrade_thruster_booster: ['装备 推力增压喷口（永久强化）', '装备喷口'],
+  upgrade_thermal_coil: ['装备 地热快充线圈（永久强化）', '装备线圈'],
+  upgrade_resonant_nozzle: ['装备 高频采样核心（永久强化）', '装备核心'],
 };
 
 const STELE_DIALOGUES: Record<string, readonly [ClueId | null, string, string]> = {

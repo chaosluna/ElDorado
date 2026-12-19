@@ -27,6 +27,59 @@ export const RELIC_LIST: readonly RelicMeta[] = [
   { id: 'singularity_core', bit: 4, icon: '◎', name: '奇点星核', origin: '碎空星圣殿', cls: 'r-sing' },
 ] as const;
 
+export type UpgradeId = 'thruster_booster' | 'thermal_coil' | 'resonant_nozzle';
+
+export const UPGRADE_BIT_THRUSTER = 1;
+export const UPGRADE_BIT_THERMAL = 2;
+export const UPGRADE_BIT_NOZZLE = 4;
+
+export interface UpgradeMeta {
+  id: UpgradeId;
+  bit: number;
+  icon: string;
+  name: string;
+  shortName: string;
+  origin: string;
+  effect: string;
+  cls: string;
+}
+
+export const UPGRADE_LIST: readonly UpgradeMeta[] = [
+  {
+    id: 'thruster_booster',
+    bit: UPGRADE_BIT_THRUSTER,
+    icon: '»',
+    name: '推力增压喷口',
+    shortName: '推力增压',
+    origin: '壁炉星 · 沉星盆地秘库',
+    effect: '加速+35% · 跑速+18% · 喷气+28% · 飞船推力+30%',
+    cls: 'u-thrust',
+  },
+  {
+    id: 'thermal_coil',
+    bit: UPGRADE_BIT_THERMAL,
+    icon: '☀',
+    name: '地热快充线圈',
+    shortName: '地热快充',
+    origin: '沙漏星 · 风蚀前哨秘库',
+    effect: '落地瞬充 · 回充+85% · 热源空中快充 · 耗氧-25%',
+    cls: 'u-coil',
+  },
+  {
+    id: 'resonant_nozzle',
+    bit: UPGRADE_BIT_NOZZLE,
+    icon: '❖',
+    name: '高频采样核心',
+    shortName: '高频采样',
+    origin: '冰彗星 · 暗面星象台秘库',
+    effect: '吸沙+60% · 喷沙+50% · 沙仓1200 · 融冰2× · 射程60px',
+    cls: 'u-nozzle',
+  },
+] as const;
+
+export const CORE_OVERCHARGE_SECONDS = 45;
+export const SPACE_OVERCLOCK_SECONDS = 15;
+
 export type ClueId =
   | 'campfire_wake'
   | 'ship_locked'
@@ -97,6 +150,7 @@ export interface TransitionState {
   whiteHole?: boolean;
   coreTransit?: boolean;
   coreGlowRGB?: [number, number, number];
+  spaceOverclockSec?: number;
   progress: number; // 0..1
   duration: number;
   label: string;

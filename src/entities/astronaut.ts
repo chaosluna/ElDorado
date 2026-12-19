@@ -1,4 +1,9 @@
-import { OxygenStatus } from '../core/types';
+import {
+  CORE_OVERCHARGE_SECONDS,
+  OxygenStatus,
+  UPGRADE_BIT_THERMAL,
+  UPGRADE_BIT_THRUSTER,
+} from '../core/types';
 import { CellularGrid } from '../planet/cellularGrid';
 import { Material } from '../planet/materials';
 import { AntigravityZone } from '../planet/planetTypes';
@@ -28,6 +33,7 @@ export interface AstronautEnvironment {
   nearFuelSource: boolean;
   gravityScale: number;
   antigravityZone?: AntigravityZone | null;
+  upgradeMask?: number;
 }
 
 export class Astronaut {
@@ -44,6 +50,8 @@ export class Astronaut {
   public inAntigravity = false;
   public inCoreBoost = false;
   public coreBoostTimer = 0;
+  public coreOverchargeTimer = 0;
+  public inThermalCharge = false;
   public steamDensity = 0;
   public jetpacking = false;
 
@@ -57,6 +65,7 @@ export class Astronaut {
 
   private coyoteTimer = 0;
   private walkAnim = 0;
+  private overchargeAnim = 0;
   private particles: JetpackParticle[] = [];
 
   constructor(spawnX: number, spawnY: number) {
@@ -93,6 +102,8 @@ export class Astronaut {
     this.inAntigravity = false;
     this.inCoreBoost = false;
     this.coreBoostTimer = 0;
+    this.coreOverchargeTimer = 0;
+    this.inThermalCharge = false;
     this.steamDensity = 0;
     this.jetpacking = false;
     this.oxygen = 100;
@@ -100,7 +111,21 @@ export class Astronaut {
     this.fuel = 100;
     this.lavaExposure = 0;
     this.coyoteTimer = 0;
+    this.overchargeAnim = 0;
     this.particles = [];
+  }
+
+  public get isCoreOvercharged(): boolean {
+    return this.coreOverchargeTimer > 0;
+  }
+
+  public triggerCoreOvercharge(duration = CORE_OVERCHARGE_SECONDS): void {
+    this.coreOverchargeTimer = Math.max(this.coreOverchargeTimer, Math.max(0, duration));
+  }
+
+  public clearCoreOvercharge(): void {
+    this.coreOverchargeTimer = 0;
+    this.overchargeAnim = 0;
   }
 
   public startCoreTransitBoost(duration = 1.4, launchVy = -78): void {
@@ -139,6 +164,25 @@ export class Astronaut {
   }
 
   /**
+   * Zero-GC sparse thermal probe (LAVA / FIRE / STEAM) for airborne Thermal Coil recharge.
+   */
+  private isNearThermalPixel(grid: CellularGrid): boolean {
+    const cx = Math.floor(this.x);
+    const py = Math.floor(this.y - 6);
+    const yTop = Math.max(0, py - 18);
+    const yBot = Math.min(grid.height - 1, py + 22);
+    for (let y = yTop; y <= yBot; y += 3) {
+      for (let dx = -24; dx <= 24; dx += 3) {
+        const m = grid.get(cx + dx, y);
+        if (m === Material.LAVA || m === Material.FIRE || m === Material.STEAM) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
    * Updates physics, jetpack, steam updraft lift, oxygen, and returns death reason if fatal hazard occurs.
    */
   public update(
@@ -149,6 +193,15 @@ export class Astronaut {
   ): string | null {
     this.prevX = this.x;
     this.prevY = this.y;
+    const upMask = env.upgradeMask ?? 0;
+    const hasThruster = (upMask & UPGRADE_BIT_THRUSTER) !== 0;
+    const hasThermal = (upMask & UPGRADE_BIT_THERMAL) !== 0;
+    if (this.coreOverchargeTimer > 0) {
+      this.coreOverchargeTimer = Math.max(0, this.coreOverchargeTimer - dt);
+      this.overchargeAnim += dt;
+    }
+    const overcharged = this.coreOverchargeTimer > 0;
+    const wasGrounded = this.grounded;
     // Check medium at head, torso & feet (distinguish deep immersion from shallow puddles)
     const headMat = grid.get(Math.floor(this.x), Math.floor(this.y - 12));
     const torsoMat = grid.get(Math.floor(this.x), Math.floor(this.y - 7));
@@ -179,23 +232,26 @@ export class Astronaut {
     }
 
     // Horizontal acceleration & crisp control (2-3 frame ground takeoff, decisive turnaround & stop)
-    const maxWalkSpeed = deepWater ? 38 : shallowWater ? 46 : 52;
+    const speedMult = hasThruster ? 1.18 : 1;
+    const accelMult = hasThruster ? 1.35 : 1;
+    const maxWalkSpeed = (deepWater ? 38 : shallowWater ? 46 : 52) * speedMult;
     const jetHorizontalBoost = !this.grounded && input.jetpackHeld && this.fuel > 0.5;
     const targetVx = input.moveX * maxWalkSpeed;
 
     if (Math.abs(input.moveX) > 0.08) {
       const reversing = this.vx * targetVx < -1;
-      const accel = this.grounded
-        ? reversing
-          ? 1680
-          : 1180
-        : jetHorizontalBoost
+      const accel =
+        (this.grounded
           ? reversing
-            ? 860
-            : 620
-          : reversing
-            ? 680
-            : 460;
+            ? 1680
+            : 1180
+          : jetHorizontalBoost
+            ? reversing
+              ? 860
+              : 620
+            : reversing
+              ? 680
+              : 460) * accelMult;
       if (this.vx < targetVx) {
         this.vx = Math.min(targetVx, this.vx + accel * dt);
       } else {
@@ -249,24 +305,28 @@ export class Astronaut {
     this.jetpacking = false;
 
     if (wantsJet && this.fuel > 0.5) {
-      const jetMaxUpVy =
+      const liftMult = (hasThruster ? 1.28 : 1) * (overcharged ? 1.25 : 1);
+      const drainMult = overcharged ? 0.65 : 1;
+      const baseMaxUpVy =
         gScale >= 1
           ? Math.max(38, 49 - (gScale - 1) * 24)
           : 49 + Math.min(6, (1 - gScale) * 9.2);
+      const jetMaxUpVy = Math.min(92, baseMaxUpVy * liftMult);
       const jetFuelDrain =
-        gScale >= 1
+        (gScale >= 1
           ? 135 + (gScale - 1) * 28
-          : 135 + Math.min(20, (1 - gScale) * 28);
+          : 135 + Math.min(20, (1 - gScale) * 28)) * drainMult;
 
       if (this.grounded) {
-        this.vy = -Math.min(44, jetMaxUpVy - 3);
+        this.vy = -Math.min(44 * Math.min(1.45, liftMult), jetMaxUpVy - 3);
         this.grounded = false;
       }
       this.jetpacking = true;
-      const jetAccel =
+      const netJetAccel =
         this.vy > 0
-          ? gravity + (deepWater ? 320 : 540 + this.vy * 3.5)
-          : gravity + (deepWater ? 185 : 260);
+          ? (deepWater ? 320 : 540 + this.vy * 3.5) * liftMult
+          : (deepWater ? 185 : 260) * liftMult;
+      const jetAccel = gravity + netJetAccel;
       if (this.vy > -jetMaxUpVy) {
         this.vy = Math.max(-jetMaxUpVy, this.vy - jetAccel * dt);
       }
@@ -282,7 +342,13 @@ export class Astronaut {
           vy: 38 + Math.random() * 28,
           life: 0.22 + Math.random() * 0.14,
           maxLife: 0.36,
-          color: Math.random() < 0.45 ? '#fff3a8' : '#ff8c3a',
+          color: overcharged
+            ? Math.random() < 0.5
+              ? '#e2a8ff'
+              : '#ffe680'
+            : Math.random() < 0.45
+              ? '#fff3a8'
+              : '#ff8c3a',
         });
       }
     }
@@ -372,16 +438,38 @@ export class Astronaut {
     // Move vertically with pixel micro-stepping (and subtle ceiling-lip corner slide)
     this.moveVertical(this.vy * dt, grid, input.moveX);
 
-    // Zero-delay fuel recharge starting on the exact touchdown frame
-    if (!this.jetpacking && (this.grounded || env.nearFuelSource || env.nearOxygenVent)) {
-      const recharge = env.nearFuelSource ? 96 : env.nearOxygenVent ? 78 : 56;
+    // Zero-delay fuel recharge starting on the exact touchdown frame (+ Thermal Coil instant kick & airborne heat harvest)
+    if (hasThermal && !wasGrounded && this.grounded && !this.jetpacking) {
+      this.fuel = Math.min(100, this.fuel + 18);
+    }
+    const nearThermal =
+      hasThermal &&
+      (env.nearFuelSource ||
+        env.nearOxygenVent ||
+        this.inSteamUpdraft ||
+        (!this.grounded && this.fuel < 100 && this.isNearThermalPixel(grid)));
+    this.inThermalCharge = nearThermal && !this.grounded && this.fuel < 100;
+
+    if (!this.jetpacking && (this.grounded || env.nearFuelSource || env.nearOxygenVent || nearThermal)) {
+      const baseRecharge = env.nearFuelSource
+        ? 96
+        : env.nearOxygenVent
+          ? 78
+          : nearThermal && !this.grounded
+            ? 76
+            : 56;
+      const recharge = hasThermal ? baseRecharge * 1.85 : baseRecharge;
       this.fuel = Math.min(100, this.fuel + recharge * dt);
+    } else if (this.jetpacking && nearThermal) {
+      // Gentle airborne thermal recovery near lava/steam/campfire/vents while thrusting
+      this.fuel = Math.min(100, this.fuel + 36 * dt);
     }
 
-    // Oxygen management across atmospheric & airless planets
+    // Oxygen management across atmospheric & airless planets (-25% drain with Thermal Coil)
+    const o2DrainMult = hasThermal ? 0.75 : 1;
     if (submerged && !env.nearOxygenVent) {
       this.oxygenStatus = 'water';
-      this.oxygen = Math.max(0, this.oxygen - 3.2 * dt);
+      this.oxygen = Math.max(0, this.oxygen - 3.2 * o2DrainMult * dt);
       if (this.oxygen <= 0) {
         return '水下屏息氧气耗尽 — 记忆回溯至篝火';
       }
@@ -393,13 +481,13 @@ export class Astronaut {
       this.oxygen = Math.min(100, this.oxygen + 36 * dt);
     } else if (!env.hasPlanetAtmo) {
       this.oxygenStatus = 'vacuum';
-      this.oxygen = Math.max(0, this.oxygen - 1.1 * dt);
+      this.oxygen = Math.max(0, this.oxygen - 1.1 * o2DrainMult * dt);
       if (this.oxygen <= 0) {
         return '外星无氧环境氧气耗尽 — 记忆回溯至篝火';
       }
     } else {
       this.oxygenStatus = 'underground';
-      this.oxygen = Math.max(0, this.oxygen - 1.1 * dt);
+      this.oxygen = Math.max(0, this.oxygen - 1.1 * o2DrainMult * dt);
       if (this.oxygen <= 0) {
         return '地下洞穴氧气耗尽 — 记忆回溯至篝火';
       }
@@ -801,7 +889,13 @@ export class Astronaut {
     const packOffset = this.facing > 0 ? -5 : 2;
     ctx.fillStyle = '#536882';
     ctx.fillRect(px + packOffset, py - 10, 3, 6);
-    ctx.fillStyle = this.jetpacking ? '#ffd05c' : '#859ab5';
+    ctx.fillStyle = this.jetpacking
+      ? this.coreOverchargeTimer > 0
+        ? '#e4adff'
+        : '#ffd05c'
+      : this.inThermalCharge
+        ? '#ff9d3b'
+        : '#859ab5';
     ctx.fillRect(px + packOffset + 1, py - 5, 1, 2);
 
     // Animated legs
@@ -841,5 +935,37 @@ export class Astronaut {
     // Glowing nozzle tip
     ctx.fillStyle = '#5ee6e6';
     ctx.fillRect(gx - 1, gy - 1, 2, 2);
+
+    // Core Overcharge procedural violet-gold electric arc silhouette & orbiting sparks (zero per-frame GC)
+    if (this.coreOverchargeTimer > 0) {
+      const t = this.overchargeAnim;
+      const urgent = this.coreOverchargeTimer <= 6;
+      const blinkOn = !urgent || (((t * 14) | 0) & 1) === 0;
+      if (blinkOn) {
+        const phase = (t * 9) | 0;
+        const rimColor = (phase & 1) === 0 ? 'rgba(218, 152, 255, 0.82)' : 'rgba(255, 224, 118, 0.84)';
+        ctx.fillStyle = rimColor;
+        // Crisp 1px crackling shoulder/helmet rim highlights
+        ctx.fillRect(px - 4, py - 14 + (phase & 1), 1, 3);
+        ctx.fillRect(px + 3, py - 13 - (phase & 1), 1, 3);
+        ctx.fillRect(px - 2, py - 16, 4, 1);
+
+        // 4 orbiting violet-gold electric arc sparks around torso center (py - 8)
+        const cy = py - 8;
+        for (let k = 0; k < 4; k++) {
+          const ang = t * (3.6 + k * 0.45) + k * 1.5708;
+          const rad = 6.2 + Math.sin(t * 7.5 + k * 2.1) * 1.6;
+          const ax = px + Math.cos(ang) * rad;
+          const ay = cy + Math.sin(ang) * (rad + 1.5);
+          ctx.fillStyle = (k & 1) === 0 ? '#ffe480' : '#d89eff';
+          ctx.fillRect(ax - 0.5, ay - 0.5, 1.5, 1.5);
+          // Micro arc tick
+          if (((phase + k) & 3) === 0) {
+            ctx.fillStyle = '#a4f8ff';
+            ctx.fillRect(ax + (k < 2 ? 1 : -1.5), ay - 1, 1, 1);
+          }
+        }
+      }
+    }
   }
 }

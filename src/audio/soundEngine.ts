@@ -529,6 +529,49 @@ export class SoundEngine {
     this.playNoiseBurst(680, 1.3, 0.12, 0.04, 0.38);
   }
 
+  /** Deep electromagnetic surge when Core Overcharge (45s) charges up */
+  public playCoreOvercharge(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    this.playTone(ctx, 'sine', 92.5, 185, 0.2, 0.04, 0.46, t);
+    this.playTone(ctx, 'triangle', 277.18, 554.37, 0.13, 0.05, 0.42, t + 0.06);
+    this.playTone(ctx, 'sine', 554.37, 830.61, 0.1, 0.04, 0.38, t + 0.12);
+    this.playNoiseBurst(1600, 2.2, 0.09, 0.03, 0.28);
+  }
+
+  /** Violet-gold electric discharge + ancient vault resonance when breaking a CoreSealDoor */
+  public playCoreSealBreak(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    this.playNoiseBurst(2200, 1.8, 0.16, 0.015, 0.24);
+    this.playTone(ctx, 'sine', 130.81, 261.63, 0.22, 0.03, 0.56, t);
+    this.playTone(ctx, 'triangle', 329.63, 493.88, 0.14, 0.04, 0.54, t + 0.04);
+    this.playTone(ctx, 'sine', 523.25, 783.99, 0.13, 0.04, 0.58, t + 0.1);
+  }
+
+  /** Plasma afterburner ignition sweep when Core Overcharge converts into 15s Space Overclock */
+  public playSpaceOverclock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    this.playTone(ctx, 'triangle', 164.81, 523.25, 0.16, 0.03, 0.48, t);
+    this.playTone(ctx, 'sine', 329.63, 659.25, 0.12, 0.05, 0.44, t + 0.06);
+    this.playNoiseBurst(1400, 1.1, 0.13, 0.03, 0.36);
+  }
+
+  /** Triumphant permanent upgrade fanfare arpeggio */
+  public playUpgradeUnlock(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t0 = ctx.currentTime;
+    const notes = [329.63, 440, 554.37, 659.25, 880];
+    notes.forEach((freq, i) => {
+      this.playTone(ctx, i % 2 === 0 ? 'triangle' : 'sine', freq, null, 0.17, 0.018, 0.62, t0 + i * 0.075);
+    });
+  }
+
   /** Stepped pentatonic chime as a PixelSensorRegion charges up (ratio 0..1) */
   public playSensorProgress(ratio: number, kind: 'sand' | 'water' | 'steam' | 'light' = 'sand'): void {
     const ctx = this.ensureContext();

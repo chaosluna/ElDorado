@@ -44,10 +44,15 @@ export interface AimProbeHit {
 
 export class SamplingGun {
   public static readonly MAX_RANGE = 48;
-  public readonly maxSand = 800;
+  public static readonly UPGRADED_MAX_RANGE = 60;
+  public static readonly BASE_MAX_SAND = 800;
+  public static readonly UPGRADED_MAX_SAND = 1200;
+  public maxSand = SamplingGun.BASE_MAX_SAND;
   public sandStored = 60;
   public isFiring = false;
   public activeFireMode: GunMode = 'vacuum';
+
+  private resonantNozzle = false;
 
   private grains: FlyingGrain[] = [];
   private flyingVacuumCount = 0;
@@ -70,6 +75,18 @@ export class SamplingGun {
 
   public get isBeamHittingAncient(): boolean {
     return this.beamHitAncient;
+  }
+
+  public get effectiveRange(): number {
+    return this.resonantNozzle ? SamplingGun.UPGRADED_MAX_RANGE : SamplingGun.MAX_RANGE;
+  }
+
+  public setResonantNozzle(enabled: boolean): void {
+    this.resonantNozzle = enabled;
+    this.maxSand = enabled ? SamplingGun.UPGRADED_MAX_SAND : SamplingGun.BASE_MAX_SAND;
+    if (this.sandStored > this.maxSand) {
+      this.sandStored = this.maxSand;
+    }
   }
 
   public reset(): void {
@@ -130,7 +147,7 @@ export class SamplingGun {
     const nozzleX = grid.wrapX(originX + dirX * 6);
     const nozzleY = originY + dirY * 6;
 
-    const maxRange = SamplingGun.MAX_RANGE;
+    const maxRange = this.effectiveRange;
     this.beamEndX = grid.wrapX(nozzleX + dirX * maxRange);
     this.beamEndY = nozzleY + dirY * maxRange;
 
@@ -157,7 +174,7 @@ export class SamplingGun {
           this.grains.splice(i, 1);
           continue;
         }
-        const speed = 155;
+        const speed = this.resonantNozzle ? 210 : 155;
         g.x = grid.wrapX(g.x + (dx / dist) * speed * dt);
         g.y += (dy / dist) * speed * dt;
       } else {
@@ -296,7 +313,7 @@ export class SamplingGun {
     events: GunFrameEvents
   ): void {
     let pulledCount = 0;
-    const maxPullPerFrame = 10;
+    const maxPullPerFrame = this.resonantNozzle ? 16 : 10;
 
     // Start from shoulder + 2px so point-blank thin ice walls / sand crusts are never skipped by nozzle overhang
     for (let dist = 2; dist <= maxRange; dist += 1.5) {
@@ -343,9 +360,9 @@ export class SamplingGun {
             continue;
           }
 
-          // 2. Melt THIN_ICE cleanly into WATER with sparkling thermal feedback
+          // 2. Melt THIN_ICE cleanly into WATER with sparkling thermal feedback (2x speed with Resonant Nozzle)
           if (isMeltable(mat)) {
-            const melted = grid.heatIce(cx, cy, 14);
+            const melted = grid.heatIce(cx, cy, this.resonantNozzle ? 28 : 14);
             if (melted) events.meltedIce += 1;
             if (melted || Math.random() < 0.08) {
               this.sparks.push({
@@ -450,8 +467,8 @@ export class SamplingGun {
     const spawnX = grid.wrapX(originX + dirX * spawnDist);
     const spawnY = originY + dirY * spawnDist;
 
-    this.sprayAccum += dt * 115;
-    const count = Math.min(4, Math.floor(this.sprayAccum));
+    this.sprayAccum += dt * (this.resonantNozzle ? 172.5 : 115);
+    const count = Math.min(this.resonantNozzle ? 6 : 4, Math.floor(this.sprayAccum));
     this.sprayAccum -= count;
 
     for (let i = 0; i < count; i++) {
@@ -478,7 +495,7 @@ export class SamplingGun {
       const cy = Math.floor(originY + dirY * dist);
       const mat = grid.get(cx, cy);
       if (isMeltable(mat)) {
-        if (grid.heatIce(cx, cy, 8)) events.meltedIce += 1;
+        if (grid.heatIce(cx, cy, this.resonantNozzle ? 16 : 8)) events.meltedIce += 1;
       } else if (isSolidForActor(mat)) {
         this.beamEndX = cx;
         this.beamEndY = cy;
@@ -492,7 +509,7 @@ export class SamplingGun {
     originX: number,
     originY: number,
     aimAngle: number,
-    maxRange = SamplingGun.MAX_RANGE
+    maxRange = this.effectiveRange
   ): AimProbeHit {
     const dirX = Math.cos(aimAngle);
     const dirY = Math.sin(aimAngle);
@@ -533,8 +550,12 @@ export class SamplingGun {
       ctx.strokeStyle = isVac
         ? this.beamHitAncient
           ? 'rgba(255, 214, 110, 0.55)'
-          : 'rgba(94, 236, 245, 0.5)'
-        : 'rgba(248, 196, 98, 0.45)';
+          : this.resonantNozzle
+            ? 'rgba(130, 252, 255, 0.68)'
+            : 'rgba(94, 236, 245, 0.5)'
+        : this.resonantNozzle
+          ? 'rgba(255, 214, 118, 0.6)'
+          : 'rgba(248, 196, 98, 0.45)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(start.sx, start.sy);
