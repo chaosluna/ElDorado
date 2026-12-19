@@ -1,6 +1,7 @@
 import { REGION_LABELS, ShipLog, ShipLogNodeState } from '../core/shipLog';
 import { ClueId, ResonanceCode, TIMELINE_WINDOWS, UPGRADE_LIST } from '../core/types';
 import { PlanetBody, SolarSystem } from '../space/solarSystem';
+import { mkEl } from './hud';
 
 const GRAPH_W = 720;
 const GRAPH_H = 582;
@@ -14,144 +15,117 @@ export interface LogOrreryContext {
   onScrubChange?: (sec: number | null) => void;
 }
 
-export class LogModal {
-  private readonly backdrop: HTMLDivElement;
-  private readonly body: HTMLDivElement;
-  private readonly log: ShipLog;
+export function createLogModal(
+  container: HTMLElement,
+  log: ShipLog,
+  onHardReset: () => void,
+  orreryCtx: LogOrreryContext
+) {
+  let openFlag = false;
+  let armedHardReset = false;
+  let selectedId: ClueId = 'campfire_wake';
+  let scrubSec: number | null = null;
+  let activeScrubDrag: ((clientX: number) => void) | null = null;
 
-  private openFlag = false;
-  private armedHardReset = false;
-  private selectedId: ClueId = 'campfire_wake';
-  private scrubSec: number | null = null;
-  private activeScrubDrag: ((clientX: number) => void) | null = null;
-  private onHardReset: () => void;
-  private readonly orreryCtx: LogOrreryContext;
+  const backdrop = mkEl('div', 'modal-backdrop');
+  const card = mkEl('div', 'modal-card wide graph-modal');
+  const header = mkEl('div', 'modal-header');
+  const title = mkEl('div', 'modal-title', '飞船网状推理日志（跨循环持久保存）');
+  const closeBtn = mkEl('button', 'modal-close', '✕');
+  closeBtn.addEventListener('click', () => close());
+  header.append(title, closeBtn);
 
-  constructor(
-    container: HTMLElement,
-    log: ShipLog,
-    onHardReset: () => void,
-    orreryCtx: LogOrreryContext
-  ) {
-    this.log = log;
-    this.onHardReset = onHardReset;
-    this.orreryCtx = orreryCtx;
+  const body = mkEl('div', 'modal-body');
 
-    this.backdrop = document.createElement('div');
-    this.backdrop.className = 'modal-backdrop';
+  card.append(header, body);
+  backdrop.append(card);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
 
-    const card = document.createElement('div');
-    card.className = 'modal-card wide graph-modal';
+  container.append(backdrop);
 
-    const header = document.createElement('div');
-    header.className = 'modal-header';
-    const title = document.createElement('div');
-    title.className = 'modal-title';
-    title.textContent = '飞船网状推理日志（跨循环持久保存）';
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'modal-close';
-    closeBtn.textContent = '✕';
-    closeBtn.addEventListener('click', () => this.close());
-    header.append(title, closeBtn);
+  window.addEventListener('mousemove', (e) => {
+    if (!activeScrubDrag) return;
+    if (!openFlag) {
+      activeScrubDrag = null;
+      return;
+    }
+    e.preventDefault();
+    activeScrubDrag(e.clientX);
+  });
+  window.addEventListener('mouseup', () => {
+    activeScrubDrag = null;
+  });
 
-    this.body = document.createElement('div');
-    this.body.className = 'modal-body';
-
-    card.append(header, this.body);
-    this.backdrop.append(card);
-    this.backdrop.addEventListener('click', (e) => {
-      if (e.target === this.backdrop) this.close();
-    });
-
-    container.append(this.backdrop);
-
-    window.addEventListener('mousemove', (e) => {
-      if (!this.activeScrubDrag) return;
-      if (!this.openFlag) {
-        this.activeScrubDrag = null;
-        return;
-      }
-      e.preventDefault();
-      this.activeScrubDrag(e.clientX);
-    });
-    window.addEventListener('mouseup', () => {
-      this.activeScrubDrag = null;
-    });
+  function toggle(): void {
+    if (openFlag) close();
+    else open();
   }
 
-  public get isOpen(): boolean {
-    return this.openFlag;
-  }
-
-  public toggle(): void {
-    if (this.openFlag) this.close();
-    else this.open();
-  }
-
-  public open(focusId?: ClueId): void {
-    this.openFlag = true;
-    this.armedHardReset = false;
+  function open(focusId?: ClueId): void {
+    openFlag = true;
+    armedHardReset = false;
     if (focusId) {
-      this.selectedId = focusId;
+      selectedId = focusId;
     }
-    this.log.markRead();
-    this.render();
-    this.backdrop.classList.add('visible');
+    log.markRead();
+    render();
+    backdrop.classList.add('visible');
   }
 
-  public close(): void {
-    if (!this.openFlag) return;
-    this.openFlag = false;
-    this.armedHardReset = false;
-    if (this.scrubSec !== null) {
-      this.scrubSec = null;
-      this.orreryCtx.onScrubChange?.(null);
+  function close(): void {
+    if (!openFlag) return;
+    openFlag = false;
+    armedHardReset = false;
+    if (scrubSec !== null) {
+      scrubSec = null;
+      orreryCtx.onScrubChange?.(null);
     }
-    this.backdrop.classList.remove('visible');
+    backdrop.classList.remove('visible');
   }
 
-  public clearScrub(): void {
-    if (this.scrubSec !== null) {
-      this.scrubSec = null;
-      if (this.openFlag) this.render();
+  function clearScrub(): void {
+    if (scrubSec !== null) {
+      scrubSec = null;
+      if (openFlag) render();
     }
   }
 
-  private render(): void {
-    const nodes = this.log.getNodes();
+  function render(): void {
+    const nodes = log.getNodes();
     const nodeMap = new Map<ClueId, ShipLogNodeState>();
     for (const n of nodes) nodeMap.set(n.id, n);
 
-    if (!nodeMap.has(this.selectedId)) {
-      this.selectedId = 'campfire_wake';
+    if (!nodeMap.has(selectedId)) {
+      selectedId = 'campfire_wake';
     }
 
-    this.body.innerHTML = '';
+    body.innerHTML = '';
 
     // 1. Top Stats + 3-Frequency Resonance Progress Bar
-    const codeStatus = !this.log.launchCodeKnown
+    const codeStatus = !log.launchCodeKnown
       ? '尚未查明'
-      : !this.log.hasLinkedStatue
+      : !log.hasLinkedStatue
         ? '已掌握（需激活雕像）'
-        : this.log.shipUnlocked || this.log.loopCount > 1
+        : log.shipUnlocked || log.loopCount > 1
           ? '已解锁（直接起飞）'
           : '已掌握（前往飞船解锁）';
 
     const stats = document.createElement('div');
     stats.className = 'log-stats';
     stats.innerHTML = `
-      <span class="log-stat-chip">推理节点：${this.log.getDiscoveredCount()} / ${this.log.getTotalCount()}</span>
-      <span class="log-stat-chip">永久强化：${this.log.upgradeCount} / ${UPGRADE_LIST.length}</span>
-      <span class="log-stat-chip">当前循环：#${this.log.loopCount}</span>
+      <span class="log-stat-chip">推理节点：${log.getDiscoveredCount()} / ${log.getTotalCount()}</span>
+      <span class="log-stat-chip">永久强化：${log.upgradeCount} / ${UPGRADE_LIST.length}</span>
+      <span class="log-stat-chip">当前循环：#${log.loopCount}</span>
       <span class="log-stat-chip">飞船权限：${codeStatus}</span>
     `;
-    this.body.append(stats);
+    body.append(stats);
 
     // 3-Segment Resonance Frequency Bar (▲-04 / ◆-19 / ✦-82)
     const freqBar = document.createElement('div');
     freqBar.className = 'freq-bar';
-    const freqs = this.log.getFrequencies();
+    const freqs = log.getFrequencies();
     for (const f of freqs) {
       const slot = document.createElement('button');
       slot.type = 'button';
@@ -162,25 +136,25 @@ export class LogModal {
       `;
       slot.addEventListener('click', () => {
         if (f.unlocked) {
-          this.orreryCtx.onPreviewFrequency(f.code, false);
+          orreryCtx.onPreviewFrequency(f.code, false);
         }
-        this.selectedId = f.clueId;
-        this.render();
+        selectedId = f.clueId;
+        render();
       });
       slot.addEventListener('mouseenter', () => {
         if (f.unlocked) {
-          this.orreryCtx.onPreviewFrequency(f.code, true);
+          orreryCtx.onPreviewFrequency(f.code, true);
         }
       });
       freqBar.append(slot);
     }
-    this.body.append(freqBar);
+    body.append(freqBar);
 
     // 1.25 Permanent Upgrades Badge Strip (cross-loop persisted in ShipLog v7)
     const upgradeBar = document.createElement('div');
     upgradeBar.className = 'upgrade-log-bar';
     for (const u of UPGRADE_LIST) {
-      const owned = this.log.hasUpgrade(u.id);
+      const owned = log.hasUpgrade(u.id);
       const slot = document.createElement('div');
       slot.className = `upgrade-log-slot ${u.cls}${owned ? ' unlocked' : ''}`;
       slot.innerHTML = owned
@@ -188,10 +162,10 @@ export class LogModal {
         : `<span class="upgrade-log-head">？ 未解锁强化装备</span><span class="upgrade-log-meta">携星核过载电荷破封背面秘库</span>`;
       upgradeBar.append(slot);
     }
-    this.body.append(upgradeBar);
+    body.append(upgradeBar);
 
     // 1.5 Holographic Orrery Time-Scrub Strip (click/drag timeline to preview orbits without extra buttons)
-    this.body.append(this.buildOrreryScrubSection());
+    body.append(buildOrreryScrubSection());
 
     // 2. Interactive Networked Graph Canvas (SVG edges + Region Clusters + Clickable Nodes)
     const graphWrap = document.createElement('div');
@@ -256,7 +230,7 @@ export class LogModal {
 
         const bothUnlocked = src.unlocked && dst.unlocked;
         const srcUnlockedRumor = src.unlocked && !dst.unlocked;
-        const isHighlighted = src.id === this.selectedId || dst.id === this.selectedId;
+        const isHighlighted = src.id === selectedId || dst.id === selectedId;
 
         const dx = dst.graphX - src.graphX;
         const dy = dst.graphY - src.graphY;
@@ -304,7 +278,7 @@ export class LogModal {
       else classes.push('locked');
       if (node.keyClue && node.unlocked) classes.push('key-node');
       if (node.frequencyCode && node.unlocked) classes.push('freq-node');
-      if (node.id === this.selectedId) classes.push('selected');
+      if (node.id === selectedId) classes.push('selected');
       btn.className = classes.join(' ');
       btn.dataset.clueId = node.id;
       btn.style.left = `${node.graphX}px`;
@@ -329,17 +303,17 @@ export class LogModal {
       }
 
       btn.addEventListener('click', () => {
-        this.selectedId = node.id;
-        this.render();
+        selectedId = node.id;
+        render();
       });
       canvas.append(btn);
     }
 
     graphWrap.append(canvas);
-    this.body.append(graphWrap);
+    body.append(graphWrap);
 
     // 3. Selected Node Detail Inspector Card
-    const selected = nodeMap.get(this.selectedId)!;
+    const selected = nodeMap.get(selectedId)!;
     const detail = document.createElement('div');
     detail.className = `log-detail-card${selected.unlocked ? '' : ' locked'}`;
 
@@ -399,15 +373,15 @@ export class LogModal {
           ? `→ ${target.shortTitle}`
           : `✦ 待探索：${target.lockedTitle}`;
         chip.addEventListener('click', () => {
-          this.selectedId = tid;
-          this.render();
+          selectedId = tid;
+          render();
         });
         linkRow.append(chip);
       }
       detail.append(linkRow);
     }
 
-    this.body.append(detail);
+    body.append(detail);
 
     // 4. Footer with hard reset button
     const footer = document.createElement('div');
@@ -418,28 +392,28 @@ export class LogModal {
     const resetAllBtn = document.createElement('button');
     resetAllBtn.type = 'button';
     resetAllBtn.className = 'danger-btn';
-    resetAllBtn.textContent = this.armedHardReset ? '再次点击确认清空存档' : '清空存档并重玩';
+    resetAllBtn.textContent = armedHardReset ? '再次点击确认清空存档' : '清空存档并重玩';
     resetAllBtn.addEventListener('click', () => {
-      if (!this.armedHardReset) {
-        this.armedHardReset = true;
+      if (!armedHardReset) {
+        armedHardReset = true;
         resetAllBtn.textContent = '再次点击确认清空存档';
         return;
       }
-      this.close();
-      this.onHardReset();
+      close();
+      onHardReset();
     });
 
     footer.append(note, resetAllBtn);
-    this.body.append(footer);
+    body.append(footer);
   }
 
-  private buildOrreryScrubSection(): HTMLDivElement {
+  function buildOrreryScrubSection(): HTMLDivElement {
     const wrap = document.createElement('div');
     wrap.className = 'log-orrery-wrap';
 
-    const tlKnowledge = this.log.getTimelineKnowledge();
-    const orreryKnowledge = this.log.getOrreryKnowledge();
-    const liveElapsed = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, this.orreryCtx.getLiveElapsed()));
+    const tlKnowledge = log.getTimelineKnowledge();
+    const orreryKnowledge = log.getOrreryKnowledge();
+    const liveElapsed = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, orreryCtx.getLiveElapsed()));
     const pct = (sec: number) => `${((sec / TIMELINE_WINDOWS.durationSec) * 100).toFixed(2)}%`;
 
     const head = document.createElement('div');
@@ -451,7 +425,7 @@ export class LogModal {
     scrubDisplay.className = 'log-orrery-reset';
 
     const tl = document.createElement('div');
-    tl.className = `hud-timeline log-orrery-timeline visible scrubbable${tlKnowledge.hourglass ? ' has-hourglass' : ''}${tlKnowledge.comet ? ' has-comet' : ''}${tlKnowledge.hollow ? ' has-hollow' : ''}${tlKnowledge.debris ? ' has-debris' : ''}${this.scrubSec !== null ? ' scrubbing' : ''}`;
+    tl.className = `hud-timeline log-orrery-timeline visible scrubbable${tlKnowledge.hourglass ? ' has-hourglass' : ''}${tlKnowledge.comet ? ' has-comet' : ''}${tlKnowledge.hollow ? ' has-hollow' : ''}${tlKnowledge.debris ? ' has-debris' : ''}${scrubSec !== null ? ' scrubbing' : ''}`;
     tl.setAttribute('aria-label', '星象时间推演滑块');
 
     const startSpan = document.createElement('span');
@@ -509,7 +483,7 @@ export class LogModal {
     previewBox.append(canvas, summaryEl);
 
     const syncPreview = () => {
-      if (this.scrubSec === null) {
+      if (scrubSec === null) {
         tl.classList.remove('scrubbing');
         delete tl.dataset.scrubSec;
         label.textContent = '星象推演时间轴（点击或滑动预测 0:00–3:30 轨道与已知时间窗）';
@@ -517,7 +491,7 @@ export class LogModal {
         previewBox.classList.remove('visible');
         return;
       }
-      const s = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, Math.round(this.scrubSec)));
+      const s = Math.max(0, Math.min(TIMELINE_WINDOWS.durationSec, Math.round(scrubSec)));
       const mm = Math.floor(s / 60);
       const ss = String(s % 60).padStart(2, '0');
       tl.classList.add('scrubbing');
@@ -528,10 +502,10 @@ export class LogModal {
       scrubDisplay.classList.add('visible');
       previewBox.classList.add('visible');
 
-      const beaconPid = this.orreryCtx.getBeaconPlanetId();
+      const beaconPid = orreryCtx.getBeaconPlanetId();
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        this.orreryCtx.solar.renderMiniOrrery(ctx, canvas.width, canvas.height, liveElapsed, {
+        orreryCtx.solar.renderMiniOrrery(ctx, canvas.width, canvas.height, liveElapsed, {
           scrubSec: s,
           knowledge: orreryKnowledge,
           beaconPlanetId: beaconPid,
@@ -539,9 +513,9 @@ export class LogModal {
       }
 
       const notes: string[] = [];
-      for (const p of this.orreryCtx.solar.planets) {
+      for (const p of orreryCtx.solar.planets) {
         if (!orreryKnowledge[p.id]) continue;
-        const fc = this.orreryCtx.solar.getMacroForecast(p.id, s);
+        const fc = orreryCtx.solar.getMacroForecast(p.id, s);
         const bNote = beaconPid === p.id ? ` (${fc.beaconExpected})` : '';
         notes.push(`${p.shortName}：${fc.label}${bNote}`);
       }
@@ -550,8 +524,8 @@ export class LogModal {
 
     scrubDisplay.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.scrubSec = null;
-      this.orreryCtx.onScrubChange?.(null);
+      scrubSec = null;
+      orreryCtx.onScrubChange?.(null);
       syncPreview();
     });
 
@@ -559,8 +533,8 @@ export class LogModal {
       const r = track.getBoundingClientRect();
       if (r.width <= 1) return;
       const ratio = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
-      this.scrubSec = Math.round(ratio * TIMELINE_WINDOWS.durationSec);
-      this.orreryCtx.onScrubChange?.(this.scrubSec);
+      scrubSec = Math.round(ratio * TIMELINE_WINDOWS.durationSec);
+      orreryCtx.onScrubChange?.(scrubSec);
       syncPreview();
     };
 
@@ -570,7 +544,7 @@ export class LogModal {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
-      this.activeScrubDrag = scrubFromClientX;
+      activeScrubDrag = scrubFromClientX;
       scrubFromClientX(e.clientX);
     });
 
@@ -620,4 +594,13 @@ export class LogModal {
     syncPreview();
     return wrap;
   }
+
+  return {
+    get isOpen() { return openFlag; },
+    toggle,
+    open,
+    close,
+    clearScrub,
+  };
 }
+export type LogModal = ReturnType<typeof createLogModal>;

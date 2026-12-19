@@ -267,7 +267,7 @@ describe('v0.7 [3] Core Overcharge, Space Overclock & CoreSealDoor state machine
       // Verify main.ts automatically re-opens hollow_core_seal_door on landing when flag is set
       assert.match(
         mainSrc,
-        /if\s*\(this\.log\.hollowBackLauncherUnlocked\)\s*\{\s*this\.planet\.openDoorById\('hollow_core_seal_door'\)/
+        /if\s*\((?:this\.)?log\.hollowBackLauncherUnlocked\)\s*\{\s*(?:this\.)?planet\.openDoorById\('hollow_core_seal_door'\)/
       );
     } finally {
       mock.restore();

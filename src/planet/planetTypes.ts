@@ -128,6 +128,51 @@ export interface PixelSensorRegion {
   holdTimer?: number;
 }
 
+export const mkSensor = (
+  id: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  targetMaterials: Material[],
+  threshold: number,
+  releaseThreshold: number,
+  label: string,
+  conduitPts: ReadonlyArray<readonly [number, number]>,
+  gaugeX?: number,
+  gaugeY?: number,
+  opts?: Partial<
+    Pick<
+      PixelSensorRegion,
+      | 'sensorKind'
+      | 'holdSeconds'
+      | 'chargeSeconds'
+      | 'dischargeSeconds'
+      | 'latch'
+      | 'holdTimer'
+    >
+  >
+): PixelSensorRegion => ({
+  id,
+  x,
+  y,
+  w,
+  h,
+  targetMaterials,
+  threshold,
+  releaseThreshold,
+  latch: true,
+  label,
+  conduitPoints: conduitPts.map(([px, py]) => ({ x: px, y: py })),
+  gaugeX,
+  gaugeY,
+  count: 0,
+  ratio: 0,
+  active: false,
+  lastStepBucket: 0,
+  ...opts,
+});
+
 export interface GridDoor {
   id: string;
   x: number;

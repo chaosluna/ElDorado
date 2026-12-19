@@ -22,6 +22,40 @@ export function fillGridRect(
   }
 }
 
+/**
+ * Zero-GC pixel-art command runner: string sets fillStyle, 4 numbers draw fillRect(x+dx, y+dy, w, h).
+ */
+export function drawRects(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  cmds: ReadonlyArray<string | number>
+): void {
+  for (let i = 0; i < cmds.length; ) {
+    const c = cmds[i];
+    if (typeof c === 'string') {
+      ctx.fillStyle = c;
+      i++;
+    } else {
+      ctx.fillRect(x + c, y + (cmds[i + 1] as number), cmds[i + 2] as number, cmds[i + 3] as number);
+      i += 4;
+    }
+  }
+}
+
+export function drawRectsAt(
+  ctx: CanvasRenderingContext2D,
+  w2s: WorldToScreenFn,
+  wx: number,
+  wy: number,
+  cmds: ReadonlyArray<string | number>
+): boolean {
+  const p = w2s(wx, wy);
+  if (!p.visible) return false;
+  drawRects(ctx, Math.round(p.sx), Math.round(p.sy), cmds);
+  return true;
+}
+
 export function lerpZone(
   x: number,
   start: number,
@@ -37,11 +71,16 @@ export function lerpZone(
   return original * (1 - s) + target * s;
 }
 
+const HOLLOW_UNLIT_CMDS = ['#202436', -5, -15, 10, 15, '#282d42', -4, -17, 8, 2];
+const HOLLOW_RIM_CMDS = [-4, -18, 8, 1, -5, -17, 1, 2, 4, -17, 1, 2, -6, -15, 1, 15, 5, -15, 1, 15];
+const HOLLOW_RUNE_CMDS = [-1, -13, 3, 1, -2, -12, 1, 3, 2, -12, 1, 3, -1, -9, 3, 1, '#9cf8ff', 0, -11, 1, 1, '#70e2ff', -2, -6, 5, 1, '#c49bff', -1, -4, 3, 1];
+
 export function drawHollowStele(
   ctx: CanvasRenderingContext2D,
-  sx: number,
-  sy: number,
+  w2s: WorldToScreenFn,
   animTick: number,
+  wx: number,
+  wy: number,
   revealed: boolean,
   c0: string,
   c1: string,
@@ -49,42 +88,23 @@ export function drawHollowStele(
   cap: string,
   hi: string
 ): void {
+  const p = w2s(wx, wy);
+  if (!p.visible) return;
+  const sx = Math.round(p.sx);
+  const sy = Math.round(p.sy);
   if (!revealed) {
-    // Camouflaged unlit rock slab blending into dark cavern wall (no glow, no runes)
-    ctx.fillStyle = '#202436';
-    ctx.fillRect(sx - 5, sy - 15, 10, 15);
-    ctx.fillStyle = '#282d42';
-    ctx.fillRect(sx - 4, sy - 17, 8, 2);
+    drawRects(ctx, sx, sy, HOLLOW_UNLIT_CMDS);
     return;
   }
-
-  // Phosphorescent reveal under strong Scout Beacon or direct skylight
   drawRadialGlow(ctx, sx, sy - 8, 1, 16 + Math.sin(animTick * 0.11) * 2.5, c0, c1);
-  // Crisp 1px phosphorescent purple/cyan outline framing the stele
-  const rimColor = (animTick & 24) < 12 ? '#c49bff' : '#7ef4ff';
-  ctx.fillStyle = rimColor;
-  ctx.fillRect(sx - 4, sy - 18, 8, 1);
-  ctx.fillRect(sx - 5, sy - 17, 1, 2);
-  ctx.fillRect(sx + 4, sy - 17, 1, 2);
-  ctx.fillRect(sx - 6, sy - 15, 1, 15);
-  ctx.fillRect(sx + 5, sy - 15, 1, 15);
-
+  ctx.fillStyle = (animTick & 24) < 12 ? '#c49bff' : '#7ef4ff';
+  drawRects(ctx, sx, sy, HOLLOW_RIM_CMDS);
   ctx.fillStyle = body;
   ctx.fillRect(sx - 5, sy - 15, 10, 15);
   ctx.fillStyle = cap;
   ctx.fillRect(sx - 4, sy - 17, 8, 2);
-  // Glowing ancient Hollow ring rune + cyan inner shimmer
   ctx.fillStyle = (animTick & 15) < 8 ? hi : '#b88cff';
-  ctx.fillRect(sx - 1, sy - 13, 3, 1);
-  ctx.fillRect(sx - 2, sy - 12, 1, 3);
-  ctx.fillRect(sx + 2, sy - 12, 1, 3);
-  ctx.fillRect(sx - 1, sy - 9, 3, 1);
-  ctx.fillStyle = '#9cf8ff';
-  ctx.fillRect(sx, sy - 11, 1, 1);
-  ctx.fillStyle = '#70e2ff';
-  ctx.fillRect(sx - 2, sy - 6, 5, 1);
-  ctx.fillStyle = '#c49bff';
-  ctx.fillRect(sx - 1, sy - 4, 3, 1);
+  drawRects(ctx, sx, sy, HOLLOW_RUNE_CMDS);
 }
 
 export function drawRadialGlow(
@@ -105,22 +125,26 @@ export function drawRadialGlow(
 
 export function drawRelicPedestal(
   ctx: CanvasRenderingContext2D,
-  sx: number,
-  sy: number,
+  w2s: WorldToScreenFn,
   animTick: number,
+  wx: number,
+  wy: number,
   taken: boolean,
   hi: string,
   mid: string,
   glow0: string,
   glow1: string
 ): void {
+  const p = w2s(wx, wy);
+  if (!p.visible) return;
+  const sx = Math.round(p.sx);
+  const sy = Math.round(p.sy);
   ctx.fillStyle = '#48506a';
   ctx.fillRect(sx - 5, sy - 6, 10, 6);
   ctx.fillStyle = '#6c7799';
   ctx.fillRect(sx - 6, sy - 7, 12, 2);
   if (taken) return;
-  const bob = Math.round(Math.sin(animTick * 0.12) * 1.4);
-  const cy = sy - 13 + bob;
+  const cy = sy - 13 + Math.round(Math.sin(animTick * 0.12) * 1.4);
   drawRadialGlow(ctx, sx, cy, 1, 14 + Math.sin(animTick * 0.14) * 2, glow0, glow1);
   ctx.fillStyle = mid;
   ctx.fillRect(sx - 2, cy - 2, 5, 5);
@@ -139,13 +163,17 @@ const UPGRADE_PALETTES: Record<UpgradeId, readonly [string, string, string, stri
 
 export function drawUpgradePedestal(
   ctx: CanvasRenderingContext2D,
-  sx: number,
-  sy: number,
+  w2s: WorldToScreenFn,
   animTick: number,
+  wx: number,
+  wy: number,
   collected: boolean,
   id: UpgradeId
 ): void {
-  // Ancient violet-gold vault plinth
+  const p = w2s(wx, wy);
+  if (!p.visible) return;
+  const sx = Math.round(p.sx);
+  const sy = Math.round(p.sy);
   ctx.fillStyle = '#3c3456';
   ctx.fillRect(sx - 6, sy - 5, 12, 5);
   ctx.fillStyle = '#6c5a94';
@@ -155,8 +183,7 @@ export function drawUpgradePedestal(
   if (collected) return;
 
   const [hi, mid, glow0, glow1] = UPGRADE_PALETTES[id];
-  const bob = Math.round(Math.sin(animTick * 0.13) * 1.4);
-  const cy = sy - 13 + bob;
+  const cy = sy - 13 + Math.round(Math.sin(animTick * 0.13) * 1.4);
   drawRadialGlow(ctx, sx, cy, 1, 15 + Math.sin(animTick * 0.14) * 2, glow0, glow1);
   ctx.fillStyle = mid;
   ctx.fillRect(sx - 3, cy - 3, 7, 7);
@@ -166,6 +193,157 @@ export function drawUpgradePedestal(
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(sx, cy, 1, 1);
 }
+
+const FREQ_GLYPHS: Record<'tri' | 'dia' | 'star' | 'ring', readonly number[]> = {
+  tri: [0, -13, 1, 1, -1, -12, 3, 1, -2, -11, 5, 1],
+  dia: [0, -15, 1, 1, -1, -14, 3, 1, -2, -13, 5, 1, -1, -12, 3, 1, 0, -11, 1, 1],
+  star: [0, -16, 1, 5, -2, -14, 5, 1],
+  ring: [-1, -16, 3, 1, -2, -15, 1, 3, 2, -15, 1, 3, -1, -12, 3, 1],
+};
+
+export function drawFreqStele(
+  ctx: CanvasRenderingContext2D,
+  w2s: WorldToScreenFn,
+  animTick: number,
+  wx: number,
+  wy: number,
+  glow0: string,
+  glow1: string,
+  body: string,
+  cap: string,
+  hi: string,
+  lo: string,
+  acc: string,
+  glyph: 'tri' | 'dia' | 'star' | 'ring'
+): void {
+  const p = w2s(wx, wy);
+  if (!p.visible) return;
+  const fx = Math.round(p.sx);
+  const fy = Math.round(p.sy);
+  const isTri = glyph === 'tri';
+  const h = isTri ? 16 : 17;
+  drawRadialGlow(ctx, fx, fy - 9, 1, (isTri ? 16 : 18) + Math.sin(animTick * 0.12) * (isTri ? 2.5 : 3), glow0, glow1);
+  ctx.fillStyle = body;
+  ctx.fillRect(fx - 5, fy - h, 10, h);
+  ctx.fillStyle = cap;
+  ctx.fillRect(fx - 4, fy - h - 2, 8, 2);
+  ctx.fillStyle = (animTick & 15) < 8 ? hi : lo;
+  drawRects(ctx, fx, fy, FREQ_GLYPHS[glyph]);
+  ctx.fillStyle = acc;
+  const ay = glyph === 'star' || glyph === 'ring' ? -8 : -7;
+  ctx.fillRect(fx - 2, fy + ay, 5, 1);
+  ctx.fillRect(fx - 1, fy + ay + 2, 3, 1);
+}
+
+export function drawMiniStele(
+  ctx: CanvasRenderingContext2D,
+  worldToScreen: WorldToScreenFn,
+  animTick: number,
+  wx: number,
+  wy: number,
+  body: string,
+  cap: string | null,
+  runeA: string,
+  runeB = runeA,
+  glow0?: string,
+  glow1?: string,
+  h = 14
+): void {
+  const p = worldToScreen(wx, wy);
+  if (!p.visible) return;
+  const sx = Math.round(p.sx);
+  const sy = Math.round(p.sy);
+  if (glow0 && glow1) drawRadialGlow(ctx, sx, sy - 9, 1, 14, glow0, glow1);
+  ctx.fillStyle = body;
+  ctx.fillRect(sx - 4, sy - h, 8, h);
+  if (cap) {
+    ctx.fillStyle = cap;
+    ctx.fillRect(sx - 3, sy - h - 2, 6, 2);
+  }
+  ctx.fillStyle = runeA === runeB || (animTick & 15) < 8 ? runeA : runeB;
+  const y0 = sy - h + 3;
+  ctx.fillRect(sx - 2, y0, 4, 1);
+  ctx.fillRect(sx - 1, y0 + (h === 13 ? 2 : 3), 3, 1);
+  ctx.fillRect(sx - 2, y0 + (h === 13 ? 4 : 6), 4, 1);
+}
+
+export function drawCoreStele(
+  ctx: CanvasRenderingContext2D,
+  worldToScreen: WorldToScreenFn,
+  animTick: number,
+  wx: number,
+  wy: number,
+  glow0: string,
+  glow1: string,
+  body: string,
+  cap: string,
+  runeA: string,
+  runeB: string,
+  accent: string,
+  glyph: 'ring' | 'ringHigh' | 'star'
+): void {
+  const p = worldToScreen(wx, wy);
+  if (!p.visible) return;
+  const cx = Math.round(p.sx);
+  const cy = Math.round(p.sy);
+  drawRadialGlow(ctx, cx, cy - 10, 1, 16 + Math.sin(animTick * 0.1) * 2, glow0, glow1);
+  ctx.fillStyle = body;
+  ctx.fillRect(cx - 5, cy - 16, 10, 16);
+  ctx.fillStyle = cap;
+  ctx.fillRect(cx - 4, cy - 18, 8, 2);
+  ctx.fillStyle = (animTick & 15) < 8 ? runeA : runeB;
+  if (glyph === 'star') {
+    ctx.fillRect(cx, cy - 14, 1, 5);
+    ctx.fillRect(cx - 2, cy - 12, 5, 1);
+    ctx.fillStyle = accent;
+    ctx.fillRect(cx - 2, cy - 7, 5, 1);
+    ctx.fillRect(cx - 1, cy - 5, 3, 1);
+  } else {
+    const dy = glyph === 'ringHigh' ? 1 : 0;
+    ctx.fillRect(cx - 2, cy - 13 - dy, 5, 1);
+    ctx.fillRect(cx - 2, cy - 9 - dy, 5, 1);
+    ctx.fillRect(cx - 2, cy - 12 - dy, 1, 3);
+    ctx.fillRect(cx + 2, cy - 12 - dy, 1, 3);
+    ctx.fillStyle = accent;
+    ctx.fillRect(cx, cy - 11 - dy, 1, 1);
+    ctx.fillRect(cx - 2, cy - 6 - dy, 5, 1);
+    ctx.fillRect(cx - 1, cy - 4 - dy, 3, 1);
+  }
+}
+
+export function drawUpdraftRibbons(
+  ctx: CanvasRenderingContext2D,
+  worldToScreen: WorldToScreenFn,
+  animTick: number,
+  wx: number,
+  midY: number,
+  yBot: number,
+  yTop: number,
+  color: string,
+  spd = 1.45,
+  step = 44,
+  dx = 6,
+  len = 7,
+  yOff = 5
+): void {
+  const mid = worldToScreen(wx, midY);
+  if (mid.sx < -32 || mid.sx > ctx.canvas.width + 32) return;
+  const sx = Math.round(mid.sx);
+  const phase = (animTick * spd) % step;
+  ctx.fillStyle = color;
+  for (let wy = yBot; wy >= yTop; wy -= step) {
+    const p = worldToScreen(wx, wy - phase);
+    if (!p.visible) continue;
+    const py = Math.round(p.sy);
+    ctx.fillRect(sx - dx, py, 1, len);
+    ctx.fillRect(sx + dx - 1, py + yOff, 1, len);
+  }
+}
+
+const GAUGE_PAL_LIGHT = ['#fff7cc', '#ffd35c', '#ffe48a', '#e6a63e', '#4a3d52'];
+const GAUGE_PAL_WATER = ['#8ef2ff', '#3ac6ff', '#62dcff', '#2c9ee8', '#3b4a69'];
+const GAUGE_PAL_STEAM = ['#ffffff', '#cbe4f8', '#e0f2ff', '#a4c4de', '#3b4a69'];
+const GAUGE_PAL_SAND = ['#8cfcff', '#4be3e8', '#ffd86b', '#5ee6e6', '#3b4a69'];
 
 export function getSensorKind(sensor: PixelSensorRegion): SensorMediumKind {
   if (sensor.sensorKind === 'light') return 'light';
@@ -634,46 +812,11 @@ export function renderMechanisms(
       ctx.fillRect(gx - 1, gy - 16, 4, 16);
 
       const litBars = s.active ? 5 : Math.min(4, Math.floor(s.ratio * 5));
+      const pal = isLight ? GAUGE_PAL_LIGHT : isWater ? GAUGE_PAL_WATER : isSteam ? GAUGE_PAL_STEAM : GAUGE_PAL_SAND;
+      const blink = (animTick & 15) < 8;
       for (let b = 0; b < 5; b++) {
-        const by = gy - 3 - b * 3;
-        if (b < litBars) {
-          if (isLight) {
-            ctx.fillStyle = s.active
-              ? (animTick & 15) < 8
-                ? '#fff7cc'
-                : '#ffd35c'
-              : b >= 3
-                ? '#ffe48a'
-                : '#e6a63e';
-          } else if (isWater) {
-            ctx.fillStyle = s.active
-              ? (animTick & 15) < 8
-                ? '#8ef2ff'
-                : '#3ac6ff'
-              : b >= 3
-                ? '#62dcff'
-                : '#2c9ee8';
-          } else if (isSteam) {
-            ctx.fillStyle = s.active
-              ? (animTick & 15) < 8
-                ? '#ffffff'
-                : '#cbe4f8'
-              : b >= 3
-                ? '#e0f2ff'
-                : '#a4c4de';
-          } else {
-            ctx.fillStyle = s.active
-              ? (animTick & 15) < 8
-                ? '#8cfcff'
-                : '#4be3e8'
-              : b >= 3
-                ? '#ffd86b'
-                : '#5ee6e6';
-          }
-        } else {
-          ctx.fillStyle = isLight ? '#4a3d52' : '#3b4a69';
-        }
-        ctx.fillRect(gx, by, 2, 2);
+        ctx.fillStyle = b < litBars ? (s.active ? (blink ? pal[0] : pal[1]) : b >= 3 ? pal[2] : pal[3]) : pal[4];
+        ctx.fillRect(gx, gy - 3 - b * 3, 2, 2);
       }
     }
   }

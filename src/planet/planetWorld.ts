@@ -6,11 +6,12 @@ import {
 } from '../core/types';
 import { ScoutBeaconState } from '../entities/scoutBeacon';
 import { CellularGrid, GridStepViewport, StarDot } from './cellularGrid';
-import { DynamicLightContext, PlanetLightingSystem, SkyAtmosphereState } from './lighting';
+import { createPlanetLightingSystem, DynamicLightContext, PlanetLightingSystem, SkyAtmosphereState } from './lighting';
 import { Material } from './materials';
 import {
   applyDoorToGrid,
   drawRadialGlow,
+  drawRects,
   evaluateMechanisms,
   getSensorKind,
   MechanismEvents,
@@ -65,6 +66,13 @@ export interface MicroTelemetrySample {
   tone: TelemetryTone;
 }
 
+export interface OverchargeGuideTarget {
+  active: boolean;
+  x: number;
+  y: number;
+  kind: 0 | 1 | 2;
+}
+
 const KEY_MATERIAL_TELEMETRY: Partial<Record<Material, MicroTelemetrySample>> = {
   [Material.SAND]: { text: '金沙 · 可吸取 / 喷射筑堤', tone: 'sand' },
   [Material.WATER]: { text: '液态水 · 遇熔岩凝桥生蒸汽 / 蓄水触发水感皿', tone: 'water' },
@@ -76,6 +84,17 @@ const KEY_MATERIAL_TELEMETRY: Partial<Record<Material, MicroTelemetrySample>> = 
   [Material.ANCIENT_GATE]: { text: '古代光门 · 需机关或雕像解封', tone: 'gate' },
   [Material.CRUMBLING_STONE]: { text: '脆蚀古岩 · 熔岩滴蚀崩碎，喷沙或凝玄武岩可护桥', tone: 'lava' },
 };
+
+const PARKED_SHIP_CMDS = [
+  '#687990', -12, -6, 3, 6, 9, -6, 3, 6, -14, -1, 6, 1, 8, -1, 6, 1,
+  '#3a4658', -5, -5, 10, 4,
+  '#9aa8ba', -10, -20, 20, 15,
+  '#b46f3c', -9, -15, 18, 6,
+  '#ced9e8', -7, -25, 14, 5, -4, -29, 8, 4, -1, -33, 2, 4,
+  '#244768', -5, -22, 10, 6,
+  '#6ef2ff', -4, -21, 5, 3,
+];
+const OXYGEN_VENT_CMDS = ['#475976', -4, -3, 8, 3, '#36d6cc', -3, -6, 2, 4, 1, -5, 2, 3, '#9cfcff', -1, -8, 2, 5];
 
 export class PlanetWorld {
   public readonly manager: PlanetManager;
@@ -95,6 +114,7 @@ export class PlanetWorld {
   private readonly lighting: PlanetLightingSystem;
   private readonly renderState: PlanetRenderState;
   private readonly stepViewport: GridStepViewport = { camX: 0, camY: 0, viewW: VIEW_W, viewH: VIEW_H };
+  private readonly guideTargetOut: OverchargeGuideTarget = { active: false, x: 0, y: 0, kind: 0 };
   private offW = OFF_W;
   private offH = OFF_H;
   private imageData: ImageData;
@@ -112,7 +132,7 @@ export class PlanetWorld {
     this.offCtx = ctx;
     this.imageData = ctx.createImageData(OFF_W, OFF_H);
     this.buf32 = new Uint32Array(this.imageData.data.buffer);
-    this.lighting = new PlanetLightingSystem(OFF_W, OFF_H, this.grid.width);
+    this.lighting = createPlanetLightingSystem(OFF_W, OFF_H, this.grid.width);
     this.renderState = {
       loopProgress: 0,
       loopElapsed: 0,
@@ -226,6 +246,76 @@ export class PlanetWorld {
     const g0 = this.def.gravityScale;
     const depthT = this.getDepthRatio(y);
     return depthT <= 0 ? g0 : g0 * (1 - 0.82 * depthT);
+  }
+
+  /**
+   * Zero-allocation L1-L5 strata depth layer derived directly from PlanetRenderTheme.deepStrata.
+   */
+  public getDepthLayer(y: number): 1 | 2 | 3 | 4 | 5 {
+    const def = this.def;
+    const strata = def.theme.deepStrata;
+    if (strata) {
+      if (y >= strata.l5Y) return 5;
+      if (y >= strata.l4Y) return 4;
+      if (y >= strata.l3Y) return 3;
+    }
+    const l2Y = def.id === 'homeworld' ? 163 : def.theme.horizonY + 3;
+    return y >= l2Y ? 2 : 1;
+  }
+
+  /**
+   * Zero-allocation target resolver for Core Overcharge micro-guidance:
+   * Priority 1: unsealed CoreSealDoor on current planet (hidden <= 26px).
+   * Priority 2: top exit of backside antipodal rising shaft (hidden <= 28px or once back near surface).
+   */
+  public resolveOverchargeGuideTarget(astroX: number, astroY: number): OverchargeGuideTarget {
+    const out = this.guideTargetOut;
+    out.active = false;
+    out.kind = 0;
+
+    const meta = this.meta;
+    const grid = this.grid;
+    const doors = meta.doors;
+    for (let i = 0; i < doors.length; i++) {
+      const d = doors[i];
+      if (d.requiresCoreOvercharge && !d.open) {
+        const tx = d.x + d.w * 0.5;
+        const ty = d.y + d.h * 0.5;
+        const dx = grid.shortestDeltaX(astroX, tx);
+        const dy = ty - (astroY - 8);
+        if (dx * dx + dy * dy > 26 * 26) {
+          out.active = true;
+          out.x = tx;
+          out.y = ty;
+          out.kind = 1;
+        }
+        return out;
+      }
+    }
+
+    const zones = meta.antigravityZones;
+    if (!zones || zones.length === 0) return out;
+    const halfW = grid.width * 0.5;
+    let topZone: AntigravityZone | null = null;
+    for (let i = 0; i < zones.length; i++) {
+      const z = zones[i];
+      if (z.x >= halfW && (!topZone || z.y < topZone.y)) {
+        topZone = z;
+      }
+    }
+    if (!topZone) return out;
+    const tx = topZone.x + topZone.w * 0.5;
+    const ty = topZone.y;
+    if (astroY <= ty + 14) return out;
+    const dx = grid.shortestDeltaX(astroX, tx);
+    const dy = ty - (astroY - 8);
+    if (dx * dx + dy * dy > 28 * 28) {
+      out.active = true;
+      out.x = tx;
+      out.y = ty;
+      out.kind = 2;
+    }
+    return out;
   }
 
   /**
@@ -626,6 +716,90 @@ export class PlanetWorld {
     this.lighting.compositeToViewport(ctx, offsetX, offsetY, scale, fracX, fracY);
   }
 
+  /**
+   * Renders Core Overcharge viewport edge cues (15..5s / 5..0s) and toroidal direction micro-guidance
+   * strictly above the lighting layer with zero per-frame heap allocations.
+   */
+  public renderOverchargeOverlay(
+    ctx: CanvasRenderingContext2D,
+    offsetX: number,
+    offsetY: number,
+    scale: number,
+    astroX: number,
+    astroY: number,
+    remSec: number
+  ): void {
+    if (remSec <= 0) return;
+
+    const vw = this.viewW;
+    const vh = this.viewH;
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.scale(scale, scale);
+
+    if (remSec <= 5) {
+      ctx.fillStyle = (((remSec * 14) | 0) & 1) === 0 ? 'rgba(255, 118, 86, 0.82)' : 'rgba(255, 224, 118, 0.68)';
+      for (let i = 0; i < 4; i++) {
+        const rx = i & 1 ? vw - 12 : 2;
+        const ry = i & 2 ? vh - 4 : 2;
+        ctx.fillRect(rx, ry, 10, 2);
+        ctx.fillRect(i & 1 ? vw - 4 : 2, i & 2 ? vh - 12 : 4, 2, 8);
+      }
+    } else if (remSec <= 15) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.animTick * 0.24);
+      const barW = Math.round(vw * (0.28 + pulse * 0.16));
+      const bx = Math.round((vw - barW) * 0.5);
+      ctx.fillStyle = pulse > 0.5 ? 'rgba(255, 214, 102, 0.56)' : 'rgba(164, 244, 255, 0.44)';
+      ctx.fillRect(bx, 1, barW, 2);
+      ctx.fillRect(bx, vh - 3, barW, 2);
+    }
+
+    const target = this.resolveOverchargeGuideTarget(astroX, astroY);
+    if (target.active) {
+      const grid = this.grid;
+      const dx = grid.shortestDeltaX(astroX, target.x);
+      const dy = target.y - (astroY - 8);
+      const dist = Math.hypot(dx, dy);
+      if (dist > 0.5) {
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const px = -uy;
+        const py = ux;
+        const sx = vw * 0.5 + grid.shortestDeltaX(this.renderCamX + vw * 0.5, astroX);
+        const sy = astroY - this.renderCamY;
+        const ax = sx + ux * 16;
+        const ay = sy - 8 + uy * 16;
+        const isSeal = target.kind === 1;
+        const critBlink = isSeal && remSec <= 5 && (((remSec * 14) | 0) & 1) === 1;
+
+        ctx.fillStyle = isSeal
+          ? critBlink
+            ? '#ff9874'
+            : '#ffe480'
+          : '#9cfcff';
+        ctx.beginPath();
+        ctx.moveTo(ax + ux * 3, ay + uy * 3);
+        ctx.lineTo(ax - ux * 2 + px * 2, ay - uy * 2 + py * 2);
+        ctx.lineTo(ax - ux * 2 - px * 2, ay - uy * 2 - py * 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp 1px wing accent dots
+        ctx.fillStyle = isSeal ? '#d69eff' : '#ffd87a';
+        ctx.fillRect(ax - ux * 2 + px * 2 - 0.5, ay - uy * 2 + py * 2 - 0.5, 1, 1);
+        ctx.fillRect(ax - ux * 2 - px * 2 - 0.5, ay - uy * 2 - py * 2 - 0.5, 1, 1);
+
+        // 1px tail dot when distant (> 160px)
+        if (dist > 160) {
+          ctx.fillStyle = isSeal ? 'rgba(214, 158, 255, 0.85)' : 'rgba(156, 252, 255, 0.82)';
+          ctx.fillRect(ax - ux * 4.5 - 0.5, ay - uy * 4.5 - 0.5, 1, 1);
+        }
+      }
+    }
+
+    ctx.restore();
+  }
+
   private drawCoreTransitBand(
     ctx: CanvasRenderingContext2D,
     zone: CoreTransitZone,
@@ -675,39 +849,11 @@ export class PlanetWorld {
       drawRadialGlow(ctx, sx, sy - 10, 4, 28, 'rgba(94, 240, 245, 0.22)', 'rgba(94, 240, 245, 0)');
     }
 
-    // Landing struts
-    ctx.fillStyle = '#687990';
-    ctx.fillRect(sx - 12, sy - 6, 3, 6);
-    ctx.fillRect(sx + 9, sy - 6, 3, 6);
-    ctx.fillRect(sx - 14, sy - 1, 6, 1);
-    ctx.fillRect(sx + 8, sy - 1, 6, 1);
-    // Thruster bell
-    ctx.fillStyle = '#3a4658';
-    ctx.fillRect(sx - 5, sy - 5, 10, 4);
-    // Hull timber & steel plating
-    ctx.fillStyle = '#9aa8ba';
-    ctx.fillRect(sx - 10, sy - 20, 20, 15);
-    ctx.fillStyle = '#b46f3c';
-    ctx.fillRect(sx - 9, sy - 15, 18, 6);
-    // Nose cone
-    ctx.fillStyle = '#ced9e8';
-    ctx.fillRect(sx - 7, sy - 25, 14, 5);
-    ctx.fillRect(sx - 4, sy - 29, 8, 4);
-    ctx.fillRect(sx - 1, sy - 33, 2, 4);
-    // Cockpit window
-    ctx.fillStyle = '#244768';
-    ctx.fillRect(sx - 5, sy - 22, 10, 6);
-    ctx.fillStyle = '#6ef2ff';
-    ctx.fillRect(sx - 4, sy - 21, 5, 3);
-    // Lock/unlock status beacon on antenna
+    drawRects(ctx, sx, sy, PARKED_SHIP_CMDS);
     const blink = (this.animTick & 24) < 12;
     ctx.fillStyle = shipUnlocked
-      ? blink
-        ? '#69f0ae'
-        : '#2eb872'
-      : blink
-        ? '#ff5268'
-        : '#992233';
+      ? (blink ? '#69f0ae' : '#2eb872')
+      : (blink ? '#ff5268' : '#992233');
     ctx.fillRect(sx - 1, sy - 35, 3, 2);
   }
 
@@ -724,17 +870,8 @@ export class PlanetWorld {
 
       const pulseR = 10 + Math.sin(this.animTick * 0.1 + vent.x) * 1.5;
       drawRadialGlow(ctx, vx, vy - 4, 1, pulseR, 'rgba(94, 246, 240, 0.26)', 'rgba(54, 210, 220, 0)');
+      drawRects(ctx, vx, vy, OXYGEN_VENT_CMDS);
 
-      // Ancient stone vent base & glowing cyan crystal cluster
-      ctx.fillStyle = '#475976';
-      ctx.fillRect(vx - 4, vy - 3, 8, 3);
-      ctx.fillStyle = '#36d6cc';
-      ctx.fillRect(vx - 3, vy - 6, 2, 4);
-      ctx.fillRect(vx + 1, vy - 5, 2, 3);
-      ctx.fillStyle = '#9cfcff';
-      ctx.fillRect(vx - 1, vy - 8, 2, 5);
-
-      // Animated rising O2 bubbles
       for (let b = 0; b < 3; b++) {
         const phase = (this.animTick * 0.25 + b * 7 + vent.x) % 16;
         const bx = vx + Math.round(Math.sin(phase * 0.6 + b) * 2.2);

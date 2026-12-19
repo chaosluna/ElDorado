@@ -1,5 +1,6 @@
 import { GameMode, GunMode } from '../core/types';
 import { InputManager } from '../input/inputManager';
+import { mkEl } from './hud';
 
 export interface TouchSyncData {
   mode: GameMode;
@@ -11,286 +12,203 @@ export interface TouchSyncData {
   beaconCooldown: boolean;
 }
 
-export class TouchControlsUI {
-  private readonly root: HTMLDivElement;
-  private readonly btnGroup: HTMLDivElement;
-  private readonly portraitTopBar: HTMLDivElement;
-  private readonly portraitThumbRow: HTMLDivElement;
-  private readonly portraitCenterSlot: HTMLDivElement;
-  private readonly portraitSpaceCol: HTMLDivElement;
-  private readonly leftZone: HTMLDivElement;
-  private readonly leftKnob: HTMLDivElement;
-  private readonly leftLabel: HTMLDivElement;
-  private readonly rightZone: HTMLDivElement;
-  private readonly rightKnob: HTMLDivElement;
-  private readonly modeBtn: HTMLButtonElement;
-  private readonly beaconBtn: HTMLButtonElement;
-  private readonly jumpBtn: HTMLButtonElement;
-  private readonly interactBtn: HTMLButtonElement;
-  private readonly dozeBtn: HTMLButtonElement;
-  private readonly lockBtn: HTMLButtonElement;
-  private readonly brakeBtn: HTMLButtonElement;
+export function createTouchControlsUI(container: HTMLElement, input: InputManager) {
+  let leftTouchId: number | null = null;
+  let rightTouchId: number | null = null;
+  let jumpTouchId: number | null = null;
+  let brakeTouchId: number | null = null;
+  let mouseStick: 'left' | 'right' | null = null;
+  let mouseHoldBtn: 'jump' | 'brake' | null = null;
+  let leftStickRect: { cx: number; cy: number; maxR: number } | null = null;
+  let rightStickRect: { cx: number; cy: number; maxR: number } | null = null;
+  let lastTouchMs = -10000;
+  let isPortrait = false;
+  let appliedPortrait: boolean | null = null;
+  let appliedSpace: boolean | null = null;
 
-  private leftTouchId: number | null = null;
-  private rightTouchId: number | null = null;
-  private jumpTouchId: number | null = null;
-  private brakeTouchId: number | null = null;
-  private mouseStick: 'left' | 'right' | null = null;
-  private mouseHoldBtn: 'jump' | 'brake' | null = null;
-  private leftStickRect: { cx: number; cy: number; maxR: number } | null = null;
-  private rightStickRect: { cx: number; cy: number; maxR: number } | null = null;
-  private lastTouchMs = -10000;
-  private input: InputManager;
-  private isPortrait = false;
-  private appliedPortrait: boolean | null = null;
-  private appliedSpace: boolean | null = null;
+  let lastInSpace: boolean | null = null;
+  let lastGunMode: GunMode | null = null;
+  let lastInteractLabel: string | null | undefined = undefined;
+  let lastDozeLabel: string | null | undefined = undefined;
+  let lastLockedName: string | null | undefined = undefined;
+  let lastBeaconMask = -1;
+  let lastLeftKnobX = 0;
+  let lastLeftKnobY = 0;
+  let lastRightKnobX = 0;
+  let lastRightKnobY = 0;
 
-  // Dirty-checking cache to eliminate redundant 60Hz DOM updates
-  private lastInSpace: boolean | null = null;
-  private lastGunMode: GunMode | null = null;
-  private lastInteractLabel: string | null | undefined = undefined;
-  private lastDozeLabel: string | null | undefined = undefined;
-  private lastLockedName: string | null | undefined = undefined;
-  private lastBeaconMask = -1;
-  private lastLeftKnobX = 0;
-  private lastLeftKnobY = 0;
-  private lastRightKnobX = 0;
-  private lastRightKnobY = 0;
+  const root = mkEl('div', 'touch-overlay');
+  const leftZone = mkEl('div', 'joystick-zone left');
+  const leftLabel = mkEl('div', 'joystick-jet-arc', '▲ 顶推喷气');
+  const leftKnob = mkEl('div', 'joystick-knob');
+  leftZone.append(leftLabel, leftKnob);
 
-  constructor(container: HTMLElement, input: InputManager) {
-    this.input = input;
+  const rightZone = mkEl('div', 'joystick-zone right');
+  const rightKnob = mkEl('div', 'joystick-knob');
+  rightZone.append(mkEl('div', 'joystick-jet-arc', '瞄准 · 自动发射'), rightKnob);
 
-    this.root = document.createElement('div');
-    this.root.className = 'touch-overlay';
+  const btnGroup = mkEl('div', 'touch-right-buttons');
+  const portraitTopBar = mkEl('div', 'touch-portrait-bar');
+  const portraitThumbRow = mkEl('div', 'touch-portrait-thumbs');
+  const portraitCenterSlot = mkEl('div', 'touch-portrait-center');
+  const portraitSpaceCol = mkEl('div', 'touch-portrait-space-col');
 
-    // Left virtual joystick (Movement + deliberate Upward Jetpack / Space Thruster)
-    this.leftZone = document.createElement('div');
-    this.leftZone.className = 'joystick-zone left';
-    this.leftLabel = document.createElement('div');
-    this.leftLabel.className = 'joystick-jet-arc';
-    this.leftLabel.textContent = '▲ 顶推喷气';
-    this.leftKnob = document.createElement('div');
-    this.leftKnob.className = 'joystick-knob';
-    this.leftZone.append(this.leftLabel, this.leftKnob);
+  const interactBtn = mkEl('button', 'touch-action-btn interact', '交互');
+  const dozeBtn = mkEl('button', 'touch-action-btn doze', '打盹 +30s');
+  const jumpBtn = mkEl('button', 'touch-action-btn jump', '跳跃 / 喷气');
+  const modeBtn = mkEl('button', 'touch-action-btn mode-vacuum', '吸 / 融冰');
+  const beaconBtn = mkEl('button', 'touch-action-btn beacon', '信标');
+  const lockBtn = mkEl('button', 'touch-action-btn lock', '锁定目标');
+  const brakeBtn = mkEl('button', 'touch-action-btn brake', '惯性减速');
 
-    // Right aim virtual joystick (Aim + Auto-fire sampling gun)
-    this.rightZone = document.createElement('div');
-    this.rightZone.className = 'joystick-zone right';
-    const rightLabel = document.createElement('div');
-    rightLabel.className = 'joystick-jet-arc';
-    rightLabel.textContent = '瞄准 · 自动发射';
-    this.rightKnob = document.createElement('div');
-    this.rightKnob.className = 'joystick-knob';
-    this.rightZone.append(rightLabel, this.rightKnob);
+  btnGroup.append(interactBtn, dozeBtn, beaconBtn, jumpBtn, modeBtn, lockBtn, brakeBtn);
+  root.append(leftZone, rightZone, btnGroup);
+  appliedPortrait = false;
+  appliedSpace = false;
 
-    // Right action button cluster (landscape) + Portrait deck slots
-    this.btnGroup = document.createElement('div');
-    this.btnGroup.className = 'touch-right-buttons';
+  container.append(root);
+  bindTouchEvents();
 
-    this.portraitTopBar = document.createElement('div');
-    this.portraitTopBar.className = 'touch-portrait-bar';
-
-    this.portraitThumbRow = document.createElement('div');
-    this.portraitThumbRow.className = 'touch-portrait-thumbs';
-
-    this.portraitCenterSlot = document.createElement('div');
-    this.portraitCenterSlot.className = 'touch-portrait-center';
-
-    this.portraitSpaceCol = document.createElement('div');
-    this.portraitSpaceCol.className = 'touch-portrait-space-col';
-
-    this.interactBtn = document.createElement('button');
-    this.interactBtn.type = 'button';
-    this.interactBtn.className = 'touch-action-btn interact';
-    this.interactBtn.textContent = '交互';
-
-    this.dozeBtn = document.createElement('button');
-    this.dozeBtn.type = 'button';
-    this.dozeBtn.className = 'touch-action-btn doze';
-    this.dozeBtn.textContent = '打盹 +30s';
-
-    this.jumpBtn = document.createElement('button');
-    this.jumpBtn.type = 'button';
-    this.jumpBtn.className = 'touch-action-btn jump';
-    this.jumpBtn.textContent = '跳跃 / 喷气';
-
-    this.modeBtn = document.createElement('button');
-    this.modeBtn.type = 'button';
-    this.modeBtn.className = 'touch-action-btn mode-vacuum';
-    this.modeBtn.textContent = '吸 / 融冰';
-
-    this.beaconBtn = document.createElement('button');
-    this.beaconBtn.type = 'button';
-    this.beaconBtn.className = 'touch-action-btn beacon';
-    this.beaconBtn.textContent = '信标';
-
-    this.lockBtn = document.createElement('button');
-    this.lockBtn.type = 'button';
-    this.lockBtn.className = 'touch-action-btn lock';
-    this.lockBtn.textContent = '锁定目标';
-
-    this.brakeBtn = document.createElement('button');
-    this.brakeBtn.type = 'button';
-    this.brakeBtn.className = 'touch-action-btn brake';
-    this.brakeBtn.textContent = '惯性减速';
-
-    this.btnGroup.append(
-      this.interactBtn,
-      this.dozeBtn,
-      this.beaconBtn,
-      this.jumpBtn,
-      this.modeBtn,
-      this.lockBtn,
-      this.brakeBtn
-    );
-    this.root.append(this.leftZone, this.rightZone, this.btnGroup);
-    this.appliedPortrait = false;
-    this.appliedSpace = false;
-
-    container.append(this.root);
-    this.bindTouchEvents();
+  function setPortraitLayout(portrait: boolean): void {
+    isPortrait = portrait;
+    leftStickRect = null;
+    rightStickRect = null;
+    applyLayout();
   }
 
-  public setPortraitLayout(isPortrait: boolean): void {
-    this.isPortrait = isPortrait;
-    this.leftStickRect = null;
-    this.rightStickRect = null;
-    this.applyLayout();
-  }
-
-  private applyLayout(): void {
-    const inSpace = Boolean(this.lastInSpace);
-    if (this.appliedPortrait === this.isPortrait && this.appliedSpace === inSpace) {
+  function applyLayout(): void {
+    const inSpace = Boolean(lastInSpace);
+    if (appliedPortrait === isPortrait && appliedSpace === inSpace) {
       return;
     }
-    this.appliedPortrait = this.isPortrait;
-    this.appliedSpace = inSpace;
+    appliedPortrait = isPortrait;
+    appliedSpace = inSpace;
 
-    if (!this.isPortrait) {
-      this.btnGroup.replaceChildren(
-        this.interactBtn,
-        this.dozeBtn,
-        this.beaconBtn,
-        this.jumpBtn,
-        this.modeBtn,
-        this.lockBtn,
-        this.brakeBtn
+    if (!isPortrait) {
+      btnGroup.replaceChildren(
+        interactBtn,
+        dozeBtn,
+        beaconBtn,
+        jumpBtn,
+        modeBtn,
+        lockBtn,
+        brakeBtn
       );
-      this.root.replaceChildren(this.leftZone, this.rightZone, this.btnGroup);
+      root.replaceChildren(leftZone, rightZone, btnGroup);
       return;
     }
 
     if (inSpace) {
-      this.portraitTopBar.replaceChildren();
-      this.portraitSpaceCol.replaceChildren(this.interactBtn, this.lockBtn, this.brakeBtn);
-      this.portraitThumbRow.replaceChildren(this.leftZone, this.portraitSpaceCol);
-      this.root.replaceChildren(this.portraitThumbRow);
+      portraitTopBar.replaceChildren();
+      portraitSpaceCol.replaceChildren(interactBtn, lockBtn, brakeBtn);
+      portraitThumbRow.replaceChildren(leftZone, portraitSpaceCol);
+      root.replaceChildren(portraitThumbRow);
     } else {
-      this.portraitTopBar.replaceChildren(
-        this.modeBtn,
-        this.beaconBtn,
-        this.dozeBtn,
-        this.interactBtn
+      portraitTopBar.replaceChildren(
+        modeBtn,
+        beaconBtn,
+        dozeBtn,
+        interactBtn
       );
-      this.portraitCenterSlot.replaceChildren(this.jumpBtn);
-      this.portraitThumbRow.replaceChildren(
-        this.leftZone,
-        this.portraitCenterSlot,
-        this.rightZone
+      portraitCenterSlot.replaceChildren(jumpBtn);
+      portraitThumbRow.replaceChildren(
+        leftZone,
+        portraitCenterSlot,
+        rightZone
       );
-      this.root.replaceChildren(this.portraitTopBar, this.portraitThumbRow);
+      root.replaceChildren(portraitTopBar, portraitThumbRow);
     }
   }
 
-  public resetTouches(): void {
-    this.leftTouchId = null;
-    this.rightTouchId = null;
-    this.jumpTouchId = null;
-    this.brakeTouchId = null;
-    this.mouseStick = null;
-    this.mouseHoldBtn = null;
-    this.leftStickRect = null;
-    this.rightStickRect = null;
-    this.lastLeftKnobX = 0;
-    this.lastLeftKnobY = 0;
-    this.lastRightKnobX = 0;
-    this.lastRightKnobY = 0;
-    this.leftKnob.style.transform = 'translate3d(0px, 0px, 0px)';
-    this.rightKnob.style.transform = 'translate3d(0px, 0px, 0px)';
-    this.jumpBtn.classList.remove('active');
-    this.brakeBtn.classList.remove('active');
-    this.input.setTouchLeftStick(0, 0);
-    this.input.setTouchRightStick(0, 0, false);
-    this.input.setTouchJump(false);
-    this.input.setTouchBrake(false);
+  function resetTouches(): void {
+    leftTouchId = null;
+    rightTouchId = null;
+    jumpTouchId = null;
+    brakeTouchId = null;
+    mouseStick = null;
+    mouseHoldBtn = null;
+    leftStickRect = null;
+    rightStickRect = null;
+    lastLeftKnobX = 0;
+    lastLeftKnobY = 0;
+    lastRightKnobX = 0;
+    lastRightKnobY = 0;
+    leftKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+    rightKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+    jumpBtn.classList.remove('active');
+    brakeBtn.classList.remove('active');
+    input.setTouchLeftStick(0, 0);
+    input.setTouchRightStick(0, 0, false);
+    input.setTouchJump(false);
+    input.setTouchBrake(false);
   }
 
-  public sync(data: TouchSyncData): void {
+  function sync(data: TouchSyncData): void {
     const inSpace = data.mode === 'SPACE';
-    if (inSpace !== this.lastInSpace) {
-      this.lastInSpace = inSpace;
-      this.leftLabel.textContent = inSpace ? '360° 惯性推进' : '▲ 顶推喷气';
-      this.rightZone.style.display = inSpace ? 'none' : 'flex';
-      this.modeBtn.style.display = inSpace ? 'none' : 'block';
-      this.beaconBtn.style.display = inSpace ? 'none' : 'block';
-      this.jumpBtn.style.display = inSpace ? 'none' : 'block';
-      this.lockBtn.classList.toggle('visible', inSpace);
-      this.brakeBtn.classList.toggle('visible', inSpace);
-      this.root.classList.toggle('space-mode', inSpace);
-      this.applyLayout();
+    if (inSpace !== lastInSpace) {
+      lastInSpace = inSpace;
+      leftLabel.textContent = inSpace ? '360° 惯性推进' : '▲ 顶推喷气';
+      rightZone.style.display = inSpace ? 'none' : 'flex';
+      modeBtn.style.display = inSpace ? 'none' : 'block';
+      beaconBtn.style.display = inSpace ? 'none' : 'block';
+      jumpBtn.style.display = inSpace ? 'none' : 'block';
+      lockBtn.classList.toggle('visible', inSpace);
+      brakeBtn.classList.toggle('visible', inSpace);
+      root.classList.toggle('space-mode', inSpace);
+      applyLayout();
     }
 
-    if (data.gunMode !== this.lastGunMode) {
-      this.lastGunMode = data.gunMode;
+    if (data.gunMode !== lastGunMode) {
+      lastGunMode = data.gunMode;
       if (data.gunMode === 'vacuum') {
-        this.modeBtn.className = 'touch-action-btn mode-vacuum';
-        this.modeBtn.textContent = '吸 / 融冰';
+        modeBtn.className = 'touch-action-btn mode-vacuum';
+        modeBtn.textContent = '吸 / 融冰';
       } else {
-        this.modeBtn.className = 'touch-action-btn mode-spray';
-        this.modeBtn.textContent = '喷射沙粒';
+        modeBtn.className = 'touch-action-btn mode-spray';
+        modeBtn.textContent = '喷射沙粒';
       }
     }
 
-    if (data.interactTouchLabel !== this.lastInteractLabel) {
-      this.lastInteractLabel = data.interactTouchLabel;
+    if (data.interactTouchLabel !== lastInteractLabel) {
+      lastInteractLabel = data.interactTouchLabel;
       if (data.interactTouchLabel) {
-        this.interactBtn.textContent = data.interactTouchLabel;
-        this.interactBtn.classList.add('visible');
+        interactBtn.textContent = data.interactTouchLabel;
+        interactBtn.classList.add('visible');
       } else {
-        this.interactBtn.classList.remove('visible');
+        interactBtn.classList.remove('visible');
       }
     }
 
     const effectiveDoze = inSpace ? null : data.dozeTouchLabel;
-    if (effectiveDoze !== this.lastDozeLabel) {
-      this.lastDozeLabel = effectiveDoze;
+    if (effectiveDoze !== lastDozeLabel) {
+      lastDozeLabel = effectiveDoze;
       if (effectiveDoze) {
-        this.dozeBtn.textContent = effectiveDoze;
-        this.dozeBtn.classList.add('visible');
+        dozeBtn.textContent = effectiveDoze;
+        dozeBtn.classList.add('visible');
       } else {
-        this.dozeBtn.classList.remove('visible');
+        dozeBtn.classList.remove('visible');
       }
     }
 
-    if (data.lockedTargetShortName !== this.lastLockedName) {
-      this.lastLockedName = data.lockedTargetShortName;
+    if (data.lockedTargetShortName !== lastLockedName) {
+      lastLockedName = data.lockedTargetShortName;
       if (data.lockedTargetShortName) {
-        this.lockBtn.textContent = `锁定：${data.lockedTargetShortName}`;
-        this.lockBtn.classList.add('locked');
-        this.brakeBtn.textContent = '匹配速度';
+        lockBtn.textContent = `锁定：${data.lockedTargetShortName}`;
+        lockBtn.classList.add('locked');
+        brakeBtn.textContent = '匹配速度';
       } else {
-        this.lockBtn.textContent = '锁定目标';
-        this.lockBtn.classList.remove('locked');
-        this.brakeBtn.textContent = '惯性减速';
+        lockBtn.textContent = '锁定目标';
+        lockBtn.classList.remove('locked');
+        brakeBtn.textContent = '惯性减速';
       }
     }
 
     const beaconMask = (data.beaconActive ? 1 : 0) | (data.beaconCooldown ? 2 : 0);
-    if (beaconMask !== this.lastBeaconMask) {
-      this.lastBeaconMask = beaconMask;
-      this.beaconBtn.classList.toggle('deployed', data.beaconActive);
-      this.beaconBtn.classList.toggle('cooling', !data.beaconActive && data.beaconCooldown);
-      this.beaconBtn.textContent = data.beaconActive
+    if (beaconMask !== lastBeaconMask) {
+      lastBeaconMask = beaconMask;
+      beaconBtn.classList.toggle('deployed', data.beaconActive);
+      beaconBtn.classList.toggle('cooling', !data.beaconActive && data.beaconCooldown);
+      beaconBtn.textContent = data.beaconActive
         ? '收回信标'
         : data.beaconCooldown
           ? '冷却中'
@@ -298,76 +216,76 @@ export class TouchControlsUI {
     }
   }
 
-  private bindTouchEvents(): void {
+  function bindTouchEvents(): void {
     const isFreshMouse = (e: MouseEvent): boolean =>
-      e.button === 0 && performance.now() - this.lastTouchMs > 650;
+      e.button === 0 && performance.now() - lastTouchMs > 650;
 
     // Prevent dead-space taps inside portrait bottom console deck from triggering canvas clicks
-    this.root.addEventListener(
+    root.addEventListener(
       'touchstart',
       (e) => {
-        if (this.isPortrait) {
+        if (isPortrait) {
           e.stopPropagation();
         }
       },
       { passive: true }
     );
-    this.root.addEventListener('mousedown', (e) => {
-      if (this.isPortrait) {
+    root.addEventListener('mousedown', (e) => {
+      if (isPortrait) {
         e.stopPropagation();
       }
     });
 
     // Left joystick multi-touch handling
-    this.leftZone.addEventListener(
+    leftZone.addEventListener(
       'touchstart',
       (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.lastTouchMs = performance.now();
-        if (this.leftTouchId !== null) return;
+        lastTouchMs = performance.now();
+        if (leftTouchId !== null) return;
         const t = e.changedTouches[0];
         if (!t) return;
-        this.leftTouchId = t.identifier;
-        this.leftStickRect = this.measureStickRect(this.leftZone);
-        this.updateStick('left', this.leftZone, this.leftKnob, t.clientX, t.clientY);
+        leftTouchId = t.identifier;
+        leftStickRect = measureStickRect(leftZone);
+        updateStick('left', leftZone, leftKnob, t.clientX, t.clientY);
       },
       { passive: false }
     );
 
-    this.leftZone.addEventListener('mousedown', (e) => {
+    leftZone.addEventListener('mousedown', (e) => {
       if (!isFreshMouse(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      this.mouseStick = 'left';
-      this.leftStickRect = this.measureStickRect(this.leftZone);
-      this.updateStick('left', this.leftZone, this.leftKnob, e.clientX, e.clientY);
+      mouseStick = 'left';
+      leftStickRect = measureStickRect(leftZone);
+      updateStick('left', leftZone, leftKnob, e.clientX, e.clientY);
     });
 
     // Right aim joystick multi-touch handling
-    this.rightZone.addEventListener(
+    rightZone.addEventListener(
       'touchstart',
       (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.lastTouchMs = performance.now();
-        if (this.rightTouchId !== null) return;
+        lastTouchMs = performance.now();
+        if (rightTouchId !== null) return;
         const t = e.changedTouches[0];
         if (!t) return;
-        this.rightTouchId = t.identifier;
-        this.rightStickRect = this.measureStickRect(this.rightZone);
-        this.updateStick('right', this.rightZone, this.rightKnob, t.clientX, t.clientY);
+        rightTouchId = t.identifier;
+        rightStickRect = measureStickRect(rightZone);
+        updateStick('right', rightZone, rightKnob, t.clientX, t.clientY);
       },
       { passive: false }
     );
 
-    this.rightZone.addEventListener('mousedown', (e) => {
+    rightZone.addEventListener('mousedown', (e) => {
       if (!isFreshMouse(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      this.mouseStick = 'right';
-      this.rightStickRect = this.measureStickRect(this.rightZone);
-      this.updateStick('right', this.rightZone, this.rightKnob, e.clientX, e.clientY);
+      mouseStick = 'right';
+      rightStickRect = measureStickRect(rightZone);
+      updateStick('right', rightZone, rightKnob, e.clientX, e.clientY);
     });
 
     window.addEventListener(
@@ -375,12 +293,12 @@ export class TouchControlsUI {
       (e) => {
         for (let i = 0; i < e.changedTouches.length; i++) {
           const t = e.changedTouches[i];
-          if (t.identifier === this.leftTouchId) {
+          if (t.identifier === leftTouchId) {
             e.preventDefault();
-            this.updateStick('left', this.leftZone, this.leftKnob, t.clientX, t.clientY);
-          } else if (t.identifier === this.rightTouchId) {
+            updateStick('left', leftZone, leftKnob, t.clientX, t.clientY);
+          } else if (t.identifier === rightTouchId) {
             e.preventDefault();
-            this.updateStick('right', this.rightZone, this.rightKnob, t.clientX, t.clientY);
+            updateStick('right', rightZone, rightKnob, t.clientX, t.clientY);
           }
         }
       },
@@ -388,74 +306,74 @@ export class TouchControlsUI {
     );
 
     window.addEventListener('mousemove', (e) => {
-      if (this.mouseStick === 'left') {
-        this.updateStick('left', this.leftZone, this.leftKnob, e.clientX, e.clientY);
-      } else if (this.mouseStick === 'right') {
-        this.updateStick('right', this.rightZone, this.rightKnob, e.clientX, e.clientY);
+      if (mouseStick === 'left') {
+        updateStick('left', leftZone, leftKnob, e.clientX, e.clientY);
+      } else if (mouseStick === 'right') {
+        updateStick('right', rightZone, rightKnob, e.clientX, e.clientY);
       }
     });
 
     const endTouch = (e: TouchEvent) => {
-      this.lastTouchMs = performance.now();
+      lastTouchMs = performance.now();
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
-        if (t.identifier === this.leftTouchId) {
-          this.leftTouchId = null;
-          this.leftStickRect = null;
-          this.lastLeftKnobX = 0;
-          this.lastLeftKnobY = 0;
-          this.leftKnob.style.transform = 'translate3d(0px, 0px, 0px)';
-          this.input.setTouchLeftStick(0, 0);
+        if (t.identifier === leftTouchId) {
+          leftTouchId = null;
+          leftStickRect = null;
+          lastLeftKnobX = 0;
+          lastLeftKnobY = 0;
+          leftKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+          input.setTouchLeftStick(0, 0);
         }
-        if (t.identifier === this.rightTouchId) {
-          this.rightTouchId = null;
-          this.rightStickRect = null;
-          this.lastRightKnobX = 0;
-          this.lastRightKnobY = 0;
-          this.rightKnob.style.transform = 'translate3d(0px, 0px, 0px)';
-          this.input.setTouchRightStick(0, 0, false);
+        if (t.identifier === rightTouchId) {
+          rightTouchId = null;
+          rightStickRect = null;
+          lastRightKnobX = 0;
+          lastRightKnobY = 0;
+          rightKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+          input.setTouchRightStick(0, 0, false);
         }
-        if (t.identifier === this.jumpTouchId) {
-          this.jumpTouchId = null;
-          this.jumpBtn.classList.remove('active');
-          this.input.setTouchJump(false);
+        if (t.identifier === jumpTouchId) {
+          jumpTouchId = null;
+          jumpBtn.classList.remove('active');
+          input.setTouchJump(false);
         }
-        if (t.identifier === this.brakeTouchId) {
-          this.brakeTouchId = null;
-          this.brakeBtn.classList.remove('active');
-          this.input.setTouchBrake(false);
+        if (t.identifier === brakeTouchId) {
+          brakeTouchId = null;
+          brakeBtn.classList.remove('active');
+          input.setTouchBrake(false);
         }
       }
     };
     window.addEventListener('touchend', endTouch, { passive: true });
     window.addEventListener('touchcancel', endTouch, { passive: true });
     window.addEventListener('mouseup', () => {
-      if (this.mouseStick === 'left') {
-        this.mouseStick = null;
-        this.leftStickRect = null;
-        this.lastLeftKnobX = 0;
-        this.lastLeftKnobY = 0;
-        this.leftKnob.style.transform = 'translate3d(0px, 0px, 0px)';
-        this.input.setTouchLeftStick(0, 0);
-      } else if (this.mouseStick === 'right') {
-        this.mouseStick = null;
-        this.rightStickRect = null;
-        this.lastRightKnobX = 0;
-        this.lastRightKnobY = 0;
-        this.rightKnob.style.transform = 'translate3d(0px, 0px, 0px)';
-        this.input.setTouchRightStick(0, 0, false);
+      if (mouseStick === 'left') {
+        mouseStick = null;
+        leftStickRect = null;
+        lastLeftKnobX = 0;
+        lastLeftKnobY = 0;
+        leftKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+        input.setTouchLeftStick(0, 0);
+      } else if (mouseStick === 'right') {
+        mouseStick = null;
+        rightStickRect = null;
+        lastRightKnobX = 0;
+        lastRightKnobY = 0;
+        rightKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+        input.setTouchRightStick(0, 0, false);
       }
-      if (this.mouseHoldBtn === 'jump') {
-        this.mouseHoldBtn = null;
-        this.jumpBtn.classList.remove('active');
-        this.input.setTouchJump(false);
-      } else if (this.mouseHoldBtn === 'brake') {
-        this.mouseHoldBtn = null;
-        this.brakeBtn.classList.remove('active');
-        this.input.setTouchBrake(false);
+      if (mouseHoldBtn === 'jump') {
+        mouseHoldBtn = null;
+        jumpBtn.classList.remove('active');
+        input.setTouchJump(false);
+      } else if (mouseHoldBtn === 'brake') {
+        mouseHoldBtn = null;
+        brakeBtn.classList.remove('active');
+        input.setTouchBrake(false);
       }
     });
-    window.addEventListener('blur', () => this.resetTouches());
+    window.addEventListener('blur', () => resetTouches());
 
     const bindTapBtn = (btn: HTMLButtonElement, fn: () => void) => {
       btn.addEventListener(
@@ -463,7 +381,7 @@ export class TouchControlsUI {
         (e) => {
           e.preventDefault();
           e.stopPropagation();
-          this.lastTouchMs = performance.now();
+          lastTouchMs = performance.now();
           fn();
         },
         { passive: false }
@@ -477,60 +395,60 @@ export class TouchControlsUI {
     };
 
     // Dedicated Jump / Jetpack button (zero accidental trigger while moving left/right!)
-    this.jumpBtn.addEventListener(
+    jumpBtn.addEventListener(
       'touchstart',
       (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.lastTouchMs = performance.now();
+        lastTouchMs = performance.now();
         const t = e.changedTouches[0];
-        if (t) this.jumpTouchId = t.identifier;
-        this.jumpBtn.classList.add('active');
-        this.input.setTouchJump(true);
+        if (t) jumpTouchId = t.identifier;
+        jumpBtn.classList.add('active');
+        input.setTouchJump(true);
       },
       { passive: false }
     );
-    this.jumpBtn.addEventListener('mousedown', (e) => {
+    jumpBtn.addEventListener('mousedown', (e) => {
       if (!isFreshMouse(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      this.mouseHoldBtn = 'jump';
-      this.jumpBtn.classList.add('active');
-      this.input.setTouchJump(true);
+      mouseHoldBtn = 'jump';
+      jumpBtn.classList.add('active');
+      input.setTouchJump(true);
     });
 
     // [吸/喷] Toggle Button, Scout Beacon, Smart Interact, Secondary Doze, Space Lock Target
-    bindTapBtn(this.modeBtn, () => this.input.toggleGunMode());
-    bindTapBtn(this.beaconBtn, () => this.input.triggerBeacon());
-    bindTapBtn(this.interactBtn, () => this.input.triggerInteract());
-    bindTapBtn(this.dozeBtn, () => this.input.triggerDoze());
-    bindTapBtn(this.lockBtn, () => this.input.triggerCycleTarget());
+    bindTapBtn(modeBtn, () => input.toggleGunMode());
+    bindTapBtn(beaconBtn, () => input.triggerBeacon());
+    bindTapBtn(interactBtn, () => input.triggerInteract());
+    bindTapBtn(dozeBtn, () => input.triggerDoze());
+    bindTapBtn(lockBtn, () => input.triggerCycleTarget());
 
     // Space Match Velocity / Brake Button
-    this.brakeBtn.addEventListener(
+    brakeBtn.addEventListener(
       'touchstart',
       (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.lastTouchMs = performance.now();
+        lastTouchMs = performance.now();
         const t = e.changedTouches[0];
-        if (t) this.brakeTouchId = t.identifier;
-        this.brakeBtn.classList.add('active');
-        this.input.setTouchBrake(true);
+        if (t) brakeTouchId = t.identifier;
+        brakeBtn.classList.add('active');
+        input.setTouchBrake(true);
       },
       { passive: false }
     );
-    this.brakeBtn.addEventListener('mousedown', (e) => {
+    brakeBtn.addEventListener('mousedown', (e) => {
       if (!isFreshMouse(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      this.mouseHoldBtn = 'brake';
-      this.brakeBtn.classList.add('active');
-      this.input.setTouchBrake(true);
+      mouseHoldBtn = 'brake';
+      brakeBtn.classList.add('active');
+      input.setTouchBrake(true);
     });
   }
 
-  private measureStickRect(zone: HTMLDivElement): { cx: number; cy: number; maxR: number } {
+  function measureStickRect(zone: HTMLDivElement): { cx: number; cy: number; maxR: number } {
     const rect = zone.getBoundingClientRect();
     return {
       cx: rect.left + rect.width * 0.5,
@@ -539,18 +457,18 @@ export class TouchControlsUI {
     };
   }
 
-  private updateStick(
+  function updateStick(
     side: 'left' | 'right',
     zone: HTMLDivElement,
     knob: HTMLDivElement,
     clientX: number,
     clientY: number
   ): void {
-    let cached = side === 'left' ? this.leftStickRect : this.rightStickRect;
+    let cached = side === 'left' ? leftStickRect : rightStickRect;
     if (!cached) {
-      cached = this.measureStickRect(zone);
-      if (side === 'left') this.leftStickRect = cached;
-      else this.rightStickRect = cached;
+      cached = measureStickRect(zone);
+      if (side === 'left') leftStickRect = cached;
+      else rightStickRect = cached;
     }
     const { cx, cy, maxR } = cached;
 
@@ -563,19 +481,22 @@ export class TouchControlsUI {
     }
 
     if (side === 'left') {
-      if (Math.abs(dx - this.lastLeftKnobX) >= 0.5 || Math.abs(dy - this.lastLeftKnobY) >= 0.5) {
-        this.lastLeftKnobX = dx;
-        this.lastLeftKnobY = dy;
+      if (Math.abs(dx - lastLeftKnobX) >= 0.5 || Math.abs(dy - lastLeftKnobY) >= 0.5) {
+        lastLeftKnobX = dx;
+        lastLeftKnobY = dy;
         knob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0px)`;
       }
-      this.input.setTouchLeftStick(dx / maxR, dy / maxR);
+      input.setTouchLeftStick(dx / maxR, dy / maxR);
     } else {
-      if (Math.abs(dx - this.lastRightKnobX) >= 0.5 || Math.abs(dy - this.lastRightKnobY) >= 0.5) {
-        this.lastRightKnobX = dx;
-        this.lastRightKnobY = dy;
+      if (Math.abs(dx - lastRightKnobX) >= 0.5 || Math.abs(dy - lastRightKnobY) >= 0.5) {
+        lastRightKnobX = dx;
+        lastRightKnobY = dy;
         knob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0px)`;
       }
-      this.input.setTouchRightStick(dx / maxR, dy / maxR, true);
+      input.setTouchRightStick(dx / maxR, dy / maxR, true);
     }
   }
+
+  return { setPortraitLayout, resetTouches, sync };
 }
+export type TouchControlsUI = ReturnType<typeof createTouchControlsUI>;

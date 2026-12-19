@@ -79,41 +79,17 @@ const BEACON_VIS_RAYS = 64;
 const BEACON_RAY_STEP = 2;
 const BEACON_WALL_PENETRATION = 2.5;
 
-/**
- * Branchless O(1) opacity table for skylight occlusion.
- * Non-opaque: EMPTY, GLASS, STEAM, WATER, FIRE, LAVA.
- */
 const OPAQUE_TABLE = new Uint8Array(24);
-OPAQUE_TABLE[Material.BEDROCK] = 1;
-OPAQUE_TABLE[Material.RUIN_STONE] = 1;
-OPAQUE_TABLE[Material.SOIL] = 1;
-OPAQUE_TABLE[Material.WOOD] = 1;
-OPAQUE_TABLE[Material.SAND] = 1;
-OPAQUE_TABLE[Material.THIN_ICE] = 1;
-OPAQUE_TABLE[Material.GRASS] = 1;
-OPAQUE_TABLE[Material.BASALT] = 1;
-OPAQUE_TABLE[Material.ANCIENT_GATE] = 1;
-OPAQUE_TABLE[Material.THICK_ICE] = 1;
-OPAQUE_TABLE[Material.CRUMBLING_STONE] = 1;
-
-/**
- * Branchless O(1) opacity table for Scout Beacon 2D visibility raycasting.
- * Transparent (0): EMPTY, GLASS, WATER, STEAM, FIRE.
- * Opaque (1): all solid walls, sand, ice, lava, crumbling stone, and ancient gates.
- */
 const BEACON_OPAQUE_TABLE = new Uint8Array(24);
-BEACON_OPAQUE_TABLE[Material.BEDROCK] = 1;
-BEACON_OPAQUE_TABLE[Material.RUIN_STONE] = 1;
-BEACON_OPAQUE_TABLE[Material.SOIL] = 1;
-BEACON_OPAQUE_TABLE[Material.WOOD] = 1;
-BEACON_OPAQUE_TABLE[Material.SAND] = 1;
+for (const m of [
+  Material.BEDROCK, Material.RUIN_STONE, Material.SOIL, Material.WOOD, Material.SAND,
+  Material.THIN_ICE, Material.GRASS, Material.BASALT, Material.ANCIENT_GATE, Material.THICK_ICE,
+  Material.CRUMBLING_STONE,
+]) {
+  OPAQUE_TABLE[m] = 1;
+  BEACON_OPAQUE_TABLE[m] = 1;
+}
 BEACON_OPAQUE_TABLE[Material.LAVA] = 1;
-BEACON_OPAQUE_TABLE[Material.THIN_ICE] = 1;
-BEACON_OPAQUE_TABLE[Material.GRASS] = 1;
-BEACON_OPAQUE_TABLE[Material.BASALT] = 1;
-BEACON_OPAQUE_TABLE[Material.ANCIENT_GATE] = 1;
-BEACON_OPAQUE_TABLE[Material.THICK_ICE] = 1;
-BEACON_OPAQUE_TABLE[Material.CRUMBLING_STONE] = 1;
 
 // Homeworld (壁炉星) 210s loop: Clear Day -> Golden-Orange Dusk -> Deep Starry Night -> Red-Giant Crimson
 const HOMEWORLD_KEYS: readonly AtmoKey[] = [
@@ -177,20 +153,35 @@ function sampleKeyframes(out: SkyAtmosphereState, keys: readonly AtmoKey[], elap
 }
 
 const HOMEWORLD_PRELUDE_KEYS: readonly AtmoKey[] = [[0, 38, 94, 170, 120, 182, 232, 0.05, 0.0, 10, 16, 32]];
+const COMET_SOLAR_KEYS: readonly AtmoKey[] = [
+  [0, 5, 10, 26, 15, 34, 64, 0.98, 0.58, 5, 12, 28],
+  [1, 76, 118, 168, 240, 208, 144, 0.1, 0.02, 16, 22, 34],
+];
+const COMET_RED_TARGET: AtmoKey = [1, 68, 18, 26, 174, 50, 34, 0.48, 0.46, 34, 10, 16];
+
+function blendAtmoTo(out: SkyAtmosphereState, b: AtmoKey, s: number): void {
+  out.skyTopR = lerp(out.skyTopR, b[1], s);
+  out.skyTopG = lerp(out.skyTopG, b[2], s);
+  out.skyTopB = lerp(out.skyTopB, b[3], s);
+  out.skyBotR = lerp(out.skyBotR, b[4], s);
+  out.skyBotG = lerp(out.skyBotG, b[5], s);
+  out.skyBotB = lerp(out.skyBotB, b[6], s);
+  out.starVisibility = lerp(out.starVisibility, b[7], s);
+  out.ambientDarkness = lerp(out.ambientDarkness, b[8], s);
+  out.ambientShadowR = lerp(out.ambientShadowR, b[9], s);
+  out.ambientShadowG = lerp(out.ambientShadowG, b[10], s);
+  out.ambientShadowB = lerp(out.ambientShadowB, b[11], s);
+}
 
 export function createDefaultAtmosphere(): SkyAtmosphereState {
-  const out: SkyAtmosphereState = {
+  return {
     skyTopR: 34, skyTopG: 88, skyTopB: 164, skyBotR: 112, skyBotG: 174, skyBotB: 226,
     starVisibility: 0.05, ambientDarkness: 0, caveMaxDarkness: 0.92,
     ambientShadowR: 10, ambientShadowG: 16, ambientShadowB: 32,
     caveShadowR: 5, caveShadowG: 8, caveShadowB: 18,
   };
-  return out;
 }
 
-/**
- * Updates `out` in-place (zero allocation) with planet-specific day/night/perihelion atmosphere parameters.
- */
 export function computePlanetAtmosphere(
   out: SkyAtmosphereState,
   planetId: PlanetId,
@@ -200,104 +191,38 @@ export function computePlanetAtmosphere(
   ambientHeat: number
 ): SkyAtmosphereState {
   if (planetId === 'homeworld') {
-    out.caveMaxDarkness = 0.92;
-    out.caveShadowR = 5;
-    out.caveShadowG = 8;
-    out.caveShadowB = 18;
-    if (loopPhase === 'PRELUDE') {
-      sampleKeyframes(out, HOMEWORLD_PRELUDE_KEYS, 0);
-      return out;
-    }
-    sampleKeyframes(out, HOMEWORLD_KEYS, loopElapsed);
+    out.caveMaxDarkness = 0.92; out.caveShadowR = 5; out.caveShadowG = 8; out.caveShadowB = 18;
+    sampleKeyframes(out, loopPhase === 'PRELUDE' ? HOMEWORLD_PRELUDE_KEYS : HOMEWORLD_KEYS, loopPhase === 'PRELUDE' ? 0 : loopElapsed);
     return out;
   }
-
   if (planetId === 'hourglass') {
-    out.caveMaxDarkness = 0.93;
-    out.caveShadowR = 11;
-    out.caveShadowG = 9;
-    out.caveShadowB = 14;
+    out.caveMaxDarkness = 0.93; out.caveShadowR = 11; out.caveShadowG = 9; out.caveShadowB = 14;
     sampleKeyframes(out, HOURGLASS_KEYS, loopPhase === 'PRELUDE' ? 0 : loopElapsed);
     return out;
   }
-
   if (planetId === 'hollow') {
-    out.caveMaxDarkness = 0.94;
-    out.caveShadowR = 7;
-    out.caveShadowG = 4;
-    out.caveShadowB = 16;
+    out.caveMaxDarkness = 0.94; out.caveShadowR = 7; out.caveShadowG = 4; out.caveShadowB = 16;
     const redT = loopPhase === 'ACTIVE' && loopElapsed > 174 ? smoothstep01((loopElapsed - 174) / 36) : 0;
-    const tidalT = loopPhase === 'ACTIVE' && loopElapsed >= 105 ? 0.25 : 0;
-    out.skyTopR = lerp(8, 54, redT);
-    out.skyTopG = lerp(5, 14, redT);
-    out.skyTopB = lerp(22, 34, redT);
-    out.skyBotR = lerp(30 + tidalT * 28, 146, redT);
-    out.skyBotG = lerp(16, 36, redT);
-    out.skyBotB = lerp(52 + tidalT * 18, 44, redT);
-    out.starVisibility = lerp(0.92, 0.52, redT);
-    out.ambientDarkness = lerp(0.32, 0.44, redT);
-    out.ambientShadowR = lerp(12, 32, redT);
-    out.ambientShadowG = lerp(7, 10, redT);
-    out.ambientShadowB = lerp(24, 22, redT);
+    const tidal = loopPhase === 'ACTIVE' && loopElapsed >= 105 ? 0.25 : 0;
+    out.skyTopR = lerp(8, 54, redT); out.skyTopG = lerp(5, 14, redT); out.skyTopB = lerp(22, 34, redT);
+    out.skyBotR = lerp(30 + tidal * 28, 146, redT); out.skyBotG = lerp(16, 36, redT); out.skyBotB = lerp(52 + tidal * 18, 44, redT);
+    out.starVisibility = lerp(0.92, 0.52, redT); out.ambientDarkness = lerp(0.32, 0.44, redT);
+    out.ambientShadowR = lerp(12, 32, redT); out.ambientShadowG = lerp(7, 10, redT); out.ambientShadowB = lerp(24, 22, redT);
     return out;
   }
 
-  // Ice Comet (冰彗星) and deep-space fallback:
-  // Cold dark deep-space aphelion -> blazing solar thermal radiance at perihelion (ambientHeat >= 0.65) -> crimson red-giant late loop
-  out.caveMaxDarkness = 0.93;
-  out.caveShadowR = 4;
-  out.caveShadowG = 8;
-  out.caveShadowB = 18;
-
+  out.caveMaxDarkness = 0.93; out.caveShadowR = 4; out.caveShadowG = 8; out.caveShadowB = 18;
   const h = Math.max(0, Math.min(1, ambientHeat));
-  // Smooth ramp as comet approaches sun, surging brightly when ambientHeat >= 0.65
-  const solar =
-    h < 0.65
-      ? smoothstep01((h - 0.22) / 0.43) * 0.48
-      : 0.48 + smoothstep01((h - 0.65) / 0.28) * 0.52;
-
-  let topR = lerp(5, 76, solar);
-  let topG = lerp(10, 118, solar);
-  let topB = lerp(26, 168, solar);
-
-  let botR = lerp(15, 240, solar);
-  let botG = lerp(34, 208, solar);
-  let botB = lerp(64, 144, solar);
-
-  let starVis = lerp(0.98, 0.1, solar);
-  let ambDark = lerp(0.58, 0.02, solar);
-
-  let shR = lerp(5, 16, solar);
-  let shG = lerp(12, 22, solar);
-  let shB = lerp(28, 34, solar);
-
-  // Red-giant crimson glow in the final 32s of the 210s loop
+  const solar = h < 0.65 ? smoothstep01((h - 0.22) / 0.43) * 0.48 : 0.48 + smoothstep01((h - 0.65) / 0.28) * 0.52;
+  const a = COMET_SOLAR_KEYS[0];
+  out.skyTopR = a[1]; out.skyTopG = a[2]; out.skyTopB = a[3];
+  out.skyBotR = a[4]; out.skyBotG = a[5]; out.skyBotB = a[6];
+  out.starVisibility = a[7]; out.ambientDarkness = a[8];
+  out.ambientShadowR = a[9]; out.ambientShadowG = a[10]; out.ambientShadowB = a[11];
+  blendAtmoTo(out, COMET_SOLAR_KEYS[1], solar);
   if (loopPhase === 'ACTIVE' && loopElapsed > 178) {
-    const redT = smoothstep01((loopElapsed - 178) / 32);
-    topR = lerp(topR, 68, redT);
-    topG = lerp(topG, 18, redT);
-    topB = lerp(topB, 26, redT);
-    botR = lerp(botR, 174, redT);
-    botG = lerp(botG, 50, redT);
-    botB = lerp(botB, 34, redT);
-    starVis = lerp(starVis, 0.48, redT);
-    ambDark = lerp(ambDark, 0.46, redT);
-    shR = lerp(shR, 34, redT);
-    shG = lerp(shG, 10, redT);
-    shB = lerp(shB, 16, redT);
+    blendAtmoTo(out, COMET_RED_TARGET, smoothstep01((loopElapsed - 178) / 32));
   }
-
-  out.skyTopR = topR;
-  out.skyTopG = topG;
-  out.skyTopB = topB;
-  out.skyBotR = botR;
-  out.skyBotG = botG;
-  out.skyBotB = botB;
-  out.starVisibility = starVis;
-  out.ambientDarkness = ambDark;
-  out.ambientShadowR = shR;
-  out.ambientShadowG = shG;
-  out.ambientShadowB = shB;
   return out;
 }
 
@@ -337,11 +262,25 @@ function createGlowSprite(size: number, r: number, g: number, b: number): HTMLCa
   return c;
 }
 
-function shortestWrapDeltaX(fromX: number, toX: number, worldWidth: number): number {
-  let dx = ((toX - fromX) % worldWidth + worldWidth) % worldWidth;
-  if (dx > worldWidth * 0.5) dx -= worldWidth;
-  return dx;
-}
+const FREQ_LIGHT_MAP: Record<string, readonly [LightTintKind, number, number, number, number]> = {
+  homeworld_freq: ['warm', 32, 0.88, 0.26, 0.85],
+  hg_freq_stele: ['gold', 34, 0.9, 0.26, 0.85],
+  comet_freq_stele: ['cyan', 34, 0.9, 0.26, 0.85],
+  hollow_freq_stele: ['violet', 34, 0.9, 0.28, 0.86],
+};
+const UPGRADE_LIGHT_MAP: Record<string, readonly [number, LightTintKind]> = {
+  upgrade_thruster_booster: [UPGRADE_BIT_THRUSTER, 'warm'],
+  upgrade_thermal_coil: [UPGRADE_BIT_THERMAL, 'gold'],
+  upgrade_resonant_nozzle: [UPGRADE_BIT_NOZZLE, 'cyan'],
+};
+const CORE_STELE_TINT: Record<string, LightTintKind> = {
+  hw_core_stele: 'warm', hg_core_stele: 'gold', comet_core_stele: 'cyan', hollow_core_stele: 'violet',
+};
+const MINI_STELE_TINT: Record<string, LightTintKind> = {
+  hw_sunwell_stele: 'gold', hw_deep_stele: 'gold', hw_derrick_stele: 'gold', hg_deep_stele: 'gold', hg_twin_stele: 'gold',
+  comet_deep_stele: 'cyan', comet_canal_stele: 'cyan', comet_starchart_stele: 'cyan',
+  hollow_deep_stele: 'violet', hollow_launcher_stele: 'violet', hollow_station_stele: 'violet', hollow_station_archive: 'violet',
+};
 
 /**
  * Lightweight zero-GC 2D dynamic lighting engine for planetary surface exploration:
@@ -350,120 +289,90 @@ function shortestWrapDeltaX(fromX: number, toX: number, worldWidth: number): num
  * - Pre-rendered radial light sprite cutouts (`destination-out`) + subtle color-temp halos (`lighter`)
  * - Full circular `wrapX` seam continuity and sub-pixel viewport alignment (desktop & portrait mobile)
  */
-export class PlanetLightingSystem {
-  public readonly atmosphere: SkyAtmosphereState;
+export function createPlanetLightingSystem(initOffW: number, initOffH: number, initialGridWidth = 720) {
+  let offW = initOffW;
+  let offH = initOffH;
+  const atmosphere = createDefaultAtmosphere();
 
-  private offW: number;
-  private offH: number;
-  private readonly lightCanvas: HTMLCanvasElement;
-  private readonly lightCtx: CanvasRenderingContext2D;
-  private lightImageData: ImageData;
-  private lightBuf32: Uint32Array;
+  const lightCanvas = document.createElement('canvas');
+  lightCanvas.width = offW;
+  lightCanvas.height = offH;
+  const lightCtx = lightCanvas.getContext('2d')!;
+  if (!lightCtx) throw new Error('Unable to create offscreen lighting 2D context');
+  let lightImageData = lightCtx.createImageData(offW, offH);
+  let lightBuf32 = new Uint32Array(lightImageData.data.buffer);
 
-  private skyFloorY: Int16Array;
-  private skyFloorStamp: Int32Array;
-  private skyFloorFrameId = 0;
-  private skyFloorGrid: CellularGrid | null = null;
-  private colFloor: Int16Array;
-  private occRaw: Float32Array;
-  private occTmp: Float32Array;
+  const skyCap = Math.max(720, initialGridWidth);
+  let skyFloorY = new Int16Array(skyCap);
+  let skyFloorStamp = new Int32Array(skyCap);
+  let skyFloorFrameId = 0;
+  let skyFloorGrid: CellularGrid | null = null;
+  const initSpan = offW + BLUR_PAD * 2;
+  let colFloor = new Int16Array(initSpan);
+  let occRaw = new Float32Array(initSpan);
+  let occTmp = new Float32Array(initSpan);
 
-  private strongBeaconActive = false;
-  private strongBeaconX = 0;
-  private strongBeaconY = 0;
+  let strongBeaconActive = false;
+  let strongBeaconX = 0;
+  let strongBeaconY = 0;
 
-  private readonly beaconRayCos: Float32Array;
-  private readonly beaconRaySin: Float32Array;
-  private readonly beaconPolySx: Float32Array;
-  private readonly beaconPolySy: Float32Array;
-  private beaconVisValid = false;
+  const cutoutSprite = createCutoutSprite(128);
+  const glowSprites: Record<Exclude<LightTintKind, 'none'>, HTMLCanvasElement> = {
+    warm: createGlowSprite(64, 255, 178, 76),
+    lava: createGlowSprite(64, 255, 96, 36),
+    cyan: createGlowSprite(64, 96, 240, 255),
+    white: createGlowSprite(64, 236, 248, 255),
+    gold: createGlowSprite(64, 255, 222, 118),
+    violet: createGlowSprite(64, 182, 132, 255),
+    red: createGlowSprite(64, 255, 84, 68),
+  };
 
-  private readonly cutoutSprite: HTMLCanvasElement;
-  private readonly glowSprites: Record<Exclude<LightTintKind, 'none'>, HTMLCanvasElement>;
-  private readonly lights: LightEntry[];
-  private lightCount = 0;
-  private frameGrid!: CellularGrid;
-  private frameCamX = 0;
-  private frameCamY = 0;
+  const beaconRayCos = new Float32Array(BEACON_VIS_RAYS);
+  const beaconRaySin = new Float32Array(BEACON_VIS_RAYS);
+  const beaconPolySx = new Float32Array(BEACON_VIS_RAYS);
+  const beaconPolySy = new Float32Array(BEACON_VIS_RAYS);
+  let beaconVisValid = false;
+  const angleStep = (Math.PI * 2) / BEACON_VIS_RAYS;
+  for (let i = 0; i < BEACON_VIS_RAYS; i++) {
+    const a = i * angleStep;
+    beaconRayCos[i] = Math.cos(a);
+    beaconRaySin[i] = Math.sin(a);
+  }
 
-  constructor(offW: number, offH: number, initialGridWidth = 720) {
-    this.offW = offW;
-    this.offH = offH;
-    this.atmosphere = createDefaultAtmosphere();
-
-    this.lightCanvas = document.createElement('canvas');
-    this.lightCanvas.width = offW;
-    this.lightCanvas.height = offH;
-    const ctx = this.lightCanvas.getContext('2d');
-    if (!ctx) throw new Error('Unable to create offscreen lighting 2D context');
-    this.lightCtx = ctx;
-    this.lightImageData = ctx.createImageData(offW, offH);
-    this.lightBuf32 = new Uint32Array(this.lightImageData.data.buffer);
-
-    const skyCap = Math.max(720, initialGridWidth);
-    this.skyFloorY = new Int16Array(skyCap);
-    this.skyFloorStamp = new Int32Array(skyCap);
-    const span = offW + BLUR_PAD * 2;
-    this.colFloor = new Int16Array(span);
-    this.occRaw = new Float32Array(span);
-    this.occTmp = new Float32Array(span);
-
-    // Pre-rendered radial sprites (created once, zero per-frame createRadialGradient / shadowBlur!)
-    this.cutoutSprite = createCutoutSprite(128);
-    this.glowSprites = {
-      warm: createGlowSprite(64, 255, 178, 76),
-      lava: createGlowSprite(64, 255, 96, 36),
-      cyan: createGlowSprite(64, 96, 240, 255),
-      white: createGlowSprite(64, 236, 248, 255),
-      gold: createGlowSprite(64, 255, 222, 118),
-      violet: createGlowSprite(64, 182, 132, 255),
-      red: createGlowSprite(64, 255, 84, 68),
+  const lights = new Array<LightEntry>(MAX_LIGHTS);
+  for (let i = 0; i < MAX_LIGHTS; i++) {
+    lights[i] = {
+      sx: 0,
+      sy: 0,
+      radius: 0,
+      cutoutAlpha: 0,
+      tint: 'none',
+      tintAlpha: 0,
+      tintScale: 1,
+      clipBeaconVis: false,
     };
-
-    // Pre-computed unit directions & reusable vertex buffers for zero-GC 64-ray beacon visibility polygon
-    this.beaconRayCos = new Float32Array(BEACON_VIS_RAYS);
-    this.beaconRaySin = new Float32Array(BEACON_VIS_RAYS);
-    this.beaconPolySx = new Float32Array(BEACON_VIS_RAYS);
-    this.beaconPolySy = new Float32Array(BEACON_VIS_RAYS);
-    const angleStep = (Math.PI * 2) / BEACON_VIS_RAYS;
-    for (let i = 0; i < BEACON_VIS_RAYS; i++) {
-      const a = i * angleStep;
-      this.beaconRayCos[i] = Math.cos(a);
-      this.beaconRaySin[i] = Math.sin(a);
-    }
-
-    // Fixed zero-GC point-light pool
-    this.lights = new Array<LightEntry>(MAX_LIGHTS);
-    for (let i = 0; i < MAX_LIGHTS; i++) {
-      this.lights[i] = {
-        sx: 0,
-        sy: 0,
-        radius: 0,
-        cutoutAlpha: 0,
-        tint: 'none',
-        tintAlpha: 0,
-        tintScale: 1,
-        clipBeaconVis: false,
-      };
-    }
   }
+  let lightCount = 0;
+  let frameGrid!: CellularGrid;
+  let frameCamX = 0;
+  let frameCamY = 0;
 
-  public resize(offW: number, offH: number): void {
-    if (offW === this.offW && offH === this.offH) return;
-    this.offW = offW;
-    this.offH = offH;
-    this.lightCanvas.width = offW;
-    this.lightCanvas.height = offH;
-    this.lightImageData = this.lightCtx.createImageData(offW, offH);
-    this.lightBuf32 = new Uint32Array(this.lightImageData.data.buffer);
+  function resize(newW: number, newH: number): void {
+    if (newW === offW && newH === offH) return;
+    offW = newW;
+    offH = newH;
+    lightCanvas.width = offW;
+    lightCanvas.height = offH;
+    lightImageData = lightCtx.createImageData(offW, offH);
+    lightBuf32 = new Uint32Array(lightImageData.data.buffer);
 
     const span = offW + BLUR_PAD * 2;
-    this.colFloor = new Int16Array(span);
-    this.occRaw = new Float32Array(span);
-    this.occTmp = new Float32Array(span);
+    colFloor = new Int16Array(span);
+    occRaw = new Float32Array(span);
+    occTmp = new Float32Array(span);
   }
 
-  public updateAtmosphere(
+  function updateAtmosphere(
     planetId: PlanetId,
     loopPhase: LoopPhase,
     loopElapsed: number,
@@ -471,7 +380,7 @@ export class PlanetLightingSystem {
     ambientHeat: number
   ): SkyAtmosphereState {
     return computePlanetAtmosphere(
-      this.atmosphere,
+      atmosphere,
       planetId,
       loopPhase,
       loopElapsed,
@@ -480,16 +389,16 @@ export class PlanetLightingSystem {
     );
   }
 
-  public setBeaconLightState(
+  function setBeaconLightState(
     beaconActive: boolean,
     beaconOnPlanet: boolean,
     beaconX: number,
     beaconY: number,
     beaconState: ScoutBeaconState
   ): void {
-    this.strongBeaconActive = beaconActive && beaconOnPlanet && beaconState !== 'buried';
-    this.strongBeaconX = beaconX;
-    this.strongBeaconY = beaconY;
+    strongBeaconActive = beaconActive && beaconOnPlanet && beaconState !== 'buried';
+    strongBeaconX = beaconX;
+    strongBeaconY = beaconY;
   }
 
   /**
@@ -498,21 +407,21 @@ export class PlanetLightingSystem {
    * - Under direct daytime / perihelion skylight (wy <= skyFloorY[x] + 4 and strong ambient daylight).
    * The astronaut's tight r=15 anti-softlock glow never satisfies strong illumination.
    */
-  public isStrongLit(grid: CellularGrid, wx: number, wy: number): boolean {
-    if (this.strongBeaconActive) {
-      const dx = grid.shortestDeltaX(this.strongBeaconX, wx);
-      const dy = wy - this.strongBeaconY;
+  function isStrongLit(grid: CellularGrid, wx: number, wy: number): boolean {
+    if (strongBeaconActive) {
+      const dx = grid.shortestDeltaX(strongBeaconX, wx);
+      const dy = wy - strongBeaconY;
       if (
         dx * dx + dy * dy <= BEACON_STRONG_LIGHT_RADIUS_SQ &&
-        this.hasLineOfSight(grid, this.strongBeaconX, this.strongBeaconY, wx, wy)
+        hasLineOfSight(grid, strongBeaconX, strongBeaconY, wx, wy)
       ) {
         return true;
       }
     }
 
-    if (this.atmosphere.ambientDarkness <= STRONG_SKYLIGHT_MAX_DARKNESS) {
+    if (atmosphere.ambientDarkness <= STRONG_SKYLIGHT_MAX_DARKNESS) {
       const ix = grid.wrapX(Math.round(wx));
-      const floorY = this.getSkyFloorY(grid, ix);
+      const floorY = getSkyFloorY(grid, ix);
       if (wy <= floorY + 4) {
         return true;
       }
@@ -521,7 +430,7 @@ export class PlanetLightingSystem {
     return false;
   }
 
-  private computeColumnSkyFloorY(grid: CellularGrid, wx: number): number {
+  function computeColumnSkyFloorY(grid: CellularGrid, wx: number): number {
     const w = grid.width;
     const h = grid.height;
     const cells = grid.cells;
@@ -535,24 +444,24 @@ export class PlanetLightingSystem {
     return h;
   }
 
-  private getSkyFloorY(grid: CellularGrid, ix: number): number {
+  function getSkyFloorY(grid: CellularGrid, ix: number): number {
     if (
-      this.skyFloorGrid === grid &&
+      skyFloorGrid === grid &&
       ix >= 0 &&
-      ix < this.skyFloorStamp.length &&
-      this.skyFloorStamp[ix] === this.skyFloorFrameId
+      ix < skyFloorStamp.length &&
+      skyFloorStamp[ix] === skyFloorFrameId
     ) {
-      return this.skyFloorY[ix];
+      return skyFloorY[ix];
     }
-    const floorY = this.computeColumnSkyFloorY(grid, ix);
-    if (this.skyFloorGrid === grid && ix >= 0 && ix < this.skyFloorStamp.length) {
-      this.skyFloorY[ix] = floorY;
-      this.skyFloorStamp[ix] = this.skyFloorFrameId;
+    const floorY = computeColumnSkyFloorY(grid, ix);
+    if (skyFloorGrid === grid && ix >= 0 && ix < skyFloorStamp.length) {
+      skyFloorY[ix] = floorY;
+      skyFloorStamp[ix] = skyFloorFrameId;
     }
     return floorY;
   }
 
-  private hasLineOfSight(grid: CellularGrid, x0: number, y0: number, x1: number, y1: number): boolean {
+  function hasLineOfSight(grid: CellularGrid, x0: number, y0: number, x1: number, y1: number): boolean {
     const w = grid.width;
     const h = grid.height;
     const cells = grid.cells;
@@ -604,7 +513,7 @@ export class PlanetLightingSystem {
    * Rays pass cleanly through EMPTY, GLASS, WATER, STEAM, and FIRE, stop at opaque solids (+2.5px wall edge),
    * and wrap seamlessly across circular planet world boundaries.
    */
-  private computeBeaconVisibility(
+  function computeBeaconVisibility(
     grid: CellularGrid,
     baseCamX: number,
     baseCamY: number,
@@ -612,8 +521,6 @@ export class PlanetLightingSystem {
     wy: number,
     maxRadius: number
   ): boolean {
-    const offW = this.offW;
-    const offH = this.offH;
     const sx = offW * 0.5 + grid.shortestDeltaX(baseCamX + offW * 0.5, wx);
     const sy = wy - baseCamY;
     if (sx + maxRadius < 0 || sx - maxRadius > offW || sy + maxRadius < 0 || sy - maxRadius > offH) {
@@ -623,15 +530,11 @@ export class PlanetLightingSystem {
     const w = grid.width;
     const h = grid.height;
     const cells = grid.cells;
-    const rayCos = this.beaconRayCos;
-    const raySin = this.beaconRaySin;
-    const polySx = this.beaconPolySx;
-    const polySy = this.beaconPolySy;
     const maxDist = maxRadius + 2;
 
     for (let i = 0; i < BEACON_VIS_RAYS; i++) {
-      const cos = rayCos[i];
-      const sin = raySin[i];
+      const cos = beaconRayCos[i];
+      const sin = beaconRaySin[i];
       let hitDist = maxDist;
 
       for (let d = BEACON_RAY_STEP; d <= maxDist; d += BEACON_RAY_STEP) {
@@ -662,8 +565,8 @@ export class PlanetLightingSystem {
         }
       }
 
-      polySx[i] = sx + cos * hitDist;
-      polySy[i] = sy + sin * hitDist;
+      beaconPolySx[i] = sx + cos * hitDist;
+      beaconPolySy[i] = sy + sin * hitDist;
     }
     return true;
   }
@@ -671,7 +574,7 @@ export class PlanetLightingSystem {
   /**
    * Computes skylight floor table, cave shadow field, and punches out all dynamic & scene point lights.
    */
-  public prepareFrame(
+  function prepareFrame(
     grid: CellularGrid,
     meta: PlanetInstanceMeta,
     def: PlanetDefinition,
@@ -682,16 +585,14 @@ export class PlanetLightingSystem {
   ): void {
     const w = grid.width;
     const h = grid.height;
-    const offW = this.offW;
-    const offH = this.offH;
     const span = offW + BLUR_PAD * 2;
 
-    if (this.skyFloorY.length < w) {
-      this.skyFloorY = new Int16Array(w);
-      this.skyFloorStamp = new Int32Array(w);
+    if (skyFloorY.length < w) {
+      skyFloorY = new Int16Array(w);
+      skyFloorStamp = new Int32Array(w);
     }
 
-    this.setBeaconLightState(
+    setBeaconLightState(
       dyn.beaconActive,
       dyn.beaconOnPlanet,
       dyn.beaconX,
@@ -700,23 +601,20 @@ export class PlanetLightingSystem {
     );
 
     // 1. Scan visible columns (+ blur margin) from y=0 to first 2-cell opaque solid (prevents 1px falling sand flicker)
-    this.skyFloorFrameId++;
-    this.skyFloorGrid = grid;
-    const frameId = this.skyFloorFrameId;
-    const skyFloor = this.skyFloorY;
-    const skyStamp = this.skyFloorStamp;
-    const colFloor = this.colFloor;
+    skyFloorFrameId++;
+    skyFloorGrid = grid;
+    const frameId = skyFloorFrameId;
     for (let i = 0; i < span; i++) {
       let wx = (baseCamX + i - BLUR_PAD) % w;
       if (wx < 0) wx += w;
-      const floorY = this.computeColumnSkyFloorY(grid, wx);
-      skyFloor[wx] = floorY;
-      skyStamp[wx] = frameId;
+      const floorY = computeColumnSkyFloorY(grid, wx);
+      skyFloorY[wx] = floorY;
+      skyFloorStamp[wx] = frameId;
       colFloor[i] = floorY;
     }
 
     // 2. Build darkness + smooth horizontal cave-shadow field in lightBuf32
-    const atmo = this.atmosphere;
+    const atmo = atmosphere;
     const ambDark = atmo.ambientDarkness;
     const caveMax = atmo.caveMaxDarkness;
     const ambR = atmo.ambientShadowR;
@@ -726,9 +624,7 @@ export class PlanetLightingSystem {
     const cavG = atmo.caveShadowG;
     const cavB = atmo.caveShadowB;
 
-    const occRaw = this.occRaw;
-    const occTmp = this.occTmp;
-    const buf32 = this.lightBuf32;
+    const buf32 = lightBuf32;
     const mantleStartY = def.mantleStartY;
     const hasDeepMantle = mantleStartY !== undefined && h > mantleStartY + 32;
     const coreZone = meta.coreTransitZone;
@@ -809,31 +705,31 @@ export class PlanetLightingSystem {
       }
     }
 
-    const lctx = this.lightCtx;
+    const lctx = lightCtx;
     lctx.globalCompositeOperation = 'source-over';
     lctx.globalAlpha = 1;
-    lctx.putImageData(this.lightImageData, 0, 0);
+    lctx.putImageData(lightImageData, 0, 0);
 
     // 3. Collect all point lights into fixed pool (zero allocations)
-    this.lightCount = 0;
-    this.beaconVisValid = false;
-    this.frameGrid = grid;
-    this.frameCamX = baseCamX;
-    this.frameCamY = baseCamY;
-    this.collectSceneLights(grid, meta, baseCamX, baseCamY, animTick, dyn);
-    this.collectLavaAndFireLights(grid, meta, baseCamX, baseCamY, animTick);
+    lightCount = 0;
+    beaconVisValid = false;
+    frameGrid = grid;
+    frameCamX = baseCamX;
+    frameCamY = baseCamY;
+    collectSceneLights(grid, meta, baseCamX, baseCamY, animTick, dyn);
+    collectLavaAndFireLights(grid, meta, baseCamX, baseCamY, animTick);
 
     // 4. Punch out darkness mask with pre-rendered radial light sprite (`destination-out`)
     // Active Scout Beacon lights are clipped to the 2D visibility polygon so walls strictly block light!
-    if (this.lightCount > 0) {
+    if (lightCount > 0) {
       lctx.globalCompositeOperation = 'destination-out';
       lctx.imageSmoothingEnabled = true;
-      const sprite = this.cutoutSprite;
+      const sprite = cutoutSprite;
       let clipped = false;
-      for (let i = 0; i < this.lightCount; i++) {
-        const lt = this.lights[i];
+      for (let i = 0; i < lightCount; i++) {
+        const lt = lights[i];
         if (lt.cutoutAlpha <= 0.005 || lt.radius <= 0.5) continue;
-        clipped = this.syncBeaconClip(lctx, clipped, lt.clipBeaconVis && this.beaconVisValid, 'destination-out', 0, 0, 1, 0, 0);
+        clipped = syncBeaconClip(lctx, clipped, lt.clipBeaconVis && beaconVisValid, 'destination-out', 0, 0, 1, 0, 0);
         lctx.globalAlpha = lt.cutoutAlpha;
         const r = lt.radius;
         lctx.drawImage(sprite, lt.sx - r, lt.sy - r, r * 2, r * 2);
@@ -844,7 +740,7 @@ export class PlanetLightingSystem {
     }
   }
 
-  private syncBeaconClip(
+  function syncBeaconClip(
     ctx: CanvasRenderingContext2D,
     clipped: boolean,
     needClip: boolean,
@@ -859,8 +755,8 @@ export class PlanetLightingSystem {
       ctx.save();
       ctx.beginPath();
       for (let k = 0; k < BEACON_VIS_RAYS; k++) {
-        const px = ox + (this.beaconPolySx[k] - fx) * scale;
-        const py = oy + (this.beaconPolySy[k] - fy) * scale;
+        const px = ox + (beaconPolySx[k] - fx) * scale;
+        const py = oy + (beaconPolySy[k] - fy) * scale;
         if (k === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
@@ -881,7 +777,7 @@ export class PlanetLightingSystem {
    * Composites the darkness mask and subtle color-temperature halos into the clipped planet viewport
    * with exact sub-pixel alignment matching the terrain offscreen canvas.
    */
-  public compositeToViewport(
+  function compositeToViewport(
     ctx: CanvasRenderingContext2D,
     offsetX: number,
     offsetY: number,
@@ -889,15 +785,11 @@ export class PlanetLightingSystem {
     fracX: number,
     fracY: number
   ): void {
-    const offW = this.offW;
-    const offH = this.offH;
-
-    // 1. Darkness & cave occlusion layer (smoothly aligned at exact sub-pixel camera offset)
     ctx.imageSmoothingEnabled = true;
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
     ctx.drawImage(
-      this.lightCanvas,
+      lightCanvas,
       0,
       0,
       offW,
@@ -909,14 +801,14 @@ export class PlanetLightingSystem {
     );
 
     // 2. Subtle additive color-temperature halos (`lighter`) using pre-rendered sprites
-    if (this.lightCount > 0) {
+    if (lightCount > 0) {
       ctx.globalCompositeOperation = 'lighter';
-      const sprites = this.glowSprites;
+      const sprites = glowSprites;
       let clipped = false;
-      for (let i = 0; i < this.lightCount; i++) {
-        const lt = this.lights[i];
+      for (let i = 0; i < lightCount; i++) {
+        const lt = lights[i];
         if (lt.tint === 'none' || lt.tintAlpha <= 0.005) continue;
-        clipped = this.syncBeaconClip(ctx, clipped, lt.clipBeaconVis && this.beaconVisValid, 'lighter', offsetX, offsetY, scale, fracX, fracY);
+        clipped = syncBeaconClip(ctx, clipped, lt.clipBeaconVis && beaconVisValid, 'lighter', offsetX, offsetY, scale, fracX, fracY);
         const r = lt.radius * lt.tintScale * scale;
         const cx = offsetX + (lt.sx - fracX) * scale;
         const cy = offsetY + (lt.sy - fracY) * scale;
@@ -931,19 +823,19 @@ export class PlanetLightingSystem {
     ctx.imageSmoothingEnabled = false;
   }
 
-  private estimateLocalDarkness(sx: number, wy: number): number {
-    const span = this.offW + BLUR_PAD * 2;
+  function estimateLocalDarkness(sx: number, wy: number): number {
+    const span = offW + BLUR_PAD * 2;
     let colIdx = Math.round(sx) + BLUR_PAD;
     if (colIdx < 0) colIdx = 0;
     else if (colIdx >= span) colIdx = span - 1;
-    const floorY = this.colFloor[colIdx];
+    const floorY = colFloor[colIdx];
     const depth = wy - (floorY + 2);
     const cave = depth <= 0 ? 0 : depth >= CAVE_FADE_DEPTH ? 1 : depth * INV_CAVE_FADE_DEPTH;
-    const amb = this.atmosphere.ambientDarkness;
-    return amb + (this.atmosphere.caveMaxDarkness - amb) * cave;
+    const amb = atmosphere.ambientDarkness;
+    return amb + (atmosphere.caveMaxDarkness - amb) * cave;
   }
 
-  private pushWorldLight(
+  function pushWorldLight(
     wx: number,
     wy: number,
     radius: number,
@@ -954,23 +846,21 @@ export class PlanetLightingSystem {
     alwaysVisibleTint = false,
     clipBeaconVis = false
   ): void {
-    if (this.lightCount >= MAX_LIGHTS) return;
-    const offW = this.offW;
-    const offH = this.offH;
-    const sx = offW * 0.5 + this.frameGrid.shortestDeltaX(this.frameCamX + offW * 0.5, wx);
-    const sy = wy - this.frameCamY;
+    if (lightCount >= MAX_LIGHTS) return;
+    const sx = offW * 0.5 + frameGrid.shortestDeltaX(frameCamX + offW * 0.5, wx);
+    const sy = wy - frameCamY;
     if (sx + radius < 0 || sx - radius > offW || sy + radius < 0 || sy - radius > offH) {
       return;
     }
 
     let finalTintAlpha = tintAlpha;
     if (tint !== 'none' && tintAlpha > 0) {
-      const localDark = this.estimateLocalDarkness(sx, wy);
+      const localDark = estimateLocalDarkness(sx, wy);
       const scaleFactor = alwaysVisibleTint ? 0.35 + 0.65 * localDark : 0.14 + 0.86 * localDark;
       finalTintAlpha = tintAlpha * scaleFactor;
     }
 
-    const slot = this.lights[this.lightCount++];
+    const slot = lights[lightCount++];
     slot.sx = sx;
     slot.sy = sy;
     slot.radius = radius;
@@ -981,7 +871,7 @@ export class PlanetLightingSystem {
     slot.clipBeaconVis = clipBeaconVis;
   }
 
-  private collectSceneLights(
+  function collectSceneLights(
     grid: CellularGrid,
     meta: PlanetInstanceMeta,
     baseCamX: number,
@@ -989,47 +879,55 @@ export class PlanetLightingSystem {
     animTick: number,
     dyn: DynamicLightContext
   ): void {
-    // 1. Astronaut close-range micro-glow (r=15 normal; temporarily expands to r=36 violet-gold beacon during Core Overcharge!)
+    // 1. Astronaut close-range micro-glow (r=15 normal; 3-stage Core Overcharge radius curve: 36 -> 30 -> 22)
     if (dyn.astroCoreOvercharge) {
-      const urgent = dyn.astroOverchargeTimer > 0 && dyn.astroOverchargeTimer <= 6;
-      const flicker = urgent
-        ? Math.sin(animTick * 0.85) * 3.2
-        : Math.sin(animTick * 0.22) * 1.8;
+      const rem = dyn.astroOverchargeTimer;
+      let baseR = 36;
+      let flicker: number;
+      if (rem > 0 && rem <= 5) {
+        baseR = 22 + (rem / 5) * 8;
+        flicker = Math.sin(animTick * 0.9) * 3.5;
+      } else if (rem > 5 && rem <= 15) {
+        baseR = 30 + ((rem - 5) / 10) * 6;
+        flicker = Math.sin(animTick * 0.45) * 2.2;
+      } else {
+        flicker = Math.sin(animTick * 0.22) * 1.8;
+      }
       const ax = dyn.astroX + dyn.astroFacing * 1.2;
       const ay = dyn.astroY - 8;
-      this.pushWorldLight(ax, ay, 36 + flicker, 0.95, 'violet', 0.24, 0.92, true);
-      this.pushWorldLight(ax, ay, 19 + flicker * 0.4, 0.88, 'gold', 0.18, 0.78, true);
+      pushWorldLight(ax, ay, baseR + flicker, 0.95, 'violet', 0.24, 0.92, true);
+      pushWorldLight(ax, ay, baseR * 0.53 + flicker * 0.4, 0.88, 'gold', 0.18, 0.78, true);
     } else {
-      this.pushWorldLight(dyn.astroX + dyn.astroFacing * 1.2, dyn.astroY - 8, 15, 0.68, 'white', 0.1, 0.68);
+      pushWorldLight(dyn.astroX + dyn.astroFacing * 1.2, dyn.astroY - 8, 15, 0.68, 'white', 0.1, 0.68);
     }
 
     // 2. Jetpack thrust warm exhaust glow (short local glow)
     if (dyn.astroJetpacking) {
       const jetFlicker = Math.sin(animTick * 0.55) * 1.8;
-      this.pushWorldLight(dyn.astroX - dyn.astroFacing * 3.5, dyn.astroY - 2, 18 + jetFlicker, 0.58, 'warm', 0.2, 0.8, true);
+      pushWorldLight(dyn.astroX - dyn.astroFacing * 3.5, dyn.astroY - 2, 18 + jetFlicker, 0.58, 'warm', 0.2, 0.8, true);
     }
 
     // 3. Scout Beacon primary portable floodlight (full power r=70 even while flying as an abyss flare!)
     if (dyn.beaconActive && dyn.beaconOnPlanet) {
       if (dyn.beaconState === 'buried') {
         if ((animTick & 24) < 12) {
-          this.pushWorldLight(dyn.beaconX, dyn.beaconY, 10, 0.3, 'red', 0.24, 0.85, true);
+          pushWorldLight(dyn.beaconX, dyn.beaconY, 10, 0.3, 'red', 0.24, 0.85, true);
         }
       } else {
         const breath = (0.5 + 0.5 * Math.sin(animTick * 0.07)) * 2.5;
         const beaconR = BEACON_STRONG_LIGHT_RADIUS + breath;
-        this.beaconVisValid = this.computeBeaconVisibility(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, beaconR);
-        const clip = this.beaconVisValid;
-        this.pushWorldLight(dyn.beaconX, dyn.beaconY, beaconR, 1.0, 'cyan', 0.22, 0.9, true, clip);
-        this.pushWorldLight(dyn.beaconX, dyn.beaconY, 36 + breath * 0.4, 1.0, 'white', 0.18, 0.78, true, clip);
-        this.pushWorldLight(dyn.beaconX, dyn.beaconY, 18, 0.9, 'warm', 0.1, 0.72, true, clip);
+        beaconVisValid = computeBeaconVisibility(grid, baseCamX, baseCamY, dyn.beaconX, dyn.beaconY, beaconR);
+        const clip = beaconVisValid;
+        pushWorldLight(dyn.beaconX, dyn.beaconY, beaconR, 1.0, 'cyan', 0.22, 0.9, true, clip);
+        pushWorldLight(dyn.beaconX, dyn.beaconY, 36 + breath * 0.4, 1.0, 'white', 0.18, 0.78, true, clip);
+        pushWorldLight(dyn.beaconX, dyn.beaconY, 18, 0.9, 'warm', 0.1, 0.72, true, clip);
       }
     }
 
     // 5. Campfire (warm flickering orange hearth)
     if (meta.campfireX !== undefined && meta.campfireY !== undefined) {
       const cfFlick = Math.sin(animTick * 0.19) * 3 + Math.sin(animTick * 0.43) * 1.8;
-      this.pushWorldLight(meta.campfireX, meta.campfireY - 4, 62 + cfFlick, 1.0, 'warm', 0.32, 0.92, true);
+      pushWorldLight(meta.campfireX, meta.campfireY - 4, 62 + cfFlick, 1.0, 'warm', 0.32, 0.92, true);
     }
 
     // 6. Trail Lanterns (Homeworld extras.lanterns)
@@ -1037,155 +935,55 @@ export class PlanetLightingSystem {
     if (lanterns && lanterns.length > 0) {
       for (let i = 0; i < lanterns.length; i++) {
         const lamp = lanterns[i];
-        this.pushWorldLight(lamp.x + 3, lamp.y - 9, 36 + Math.sin(animTick * 0.15 + lamp.x * 0.37) * 2, 0.86, 'warm', 0.22, 0.85);
+        pushWorldLight(lamp.x + 3, lamp.y - 9, 36 + Math.sin(animTick * 0.15 + lamp.x * 0.37) * 2, 0.86, 'warm', 0.22, 0.85);
       }
     }
 
     // 7. Parked Spaceship cabin & landing deck glow
-    this.pushWorldLight(meta.shipX, meta.shipY - 15, 50, 0.92, 'cyan', 0.18, 0.85);
+    pushWorldLight(meta.shipX, meta.shipY - 15, 50, 0.92, 'cyan', 0.18, 0.85);
     if ((animTick & 24) < 12) {
-      this.pushWorldLight(meta.shipX, meta.shipY - 34, 16, 0.5, dyn.shipUnlocked ? 'cyan' : 'red', 0.22, 0.8, true);
+      pushWorldLight(meta.shipX, meta.shipY - 34, 16, 0.5, dyn.shipUnlocked ? 'cyan' : 'red', 0.22, 0.8, true);
     }
 
     // 8. Underground Ancient Oxygen Crystals / Vents (softly narrowed r=22 beacon)
     const vents = meta.oxygenVents;
     for (let i = 0; i < vents.length; i++) {
       const vent = vents[i];
-      this.pushWorldLight(vent.x, vent.y - 5, 22 + Math.sin(animTick * 0.09 + vent.x * 0.13) * 1.2, 0.78, 'cyan', 0.18, 0.8, true);
+      pushWorldLight(vent.x, vent.y - 5, 22 + Math.sin(animTick * 0.09 + vent.x * 0.13) * 1.2, 0.78, 'cyan', 0.18, 0.8, true);
     }
 
-    // 9. Key Ancient Interactables (restrained landmarks so indoor/underground clues stay findable)
+    // 9. Key Ancient Interactables
     const interactables = meta.interactables;
     for (let i = 0; i < interactables.length; i++) {
       const item = interactables[i];
-      switch (item.kind) {
-        case 'memory_statue': {
-          if ((dyn.relicMask & 1) !== 0) break;
-          const active = dyn.statueLinked || dyn.memoryPulse > 0;
-          const pulseBoost = dyn.memoryPulse > 0 ? Math.sin((1 - dyn.memoryPulse / 2.4) * Math.PI) * 32 : 0;
-          this.pushWorldLight(
-            item.x,
-            item.y - 14,
-            (active ? 36 : 26) + pulseBoost + Math.sin(animTick * 0.1) * 2,
-            active ? 0.96 : 0.78,
-            active ? 'cyan' : 'violet',
-            active ? 0.28 : 0.22,
-            0.88,
-            true
-          );
-          break;
+      const k = item.kind;
+      if (k === 'memory_statue') {
+        if ((dyn.relicMask & 1) !== 0) continue;
+        const active = dyn.statueLinked || dyn.memoryPulse > 0;
+        const pulseBoost = dyn.memoryPulse > 0 ? Math.sin((1 - dyn.memoryPulse / 2.4) * Math.PI) * 32 : 0;
+        pushWorldLight(item.x, item.y - 14, (active ? 36 : 26) + pulseBoost + Math.sin(animTick * 0.1) * 2, active ? 0.96 : 0.78, active ? 'cyan' : 'violet', active ? 0.28 : 0.22, 0.88, true);
+      } else if (k === 'code_terminal') {
+        pushWorldLight(item.x, item.y - 10, 28, 0.84, 'gold', 0.2, 0.82);
+      } else if (k === 'echo_core_console') {
+        pushWorldLight(item.x, item.y - 16, 48 + Math.sin(animTick * 0.09) * 3.5, 0.96, 'gold', 0.28, 0.9, true);
+      } else if (k === 'relic_sand_prism' || k === 'relic_singularity_core') {
+        const isSand = k === 'relic_sand_prism';
+        if ((dyn.relicMask & (isSand ? 2 : 4)) === 0) {
+          pushWorldLight(item.x, item.y - 12, 26, 0.85, isSand ? 'gold' : 'violet', 0.28, 0.85, true);
         }
-        case 'code_terminal':
-          this.pushWorldLight(item.x, item.y - 10, 28, 0.84, 'gold', 0.2, 0.82);
-          break;
-        case 'echo_core_console':
-          this.pushWorldLight(item.x, item.y - 16, 48 + Math.sin(animTick * 0.09) * 3.5, 0.96, 'gold', 0.28, 0.9, true);
-          break;
-        case 'homeworld_freq':
-        case 'hg_freq_stele':
-        case 'comet_freq_stele':
-        case 'hollow_freq_stele': {
-          const isHw = item.kind === 'homeworld_freq';
-          const isHol = item.kind === 'hollow_freq_stele';
-          const tint: LightTintKind = isHw
-            ? 'warm'
-            : item.kind === 'hg_freq_stele'
-              ? 'gold'
-              : isHol
-                ? 'violet'
-                : 'cyan';
-          this.pushWorldLight(
-            item.x,
-            item.y - 10,
-            (isHw ? 32 : 34) + Math.sin(animTick * 0.12) * 2,
-            isHw ? 0.88 : 0.9,
-            tint,
-            isHol ? 0.28 : 0.26,
-            isHol ? 0.86 : 0.85,
-            true
-          );
-          break;
+      } else if (k === 'hw_hollow_tablet' || k === 'hg_hollow_seal' || k === 'comet_hollow_archive') {
+        if (isStrongLit(grid, item.x, item.y - 9)) {
+          pushWorldLight(item.x, item.y - 9, 22 + Math.sin(animTick * 0.11) * 1.5, 0.72, 'violet', 0.22, 0.82, true);
         }
-        case 'relic_sand_prism':
-          if ((dyn.relicMask & 2) === 0) {
-            this.pushWorldLight(item.x, item.y - 12, 26, 0.85, 'gold', 0.28, 0.85, true);
-          }
-          break;
-        case 'relic_singularity_core':
-          if ((dyn.relicMask & 4) === 0) {
-            this.pushWorldLight(item.x, item.y - 12, 26, 0.85, 'violet', 0.28, 0.85, true);
-          }
-          break;
-        case 'upgrade_thruster_booster':
-          if ((dyn.upgradeMask & UPGRADE_BIT_THRUSTER) === 0) {
-            this.pushWorldLight(item.x, item.y - 12, 28 + Math.sin(animTick * 0.12) * 1.8, 0.86, 'warm', 0.28, 0.86, true);
-          }
-          break;
-        case 'upgrade_thermal_coil':
-          if ((dyn.upgradeMask & UPGRADE_BIT_THERMAL) === 0) {
-            this.pushWorldLight(item.x, item.y - 12, 28 + Math.sin(animTick * 0.12) * 1.8, 0.86, 'gold', 0.28, 0.86, true);
-          }
-          break;
-        case 'upgrade_resonant_nozzle':
-          if ((dyn.upgradeMask & UPGRADE_BIT_NOZZLE) === 0) {
-            this.pushWorldLight(item.x, item.y - 12, 28 + Math.sin(animTick * 0.12) * 1.8, 0.86, 'cyan', 0.28, 0.86, true);
-          }
-          break;
-        case 'hw_hollow_tablet':
-        case 'hg_hollow_seal':
-        case 'comet_hollow_archive':
-          if (this.isStrongLit(grid, item.x, item.y - 9)) {
-            this.pushWorldLight(item.x, item.y - 9, 22 + Math.sin(animTick * 0.11) * 1.5, 0.72, 'violet', 0.22, 0.82, true);
-          }
-          break;
-        case 'hw_sunwell_stele':
-        case 'hw_deep_stele':
-        case 'hw_derrick_stele':
-        case 'hg_deep_stele':
-        case 'hg_twin_stele':
-        case 'comet_deep_stele':
-        case 'comet_canal_stele':
-        case 'comet_starchart_stele':
-        case 'hollow_deep_stele':
-        case 'hollow_launcher_stele':
-        case 'hollow_station_stele':
-        case 'hollow_station_archive': {
-          const steleTint: LightTintKind =
-            item.kind === 'comet_deep_stele' || item.kind === 'comet_canal_stele' || item.kind === 'comet_starchart_stele'
-              ? 'cyan'
-              : item.kind === 'hollow_deep_stele' ||
-                  item.kind === 'hollow_launcher_stele' ||
-                  item.kind === 'hollow_station_stele' ||
-                  item.kind === 'hollow_station_archive'
-                ? 'violet'
-                : 'gold';
-          this.pushWorldLight(item.x, item.y - 9, 18 + Math.sin(animTick * 0.1) * 1.5, 0.55, steleTint, 0.18, 0.8, true);
-          break;
-        }
-        case 'hw_core_stele':
-        case 'hg_core_stele':
-        case 'comet_core_stele':
-        case 'hollow_core_stele': {
-          const coreTint: LightTintKind =
-            item.kind === 'hw_core_stele'
-              ? 'warm'
-              : item.kind === 'hg_core_stele'
-                ? 'gold'
-                : item.kind === 'comet_core_stele'
-                  ? 'cyan'
-                  : 'violet';
-          this.pushWorldLight(
-            item.x,
-            item.y - 10,
-            24 + Math.sin(animTick * 0.1) * 1.8,
-            0.78,
-            coreTint,
-            0.22,
-            0.84,
-            true
-          );
-          break;
-        }
+      } else {
+        const f = FREQ_LIGHT_MAP[k];
+        const u = UPGRADE_LIGHT_MAP[k];
+        const c = CORE_STELE_TINT[k];
+        const m = MINI_STELE_TINT[k];
+        if (f) pushWorldLight(item.x, item.y - 10, f[1] + Math.sin(animTick * 0.12) * 2, f[2], f[0], f[3], f[4], true);
+        else if (u && (dyn.upgradeMask & u[0]) === 0) pushWorldLight(item.x, item.y - 12, 28 + Math.sin(animTick * 0.12) * 1.8, 0.86, u[1], 0.28, 0.86, true);
+        else if (c) pushWorldLight(item.x, item.y - 10, 24 + Math.sin(animTick * 0.1) * 1.8, 0.78, c, 0.22, 0.84, true);
+        else if (m) pushWorldLight(item.x, item.y - 9, 18 + Math.sin(animTick * 0.1) * 1.5, 0.55, m, 0.18, 0.8, true);
       }
     }
 
@@ -1195,18 +993,18 @@ export class PlanetLightingSystem {
         const s = meta.sensors[i];
         if (s.id === 'obs_sand_lamp' && (s.active || s.ratio > 0.15)) {
           const power = s.active ? 1 : s.ratio * 0.6;
-          this.pushWorldLight(445, 98, (s.active ? 38 : 22) + Math.sin(animTick * 0.12) * 2, 0.9 * power, 'gold', 0.26 * power, 0.9, true);
+          pushWorldLight(445, 98, (s.active ? 38 : 22) + Math.sin(animTick * 0.12) * 2, 0.9 * power, 'gold', 0.26 * power, 0.9, true);
           break;
         }
       }
     } else if (meta.planetId === 'comet') {
       const isHot = dyn.loopElapsed >= 65 && dyn.loopElapsed <= 125;
-      this.pushWorldLight(236, 82, 20, 0.65, isHot ? 'warm' : 'cyan', 0.18, 0.8);
+      pushWorldLight(236, 82, 20, 0.65, isHot ? 'warm' : 'cyan', 0.18, 0.8);
     } else if (meta.planetId === 'hourglass' && dyn.loopElapsed >= 112) {
-      this.pushWorldLight(595, 58, 24, 0.68, 'gold', 0.18, 0.82);
+      pushWorldLight(595, 58, 24, 0.68, 'gold', 0.18, 0.82);
     } else if (meta.planetId === 'hollow') {
-      this.pushWorldLight(320, 230, 44 + Math.sin(animTick * 0.1) * 3, 0.84, 'violet', 0.28, 0.92, true);
-      this.pushWorldLight(320, 192, 34, 0.62, 'violet', 0.18, 0.85, true);
+      pushWorldLight(320, 230, 44 + Math.sin(animTick * 0.1) * 3, 0.84, 'violet', 0.28, 0.92, true);
+      pushWorldLight(320, 192, 34, 0.62, 'violet', 0.18, 0.85, true);
       const bsz = meta.backSingularityZone;
       if (bsz) {
         let bOpen = !bsz.requiresDoorId;
@@ -1219,7 +1017,7 @@ export class PlanetLightingSystem {
             }
           }
         }
-        this.pushWorldLight(
+        pushWorldLight(
           (bsz.x0 + bsz.x1) * 0.5,
           bsz.y + 2,
           (bOpen ? 30 : 18) + Math.sin(animTick * 0.13) * 2.5,
@@ -1242,7 +1040,7 @@ export class PlanetLightingSystem {
 
       if (!s.active && s.ratio <= 0.08) {
         if (kind === 'light') {
-          this.pushWorldLight(cx, cy, 10, 0.28, 'gold', 0.14, 0.85, true);
+          pushWorldLight(cx, cy, 10, 0.28, 'gold', 0.14, 0.85, true);
         }
         continue;
       }
@@ -1259,7 +1057,7 @@ export class PlanetLightingSystem {
                 : 'gold';
       const power = s.active ? 1 : 0.45 + s.ratio * 0.45;
 
-      this.pushWorldLight(
+      pushWorldLight(
         cx,
         cy,
         s.active ? (kind === 'light' ? 28 : 26) : 16,
@@ -1270,7 +1068,7 @@ export class PlanetLightingSystem {
         s.active
       );
 
-      this.pushWorldLight(
+      pushWorldLight(
         s.gaugeX ?? s.x - 5,
         (s.gaugeY ?? s.y + s.h) - 8,
         s.active ? 15 : 10,
@@ -1288,13 +1086,13 @@ export class PlanetLightingSystem {
         const segT = tTotal - segIdx;
         const p0 = pts[segIdx];
         const p1 = pts[segIdx + 1];
-        const bx = grid.wrapX(p0.x + shortestWrapDeltaX(p0.x, p1.x, grid.width) * segT);
+        const bx = grid.wrapX(p0.x + grid.shortestDeltaX(p0.x, p1.x) * segT);
         const by = p0.y + (p1.y - p0.y) * segT;
-        this.pushWorldLight(bx, by, s.active ? 16 : 12, 0.65 * power, tint, 0.18 * power, 0.85);
+        pushWorldLight(bx, by, s.active ? 16 : 12, 0.65 * power, tint, 0.18 * power, 0.85);
 
         if (s.active) {
           for (let pi = 1; pi < pts.length; pi++) {
-            this.pushWorldLight(pts[pi].x, pts[pi].y, 14, 0.45, tint, 0.1, 0.8);
+            pushWorldLight(pts[pi].x, pts[pi].y, 14, 0.45, tint, 0.1, 0.8);
           }
         }
       }
@@ -1307,14 +1105,14 @@ export class PlanetLightingSystem {
       const cy = d.y + d.h * 0.5;
       if (d.requiresCoreOvercharge) {
         if (d.open) {
-          this.pushWorldLight(cx, cy, 18, 0.52, 'gold', 0.15, 0.82, true);
+          pushWorldLight(cx, cy, 18, 0.52, 'gold', 0.15, 0.82, true);
         } else {
-          this.pushWorldLight(cx, cy, 22 + Math.sin(animTick * 0.14) * 1.6, 0.62, 'violet', 0.24, 0.86, true);
+          pushWorldLight(cx, cy, 22 + Math.sin(animTick * 0.14) * 1.6, 0.62, 'violet', 0.24, 0.86, true);
         }
         continue;
       }
       if (!d.open) continue;
-      this.pushWorldLight(cx, cy, 16, 0.46, 'cyan', 0.12, 0.8);
+      pushWorldLight(cx, cy, 16, 0.46, 'cyan', 0.12, 0.8);
     }
   }
 
@@ -1322,7 +1120,7 @@ export class PlanetLightingSystem {
    * World-locked sparse coarse-grid aggregation for LAVA and FIRE cells (16x16 blocks, never per-pixel!).
    * Includes a 1-block offscreen border margin so lava light scrolls smoothly across edges & wrapX seams.
    */
-  private collectLavaAndFireLights(
+  function collectLavaAndFireLights(
     grid: CellularGrid,
     meta: PlanetInstanceMeta,
     baseCamX: number,
@@ -1332,8 +1130,6 @@ export class PlanetLightingSystem {
     const w = grid.width;
     const h = grid.height;
     const cells = grid.cells;
-    const offW = this.offW;
-    const offH = this.offH;
     const hasCampfire = meta.campfireX !== undefined && meta.campfireY !== undefined;
     const cfX = meta.campfireX ?? 0;
     const cfY = meta.campfireY ?? 0;
@@ -1346,7 +1142,7 @@ export class PlanetLightingSystem {
     for (let blockY = startWorldY; blockY < endWorldY; blockY += LAVA_CELL_SIZE) {
       const yEnd = Math.min(h, blockY + LAVA_CELL_SIZE);
       for (let blockX = startWorldX; blockX < endWorldX; blockX += LAVA_CELL_SIZE) {
-        if (this.lightCount >= MAX_LIGHTS) return;
+        if (lightCount >= MAX_LIGHTS) return;
 
         let lavaCount = 0;
         let fireCount = 0;
@@ -1393,7 +1189,7 @@ export class PlanetLightingSystem {
         const cutout = isLava ? 0.7 + density * 0.24 : 0.54 + density * 0.22;
         const tintAlpha = isLava ? 0.24 + density * 0.14 : 0.18 + density * 0.1;
 
-        this.pushWorldLight(
+        pushWorldLight(
           avgWx,
           avgWy,
           radius,
@@ -1406,4 +1202,15 @@ export class PlanetLightingSystem {
       }
     }
   }
+
+  return {
+    atmosphere,
+    resize,
+    updateAtmosphere,
+    setBeaconLightState,
+    isStrongLit,
+    prepareFrame,
+    compositeToViewport,
+  };
 }
+export type PlanetLightingSystem = ReturnType<typeof createPlanetLightingSystem>;
