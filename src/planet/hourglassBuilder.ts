@@ -13,8 +13,8 @@ import {
   WorldToScreenFn,
 } from './planetTypes';
 
-export const HOURGLASS_W = 720;
-export const HOURGLASS_H = 240;
+export const HOURGLASS_W = 1440;
+export const HOURGLASS_H = 480;
 
 export const HOURGLASS_THEME: PlanetRenderTheme = {
   skyTopRGB: [22, 16, 36],
@@ -31,7 +31,8 @@ export const HOURGLASS_THEME: PlanetRenderTheme = {
 function computeHourglassSurfaceY(w: number): Int16Array {
   const sy = new Int16Array(w);
   for (let x = 0; x < w; x++) {
-    const theta = (x / w) * Math.PI * 2;
+    // 720-periodic wave keeps front hemisphere [0, 720) pixel-identical & wraps seamlessly at x = 720 and x = 1440 <-> 0
+    const theta = (x / 720) * Math.PI * 2;
     let y = 92 + Math.sin(theta * 2) * 3 + Math.cos(theta * 3) * 2;
     if (x >= 50 && x <= 156) {
       y = lerpZone(x, 50, 156, 12, y, 92); // Landing pad plateau
@@ -39,6 +40,12 @@ function computeHourglassSurfaceY(w: number): Int16Array {
       y = lerpZone(x, 160, 515, 14, y, 92); // Temple roof desert plateau
     } else if (x >= 530 && x <= 660) {
       y = lerpZone(x, 530, 660, 14, y, 92); // Reverse funnel tower basin
+    } else if (x >= 880 && x <= 1040) {
+      y = lerpZone(x, 880, 1040, 16, y, 92); // Back continent: Wind-Eroded Drilling Outpost
+    } else if (x >= 1120 && x <= 1240) {
+      y = lerpZone(x, 1120, 1240, 14, y, 90); // Back continent: Sand-sea ridge
+    } else if (x >= 1364 && x <= 1412) {
+      y = lerpZone(x, 1364, 1412, 10, y, 92); // West cliff one-way return gate terrace
     }
     sy[x] = Math.round(y);
   }
@@ -51,6 +58,8 @@ function createHourglassMeta(): PlanetInstanceMeta {
     mkVent('vent_hg_mid', 228, 184, 24, '古代补氧晶簇 · 中殿'),
     mkVent('vent_hg_upper', 472, 126, 24, '古代补氧晶簇 · 上层回廊'),
     mkVent('vent_hg_secret', 568, 216, 22, '古代补氧晶簇 · 沙下秘室', false),
+    mkVent('vent_hg_mantle', 232, 318, 24, '古代补氧晶簇 · 深地砂岩窟'),
+    mkVent('vent_hg_back', 932, 92, 24, '古代补氧晶簇 · 钻探前哨'),
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -108,6 +117,7 @@ function createHourglassMeta(): PlanetInstanceMeta {
     mkDoor('hg_vault_door_w', 244, 102, 4, 24, ['hg_sand_scale']),
     mkDoor('hg_vault_door_e', 325, 102, 4, 24, ['hg_sand_scale']),
     mkDoor('hg_hydro_gate', 552, 192, 4, 24, ['hg_hydro_sensor']),
+    mkDoor('hg_cliff_gate', 1388, 68, 4, 24, [], 'AND', true),
   ];
 
   const interactables = [
@@ -118,6 +128,7 @@ function createHourglassMeta(): PlanetInstanceMeta {
     mkInteract('relic_sand_prism', 262, 126, 18, '时砂棱芯台座'),
     mkInteract('hg_tower_scroll', 604, 108, 24, '先民时间回溯残卷'),
     mkInteract('hg_hollow_seal', 588, 216, 24, '沙下秘室 · 碎空引力碑文'),
+    mkInteract('hg_core_stele', 994, 92, 24, '钻探前哨 · 索伦钻心碑'),
   ];
 
   return {
@@ -132,6 +143,12 @@ function createHourglassMeta(): PlanetInstanceMeta {
     interactables,
     sensors,
     doors,
+    coreTransitZone: {
+      bandTopY: 403,
+      triggerY: 466,
+      antipodeShiftX: HOURGLASS_W * 0.5,
+      glowRGB: [248, 206, 94],
+    },
     extras: {
       sandfallX: 348,
       sandfallY: 92,
@@ -164,14 +181,32 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
     }
   }
 
-  // Decorative loose golden surface sand patches (outside key doors)
+  // Decorative loose golden surface sand patches (outside key doors, cliffs & antipodal well)
   for (let x = 0; x < 54; x++) {
     const sy = surfaceY[x];
     for (let dy = -3; dy < 0; dy++) {
       grid.set(x, sy + dy, Material.SAND);
     }
   }
-  for (let x = 668; x < w; x++) {
+  for (let x = 668; x < 692; x++) {
+    const sy = surfaceY[x];
+    for (let dy = -3; dy < 0; dy++) {
+      grid.set(x, sy + dy, Material.SAND);
+    }
+  }
+  for (let x = 736; x < 872; x++) {
+    const sy = surfaceY[x];
+    for (let dy = -3; dy < 0; dy++) {
+      grid.set(x, sy + dy, Material.SAND);
+    }
+  }
+  for (let x = 1044; x < 1344; x++) {
+    const sy = surfaceY[x];
+    for (let dy = -3; dy < 0; dy++) {
+      grid.set(x, sy + dy, Material.SAND);
+    }
+  }
+  for (let x = 1408; x < w; x++) {
     const sy = surfaceY[x];
     for (let dy = -3; dy < 0; dy++) {
       grid.set(x, sy + dy, Material.SAND);
@@ -378,14 +413,88 @@ export function buildHourglass(grid: CellularGrid): PlanetInstanceMeta {
     }
   }
 
-  // Create metadata & write closed GridDoors (hg_vault_door_w & hg_vault_door_e)
+  // 9. v0.6 High-Gravity 46px Wind-Eroded Cliffs (x = 696 & x = 1388)
+  // 1.38G single-tank jetpack climbs ~26-30px -> strictly unable to scale 46px sheer stone cliffs from surface!
+  fr(696, 46, 10, 52, Material.RUIN_STONE);
+  fr(693, 44, 16, 6, Material.RUIN_STONE); // Wind-carved overhang cap
+  fr(1386, 46, 10, 52, Material.RUIN_STONE);
+  fr(1383, 44, 16, 6, Material.RUIN_STONE); // Wind-carved overhang cap
+  // Anti-softlock one-way return gate through west cliff base (`hg_cliff_gate`: x = 1388..1391, y = 68..91, 24px tall)
+  fr(1386, 68, 10, 24, Material.EMPTY);
+  fr(1382, 92, 18, 6, Material.RUIN_STONE);
+
+  // 10. v0.6 Front Deep Mantle Entrance & L3/L4 Core Transit (y = 224..479)
+  // Sand-sealed U-trap pit flush with Lower Hall west floor (x = 210..235, y = 224..247) directly beside `vent_hg_lower` (245, 218).
+  // Natural 45-deg repose floor extends to x = 254 so ZERO sand spills into the vertical shaft at t=0!
+  fr(210, 218, 26, 6, Material.EMPTY);
+  fr(239, 218, 29, 8, Material.RUIN_STONE);
+  fr(236, 221, 3, 5, Material.RUIN_STONE);
+  fr(268, 224, 16, 2, Material.RUIN_STONE); // Keeps Lower Hall floor seamless above shaft throat
+  fr(210, 224, 26, 24, Material.EMPTY);
+  fr(236, 226, 46, 22, Material.EMPTY); // 22px-tall horizontal tunnel beneath vent platform
+  fr(208, 248, 47, 5, Material.RUIN_STONE); // Solid repose floor (x = 208..254)
+  fr(253, 246, 2, 2, Material.RUIN_STONE); // 2px sand-retaining lip (20px headroom above lip)
+  fr(210, 236, 6, 2, Material.RUIN_STONE); // 12px climb-out step (leaves 20px >= 18px vertical drop)
+  for (let y = 224; y <= 247; y++) {
+    for (let x = 210; x <= 235; x++) {
+      if (grid.get(x, y) === Material.EMPTY) {
+        grid.set(x, y, Material.SAND);
+      }
+    }
+  }
+  for (let x = 236; x <= 252; x++) {
+    const slopeTop = 226 + (x - 235);
+    for (let y = slopeTop; y <= 247; y++) {
+      if (grid.get(x, y) === Material.EMPTY) {
+        grid.set(x, y, Material.SAND);
+      }
+    }
+  }
+
+  // Upper L3 shaft east of repose floor (x = 255..281, y = 248..295 -> 27px wide >= 24px)
+  fr(255, 248, 27, 48, Material.EMPTY);
+  fr(276, 264, 6, 2, Material.RUIN_STONE);
+  fr(255, 280, 6, 2, Material.RUIN_STONE);
+
+  // Mid L3 High-Pressure Sandstone Dark Cavern (x = 216..282, y = 296..343; 95% dark)
+  fr(216, 296, 67, 48, Material.EMPTY);
+  fr(218, 318, 28, 5, Material.RUIN_STONE); // Platform for `vent_hg_mantle` (232, 318)
+  fr(275, 310, 8, 2, Material.RUIN_STONE);
+  fr(275, 328, 8, 2, Material.RUIN_STONE);
+
+  // Lower L3 descent shaft + L4 Golden-Sand Core Cavity (x = 224..252, y = 344..479 -> 29px wide >= 24px!)
+  // Gravity attenuates from 1.38G down to ~0.25G; maps cleanly via +720 shift to back rising well x = 944..972!
+  fr(224, 344, 29, 136, Material.EMPTY);
+  fr(224, 360, 4, 2, Material.RUIN_STONE);
+  fr(249, 378, 4, 2, Material.RUIN_STONE);
+  fr(224, 396, 4, 2, Material.RUIN_STONE);
+
+  // 11. v0.6 Back Continent "风蚀钻探前哨" (x = 720..1385) & Antipodal Rising Well (x = 944..972)
+  // L4 open antipodal receiver (x = 944..972, y = 381..479 -> 29px wide, 100% open air, exact antipode of 224..252!)
+  fr(944, 381, 29, 99, Material.EMPTY);
+  // Widened L3/L2 climbable rising well (x = 940..976, y = 100..380) with alternating 6px steps every 18px -> 25px clear center!
+  fr(940, 100, 37, 281, Material.EMPTY);
+  for (let ly = 367, side = 0; ly >= 115; ly -= 18, side ^= 1) {
+    fr(side === 0 ? 940 : 971, ly, 6, 2, Material.RUIN_STONE);
+  }
+  // Top well mouth sealed by 3px meltable THIN_ICE lid (x = 944..972, y = 92..94 -> 20px headroom above top step y = 115!)
+  fr(944, 92, 29, 8, Material.EMPTY);
+  fr(944, 92, 29, 3, Material.THIN_ICE);
+
+  // Wind-Eroded Drilling Outpost stone platform flanking the well mouth (y = 92)
+  fr(910, 92, 34, 6, Material.RUIN_STONE); // West pad holding `vent_hg_back` (932, 92)
+  fr(906, 94, 4, 4, Material.RUIN_STONE);
+  fr(973, 92, 45, 6, Material.RUIN_STONE); // East pad holding `hg_core_stele` (994, 92)
+  fr(1018, 94, 4, 4, Material.RUIN_STONE);
+
+  // Create metadata & write closed GridDoors (hg_vault_door_w, hg_vault_door_e, hg_cliff_gate)
   const meta = createHourglassMeta();
   syncAllDoorsToGrid(grid, meta.doors);
 
-  // Initial settle (35 frames) so the burying sand dune and loose dunes settle cleanly before snapshot caching
+  // Initial settle (26 frames at 1.38G) so the burying sand dune and loose dunes settle cleanly before snapshot caching
   grid.wakeAllChunks();
-  for (let i = 0; i < 35; i++) {
-    grid.step();
+  for (let i = 0; i < 26; i++) {
+    grid.step(0, 1.38);
   }
 
   // Re-ensure tower throat is sealed at t=0
@@ -539,9 +648,9 @@ export function injectHourglassTimeSlice(
 
   meta.extras.lastElapsedSec = clampedTarget;
 
-  // Silent 20-tick physical settle so all injected sand slopes reach natural repose angle
-  for (let i = 0; i < 20; i++) {
-    grid.step();
+  // Silent 12-tick physical settle at 1.38G so all injected sand slopes reach natural repose angle (< 10ms on 1440x480!)
+  for (let i = 0; i < 12; i++) {
+    grid.step(0, 1.38);
   }
 
   evaluateMechanisms(grid, meta.sensors, meta.doors, false);
@@ -731,6 +840,43 @@ function renderHourglassProps(
     ctx.fillRect(px, py - 1, 1, 3);
     ctx.fillRect(px - 1, py - 2, 1, 1);
     ctx.fillRect(px - 1, py + 2, 1, 1);
+  }
+
+  // 9. v0.6 Back Continent "风蚀钻探前哨" — Ancient Drilling Rig Ruins (958, 92) & Core Stele (994, 92)
+  const rig = worldToScreen(958, 92);
+  if (rig.visible) {
+    const rx = Math.round(rig.sx);
+    const ry = Math.round(rig.sy);
+    // Straddling iron-stone tripod posts framing the ice-sealed antipodal well (x = 944..972)
+    ctx.fillStyle = '#5c4d44';
+    ctx.fillRect(rx - 18, ry - 18, 2, 18);
+    ctx.fillRect(rx + 16, ry - 18, 2, 18);
+    ctx.fillStyle = '#8b735c';
+    ctx.fillRect(rx - 19, ry - 20, 38, 2);
+    ctx.fillRect(rx - 14, ry - 18, 2, 3);
+    ctx.fillRect(rx + 12, ry - 18, 2, 3);
+    // Amber warning beacon on crossbar
+    ctx.fillStyle = (animTick & 31) < 16 ? '#ffd87a' : '#d68f3c';
+    ctx.fillRect(rx - 1, ry - 22, 2, 2);
+  }
+
+  const coreStele = worldToScreen(994, 92);
+  if (coreStele.visible) {
+    const cx = Math.round(coreStele.sx);
+    const cy = Math.round(coreStele.sy);
+    drawRadialGlow(ctx, cx, cy - 10, 1, 16 + Math.sin(animTick * 0.1) * 2, 'rgba(255, 214, 108, 0.4)', 'rgba(245, 168, 60, 0)');
+    ctx.fillStyle = '#625470';
+    ctx.fillRect(cx - 5, cy - 16, 10, 16);
+    ctx.fillStyle = '#9b86ad';
+    ctx.fillRect(cx - 4, cy - 18, 8, 2);
+    // Core-transit diamond-circle glyph
+    const glint = (animTick & 15) < 8 ? '#fff0a6' : '#f5b454';
+    ctx.fillStyle = glint;
+    ctx.fillRect(cx, cy - 14, 1, 5);
+    ctx.fillRect(cx - 2, cy - 12, 5, 1);
+    ctx.fillStyle = '#7efcff';
+    ctx.fillRect(cx - 2, cy - 7, 5, 1);
+    ctx.fillRect(cx - 1, cy - 5, 3, 1);
   }
 }
 

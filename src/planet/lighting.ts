@@ -666,7 +666,7 @@ export class PlanetLightingSystem {
   public prepareFrame(
     grid: CellularGrid,
     meta: PlanetInstanceMeta,
-    _def: PlanetDefinition,
+    def: PlanetDefinition,
     baseCamX: number,
     baseCamY: number,
     animTick: number,
@@ -721,6 +721,9 @@ export class PlanetLightingSystem {
     const occRaw = this.occRaw;
     const occTmp = this.occTmp;
     const buf32 = this.lightBuf32;
+    const mantleStartY = def.mantleStartY;
+    const hasDeepMantle = mantleStartY !== undefined && h > mantleStartY + 32;
+    const coreZone = meta.coreTransitZone;
 
     for (let sy = 0; sy < offH; sy++) {
       const wy = baseCamY + sy;
@@ -734,9 +737,22 @@ export class PlanetLightingSystem {
       }
 
       if (wy >= h) {
-        const a = Math.round(caveMax * 255);
+        const a = Math.round((coreZone ? 0.48 : hasDeepMantle ? 0.95 : caveMax) * 255);
         buf32.fill(packABGR(cavR | 0, cavG | 0, cavB | 0, a), rowOff, rowOff + offW);
         continue;
+      }
+
+      // L3 deep mantle ramps smoothly to 95% pitch-dark; L4 glowing core band softens ambient shadow
+      let rowCaveMax = caveMax;
+      if (hasDeepMantle && wy >= mantleStartY!) {
+        const mT = wy >= mantleStartY! + 24 ? 1 : (wy - mantleStartY!) / 24;
+        rowCaveMax = caveMax + (0.95 - caveMax) * mT;
+      }
+      if (coreZone && wy >= coreZone.bandTopY) {
+        const span = Math.max(1, coreZone.triggerY - coreZone.bandTopY);
+        const rawC = wy >= coreZone.triggerY ? 1 : (wy - coreZone.bandTopY) / span;
+        const smoothC = rawC * rawC * (3 - 2 * rawC);
+        rowCaveMax = rowCaveMax + (0.48 - rowCaveMax) * smoothC;
       }
 
       // Raw vertical skylight depth occlusion for each column in span
@@ -772,7 +788,7 @@ export class PlanetLightingSystem {
           }
         }
 
-        const alphaF = amb + (caveMax - amb) * cave;
+        const alphaF = amb + (rowCaveMax - amb) * cave;
         const aByte = alphaF <= 0.002 ? 0 : alphaF >= 0.996 ? 255 : (alphaF * 255) | 0;
         if (aByte === 0) {
           buf32[rowOff + sx] = 0;
@@ -1090,6 +1106,19 @@ export class PlanetLightingSystem {
           break;
         case 'hw_sunwell_stele':
           this.pushWorldLight(item.x, item.y - 9, 18 + Math.sin(animTick * 0.1) * 1.5, 0.55, 'gold', 0.18, 0.8, true);
+          break;
+        case 'hw_core_stele':
+        case 'hg_core_stele':
+          this.pushWorldLight(
+            item.x,
+            item.y - 10,
+            24 + Math.sin(animTick * 0.1) * 1.8,
+            0.78,
+            item.kind === 'hw_core_stele' ? 'warm' : 'gold',
+            0.22,
+            0.84,
+            true
+          );
           break;
       }
     }
