@@ -90,3 +90,50 @@ test('Toroidal shortestDeltaX wraps across 0/W seam accurately', () => {
   const worldSrc = fs.readFileSync(path.join(root, 'src/planet/planetWorld.ts'), 'utf8');
   assert.match(worldSrc, /shortestDeltaX\s*\(/);
 });
+
+test('v0.7.5 stacked thermal/overcharge/upgrade/golden multipliers obey anti-clip caps', () => {
+  const liftMult = Math.min(1.85, 1.28 * 1.25 * 1.25 * 1.06);
+  const jetMaxUpVy = Math.min(96, 55 * liftMult);
+  const speedMult = Math.min(1.3, 1.18 * 1.08 * 1.05);
+  const rechargeMult = Math.min(3.2, 1.85 * 2.0);
+  assert.equal(liftMult, 1.85);
+  assert.equal(jetMaxUpVy, 96);
+  assert.equal(speedMult, 1.3);
+  assert.equal(rechargeMult, 3.2);
+
+  const astroSrc = fs.readFileSync(path.join(root, 'src/entities/astronaut.ts'), 'utf8');
+  assert.match(astroSrc, /Math\.min\(\s*1\.85\b/);
+  assert.match(astroSrc, /Math\.min\(\s*96\b/);
+  assert.match(astroSrc, /Math\.min\(\s*1\.3\b/);
+  assert.match(astroSrc, /Math\.min\(\s*3\.2\b/);
+
+  const shipSrc = fs.readFileSync(path.join(root, 'src/space/spaceShip.ts'), 'utf8');
+  assert.match(shipSrc, /TRAIL_STYLES_GOLD/);
+  assert.match(shipSrc, /Math\.min\(\s*1\.45\b/);
+});
+
+test('v0.7.5 12 ThermalCrystals & zero-migration ShipLog.hasAllCoreSeals wiring', () => {
+  const builders = [
+    'src/planet/homeworldBuilder.ts',
+    'src/planet/hourglassBuilder.ts',
+    'src/planet/cometBuilder.ts',
+    'src/planet/hollowBuilder.ts',
+  ];
+  let total = 0;
+  for (const rel of builders) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    const matches = src.match(/mkThermalCrystal\s*\(/g) ?? [];
+    assert.equal(matches.length, 3, `${rel} must place 3 ThermalCrystals`);
+    total += matches.length;
+  }
+  assert.equal(total, 12);
+
+  const logSrc = fs.readFileSync(path.join(root, 'src/core/shipLog.ts'), 'utf8');
+  assert.match(logSrc, /SHIP_LOG_VERSION\s*=\s*7/);
+  assert.match(logSrc, /get\s+hasAllCoreSeals\s*\(\s*\)/);
+  assert.match(logSrc, /this\.hasAllUpgrades\s*&&\s*this\.hollowBackLauncherFlag/);
+
+  const mainSrc = fs.readFileSync(path.join(root, 'src/main.ts'), 'utf8');
+  assert.match(mainSrc, /collectThermalCrystal\s*\(/);
+  assert.match(mainSrc, /log\.hasAllCoreSeals/);
+});

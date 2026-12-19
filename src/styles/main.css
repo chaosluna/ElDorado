@@ -267,6 +267,10 @@ body.space-mode #game-canvas {
 .gauge-fill.fuel {
   background: linear-gradient(90deg, #df7f28, #ffd25c);
 }
+.gauge-fill.fuel.boosted {
+  background: linear-gradient(90deg, #ff7a28, #ffe880);
+  filter: brightness(1.18);
+}
 .gauge-fill.sand {
   background: linear-gradient(90deg, #c79a43, #f8d986);
 }
@@ -312,6 +316,10 @@ body.space-mode #game-canvas {
 .hud-badge-strip.visible { display: flex; }
 .upgrade-bar, .relic-bar { display: none; align-items: center; gap: 4px; }
 .upgrade-bar.visible, .relic-bar.visible { display: flex; }
+.upgrade-bar.golden-resonant {
+  border-radius: 5px;
+  box-shadow: 0 0 0 1px rgba(255, 216, 107, 0.85), 0 0 8px rgba(255, 198, 78, 0.4);
+}
 .upgrade-slot, .relic-slot, .console-relic-slot {
   border: 1px dashed rgba(120, 178, 226, 0.36); background: rgba(8, 16, 32, 0.72);
   color: rgba(130, 164, 204, 0.48);
@@ -361,6 +369,11 @@ body.space-mode #game-canvas {
   background: linear-gradient(90deg, rgba(118, 72, 228, 0.36), rgba(64, 204, 238, 0.28));
   border-color: rgba(138, 236, 255, 0.88);
   color: #dffaff;
+}
+.overcharge-badge.thermal {
+  background: linear-gradient(90deg, rgba(224, 96, 36, 0.36), rgba(245, 190, 66, 0.3));
+  border-color: rgba(255, 178, 84, 0.88);
+  color: #fff2c4;
 }
 .overcharge-badge.tier-warn {
   border-color: #f8c456;

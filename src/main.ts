@@ -11,6 +11,7 @@ import {
   OxygenStatus,
   RelicId,
   SPACE_OVERCLOCK_SECONDS,
+  THERMAL_BOOST_SECONDS,
   TIMELINE_WINDOWS,
   UPGRADE_BIT_NOZZLE,
   UPGRADE_BIT_THERMAL,
@@ -177,6 +178,8 @@ function startGame(): void {
     anchorDetached: false,
     coreOverchargeSec: 0,
     spaceOverclockSec: 0,
+    thermalBoostSec: 0,
+    goldenResonance: false,
     upgradeMask: 0,
     upgradeActiveMask: 0,
   };
@@ -216,6 +219,7 @@ function startGame(): void {
     astroJetpacking: false,
     astroCoreOvercharge: false,
     astroOverchargeTimer: 0,
+    astroGoldenResonance: false,
     beaconActive: false,
     beaconOnPlanet: false,
     beaconX: 0,
@@ -335,6 +339,7 @@ function startGame(): void {
         if (logModal.isOpen) logModal.close();
         orreryScrubSec = null;
         astronaut.clearCoreOvercharge();
+        astronaut.clearThermalBoost();
         ship.clearOverclock();
         resetInputAndTouches();
         sound.stopAllContinuous();
@@ -380,6 +385,7 @@ function startGame(): void {
         hud.hideDialogue();
         orreryScrubSec = null;
         astronaut.clearCoreOvercharge();
+        astronaut.clearThermalBoost();
         ship.clearOverclock();
         sound.stopAllContinuous();
         log.discover('echo_core');
@@ -804,6 +810,7 @@ function startGame(): void {
 
     if (target === 'SPACE') {
       astronaut.clearCoreOvercharge();
+      astronaut.clearThermalBoost();
       solar.syncPrev();
       if (whiteHole) {
         const debris = solar.getPlanetById('debris') ?? solar.getHomeworld();
@@ -847,6 +854,7 @@ function startGame(): void {
       ship.clearTrail();
       ship.clearOverclock();
       astronaut.clearCoreOvercharge();
+      astronaut.clearThermalBoost();
       const destId: PlanetId = targetPlanetId ?? 'homeworld';
       planet.switchToPlanet(destId, state.loop.elapsed);
       const meta = planet.meta;
@@ -1132,6 +1140,7 @@ function startGame(): void {
         gravityScale: effG,
         antigravityZone,
         upgradeMask: log.upgradeBitmask,
+        goldenResonance: log.hasAllCoreSeals,
       }
     );
 
@@ -1142,6 +1151,7 @@ function startGame(): void {
 
     if (deathReason) {
       astronaut.clearCoreOvercharge();
+      astronaut.clearThermalBoost();
       hud.clearOxygenWarningToast();
       resetInputAndTouches();
       planet.capturePrevCamera();
@@ -1370,6 +1380,13 @@ function startGame(): void {
       }
     }
 
+    // Thermal Boost Crystal pickup (single-loop refill + 15s lift/speed/recharge boost, zero persistence)
+    if (planet.collectThermalCrystal(astronaut.x, astronaut.y)) {
+      astronaut.triggerThermalBoost(THERMAL_BOOST_SECONDS);
+      sound.playThermalBoostPickup();
+      hud.showToast(`🔥 采集地热增压晶簇！燃料已回满 · 获得 ${THERMAL_BOOST_SECONDS}s 推力/移速增压`);
+    }
+
     // CoreSealDoor (星核共鸣锁) exclusive proximity check (dist <= 28px)
     const nearSealDoor = planet.findNearestClosedCoreSealDoor(
       astronaut.x,
@@ -1382,11 +1399,16 @@ function startGame(): void {
           sound.playCoreSealBreak();
           cameraShakeTimer = 0.35;
           if (nearSealDoor.id === 'hollow_core_seal_door') {
+            const hadAllSeals = log.hasAllCoreSeals;
             log.markHollowBackLauncherUnlocked();
-            sound.playUpgradeUnlock();
-            hud.showToast(
-              '⚡ 星核共鸣锁已破封！永久解锁「背面奇点弹射井」（直出太空 + 20s 超频推进 · 跨循环保留）'
-            );
+            if (!hadAllSeals && log.hasAllCoreSeals) {
+              announceGoldenResonance();
+            } else {
+              sound.playUpgradeUnlock();
+              hud.showToast(
+                '⚡ 星核共鸣锁已破封！永久解锁「背面奇点弹射井」（直出太空 + 20s 超频推进 · 跨循环保留）'
+              );
+            }
           } else {
             hud.showToast('⚡ 星核过载电荷注入！星核共鸣锁已破封！');
           }
@@ -1517,7 +1539,8 @@ function startGame(): void {
       solar,
       state.loop.progress,
       lockedPlanet,
-      log.upgradeBitmask
+      log.upgradeBitmask,
+      log.hasAllCoreSeals
     );
 
     if (hazard) {
@@ -1661,6 +1684,9 @@ function startGame(): void {
     if (astronaut.coreOverchargeTimer > 0) {
       astronaut.coreOverchargeTimer = Math.max(0, astronaut.coreOverchargeTimer - advanced);
     }
+    if (astronaut.thermalBoostTimer > 0) {
+      astronaut.thermalBoostTimer = Math.max(0, astronaut.thermalBoostTimer - advanced);
+    }
     hud.clearOxygenWarningToast();
 
     if (planet.planetId === 'comet') {
@@ -1722,6 +1748,9 @@ function startGame(): void {
       greeting = '“三核全齐了？快飞冰彗星寒核——这一回，把循环画上句号。”';
     } else if (relicCount > 0) {
       greeting = '“核心已经揣在兜里了。趁太阳还没炸，抓紧收齐剩下的直奔冰彗星。”';
+    } else if (log.hasAllCoreSeals) {
+      greeting =
+        '“哟，你身上这层金光差点把篝火都比下去了。四颗星的地心暗库全让你撬开了？真行啊，连索伦和莱拉当年都没把这四趟全跑穿。”';
     } else if (hasAllFourFreqs) {
       greeting = '“四段频率全齐了。可想彻底停下循环，光靠纸上的频率还差一口气。”';
     } else if (hasThreeBaseFreqs) {
@@ -1751,8 +1780,9 @@ function startGame(): void {
       nextStepReply = '“三枚核心和四段频率全齐了！趁冰彗星近星融通北裂隙，冲进寒核调谐台彻底终结循环吧。”';
     }
 
-    const coreUpgradeHint =
-      log.hasAnyCoreLog && !log.hasAllUpgrades
+    const coreUpgradeHint = log.hasAllCoreSeals
+      ? '不过这套家当在你手里早就练出花了，我也没什么好教的啦。'
+      : log.hasAnyCoreLog && !log.hasAllUpgrades
         ? '钻穿星核带出来的那股过载电劲别浪费，趁热冲上星球背面，能冲开先民锁着的装备暗库。'
         : '';
     const toolsReply = `“采样枪正着吸松沙、烤薄冰，翻过来能喷沙——别小看喷沙，垫脚、改沙路、往脆桥上铺一层挡岩浆都靠它。遇到黑洞洞的深地幔或钻不进的小缝？甩颗探测信标进去，既当照明弹，屏上还能远远盯着里头的动静。${coreUpgradeHint}”`;
@@ -1948,10 +1978,21 @@ function startGame(): void {
     hud.showToast(`${prefix}（${state.inventory.count}/3）· ${effect}`);
   }
 
+  function announceGoldenResonance(): void {
+    cameraShakeTimer = 0.35;
+    sound.playGoldenResonance();
+    hud.showToast('✦ 四星地心共鸣贯通！已觉醒「黄金星核共鸣态」（回篝火找艾拉聊聊）');
+  }
+
   function collectUpgrade(id: UpgradeId): void {
+    const hadAllSeals = log.hasAllCoreSeals;
     if (!log.unlockUpgrade(id)) return;
     if (id === 'resonant_nozzle') {
       gun.setResonantNozzle(true);
+    }
+    if (!hadAllSeals && log.hasAllCoreSeals) {
+      announceGoldenResonance();
+      return;
     }
     cameraShakeTimer = 0.3;
     sound.playUpgradeUnlock();
@@ -2461,6 +2502,8 @@ function startGame(): void {
     hd.anchorDetached = (relicMask & 1) !== 0;
     hd.coreOverchargeSec = state.mode === 'PLANET' ? astronaut.coreOverchargeTimer : 0;
     hd.spaceOverclockSec = state.mode === 'SPACE' ? ship.overclockTimer : 0;
+    hd.thermalBoostSec = state.mode === 'PLANET' ? astronaut.thermalBoostTimer : 0;
+    hd.goldenResonance = log.hasAllCoreSeals;
     hd.upgradeMask = log.upgradeBitmask;
     hd.upgradeActiveMask =
       ((!inSpace && astronaut.jetpacking) ||
@@ -2735,7 +2778,7 @@ function startGame(): void {
     const interpAstro = astronaut.getInterpolatedPos(interpAlpha, grid);
     const interpShoulderX = grid.wrapX(interpAstro.x + astronaut.facing * 2);
     const interpShoulderY = interpAstro.y - 8;
-    astronaut.render(ctx, w2s, aimAngle, interpAstro.x, interpAstro.y);
+    astronaut.render(ctx, w2s, aimAngle, interpAstro.x, interpAstro.y, log.hasAllCoreSeals);
     gun.render(ctx, w2s, interpShoulderX, interpShoulderY, aimAngle);
     if (beaconOnPlanet) {
       beacon.render(ctx, w2s, planet.animTick, interpAlpha, grid);
@@ -2759,6 +2802,7 @@ function startGame(): void {
     lcs.astroJetpacking = astronaut.jetpacking;
     lcs.astroCoreOvercharge = astronaut.isCoreOvercharged;
     lcs.astroOverchargeTimer = astronaut.coreOverchargeTimer;
+    lcs.astroGoldenResonance = log.hasAllCoreSeals;
     lcs.beaconActive = beacon.active;
     lcs.beaconOnPlanet = beaconOnPlanet;
     if (beaconOnPlanet) {
@@ -2870,7 +2914,8 @@ function startGame(): void {
       solar,
       t,
       renderOrbitTime,
-      scale
+      scale,
+      log.hasAllCoreSeals
     );
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);

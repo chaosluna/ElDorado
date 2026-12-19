@@ -581,6 +581,27 @@ export function createSoundEngine() {
     });
   }
 
+  /** Rising 3-note crystal chime (C5-E5-B5) + 0.1s warm thermal rush on ThermalCrystal pickup */
+  function playThermalBoostPickup(): void {
+    const ctx = ensureContext();
+    if (!ctx || !masterGain) return;
+    const t = ctx.currentTime;
+    playTone(ctx, 'triangle', 523.25, null, 0.14, 0.008, 0.18, t);
+    playTone(ctx, 'sine', 659.25, null, 0.14, 0.008, 0.2, t + 0.055);
+    playTone(ctx, 'sine', 987.77, null, 0.15, 0.008, 0.26, t + 0.11);
+    playNoiseBurst(920, 1.5, 0.11, 0.015, 0.1);
+  }
+
+  /** Warm golden Cmaj9 arpeggio chord when all 4 Core Seals unlock Golden Core Resonance */
+  function playGoldenResonance(): void {
+    const ctx = ensureContext();
+    if (!ctx || !masterGain) return;
+    const t0 = ctx.currentTime;
+    [261.63, 329.63, 392, 493.88, 587.33, 783.99].forEach((freq, i) => {
+      playTone(ctx, i < 2 ? 'triangle' : 'sine', freq, null, 0.16 - i * 0.012, 0.02, 0.85, t0 + i * 0.065);
+    });
+  }
+
   /** Stepped pentatonic chime as a PixelSensorRegion charges up (ratio 0..1) */
   function playSensorProgress(ratio: number, kind: 'sand' | 'water' | 'steam' | 'light' = 'sand'): void {
     const ctx = ensureContext();
@@ -864,6 +885,8 @@ export function createSoundEngine() {
     playCoreSealBreak,
     playSpaceOverclock,
     playUpgradeUnlock,
+    playThermalBoostPickup,
+    playGoldenResonance,
     playSensorProgress,
     playGateToggle,
     playClueChime,

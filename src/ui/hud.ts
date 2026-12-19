@@ -68,6 +68,8 @@ export interface HudUpdateData {
   anchorDetached: boolean;
   coreOverchargeSec: number;
   spaceOverclockSec: number;
+  thermalBoostSec: number;
+  goldenResonance: boolean;
   upgradeMask: number;
   upgradeActiveMask: number;
 }
@@ -142,6 +144,7 @@ export function createHudUI(
   let lastDepthLayer = -1;
   let lastFuelPct = -1;
   let lastFuelLow: boolean | null = null;
+  let lastFuelBoosted: boolean | null = null;
   let lastInSpace: boolean | null = null;
   let lastSand = -1;
   let lastMaxSand = -1;
@@ -175,6 +178,7 @@ export function createHudUI(
   let lastUpgradeMask = -1;
   let lastUpgradeActiveMask = -1;
   let lastUpgradeVisible: boolean | null = null;
+  let lastGoldenResonance: boolean | null = null;
   let lastBadgeStripVisible: boolean | null = null;
   let lastOverchargeKey = '';
   let lastAnchorDetached: boolean | null = null;
@@ -584,6 +588,11 @@ export function createHudUI(
       lastFuelLow = fuelLow;
       fuelFill.classList.toggle('low', fuelLow);
     }
+    const fuelBoosted = !inSpace && data.thermalBoostSec > 0;
+    if (fuelBoosted !== lastFuelBoosted) {
+      lastFuelBoosted = fuelBoosted;
+      fuelFill.classList.toggle('boosted', fuelBoosted);
+    }
 
     if (inSpace !== lastInSpace) {
       lastInSpace = inSpace;
@@ -617,12 +626,15 @@ export function createHudUI(
       muteBtn.title = data.audioMuted ? '音效已静音（点击开启）' : '音效已开启（点击静音）';
     }
 
+    const tbSec = !inSpace && data.thermalBoostSec > 0 ? Math.ceil(data.thermalBoostSec) : 0;
     const ocKind =
       inSpace && data.spaceOverclockSec > 0
         ? 'space'
         : !inSpace && data.coreOverchargeSec > 0
           ? 'core'
-          : 'none';
+          : tbSec > 0
+            ? 'thermal'
+            : 'none';
     const ocSec =
       ocKind === 'space'
         ? Math.ceil(data.spaceOverclockSec)
@@ -641,23 +653,34 @@ export function createHudUI(
               ? 'tier-warn'
               : 'tier-high'
           : '';
-    const ocKey = `${ocKind}|${ocSec}|${ocTier}|${isPortrait ? 1 : 0}`;
+    const ocKey = `${ocKind}|${ocSec}|${tbSec}|${ocTier}|${isPortrait ? 1 : 0}`;
     if (ocKey !== lastOverchargeKey) {
       lastOverchargeKey = ocKey;
       if (ocKind === 'none') {
         overchargeBadge.className = 'overcharge-badge';
         overchargeBadge.textContent = '';
+      } else if (ocKind === 'thermal') {
+        overchargeBadge.className = 'overcharge-badge visible thermal';
+        overchargeBadge.textContent = isPortrait ? `🔥 ${tbSec}s` : `🔥 增压 ${tbSec}s`;
+        overchargeBadge.title = `地热增压态（喷气+25% · 移速+8% · 回充2×，剩余 ${tbSec}s）`;
       } else {
         overchargeBadge.className = `overcharge-badge visible${ocKind === 'space' ? ' space' : ''}${ocTier ? ` ${ocTier}` : ''}`;
-        overchargeBadge.textContent = isPortrait
-          ? `⚡ ${ocSec}s`
-          : ocKind === 'space'
-            ? `⚡ 太空超频 ${ocSec}s`
-            : `⚡ 星核过载 ${ocSec}s`;
-        overchargeBadge.title =
-          ocKind === 'space'
-            ? `太空超频推进中（推力 +35%，剩余 ${ocSec}s）`
-            : `星核过载充能态（照明r=36 · 喷气+25% · 油耗-35% · 可破封星核秘库，剩余 ${ocSec}s）`;
+        if (ocKind === 'core' && tbSec > 0) {
+          overchargeBadge.textContent = isPortrait
+            ? `⚡${ocSec} 🔥${tbSec}`
+            : `⚡ 过载 ${ocSec}s · 🔥${tbSec}s`;
+          overchargeBadge.title = `星核过载 ${ocSec}s + 地热增压 ${tbSec}s`;
+        } else {
+          overchargeBadge.textContent = isPortrait
+            ? `⚡ ${ocSec}s`
+            : ocKind === 'space'
+              ? `⚡ 太空超频 ${ocSec}s`
+              : `⚡ 星核过载 ${ocSec}s`;
+          overchargeBadge.title =
+            ocKind === 'space'
+              ? `太空超频推进中（推力 +35%，剩余 ${ocSec}s）`
+              : `星核过载充能态（照明r=36 · 喷气+25% · 油耗-35% · 可破封星核秘库，剩余 ${ocSec}s）`;
+        }
       }
     }
 
@@ -665,6 +688,10 @@ export function createHudUI(
     if (showUpgrades !== lastUpgradeVisible) {
       lastUpgradeVisible = showUpgrades;
       upgradeBar.classList.toggle('visible', showUpgrades);
+    }
+    if (data.goldenResonance !== lastGoldenResonance) {
+      lastGoldenResonance = data.goldenResonance;
+      upgradeBar.classList.toggle('golden-resonant', data.goldenResonance);
     }
     if (data.upgradeMask !== lastUpgradeMask) {
       const prevMask = lastUpgradeMask;

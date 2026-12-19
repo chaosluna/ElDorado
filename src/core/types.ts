@@ -79,6 +79,7 @@ export const UPGRADE_LIST: readonly UpgradeMeta[] = [
 
 export const CORE_OVERCHARGE_SECONDS = 45;
 export const SPACE_OVERCLOCK_SECONDS = 15;
+export const THERMAL_BOOST_SECONDS = 15;
 
 export type ClueId =
   | 'campfire_wake'

@@ -31,6 +31,7 @@ import {
   mkDoor,
   mkInteract,
   mkSensor,
+  mkThermalCrystal,
   mkVent,
   PlanetDefinition,
   PlanetInstanceMeta,
@@ -132,6 +133,11 @@ function createCometMeta(): PlanetInstanceMeta {
     shipX: 82,
     shipY: 96,
     oxygenVents,
+    thermalCrystals: [
+      mkThermalCrystal('cm_tc_l3_shaft', 282, 438),
+      mkThermalCrystal('cm_tc_l4_gallery', 236, 518),
+      mkThermalCrystal('cm_tc_back_l3', 844, 250),
+    ],
     interactables,
     sensors,
     doors,
@@ -360,8 +366,8 @@ function updateCometDynamic(
   }
 
   // Gentle west-to-east meltwater trickle in Back Continent Drift Canal (carries floating beacon smoothly to star-chart sump)
-  if (animTick % 20 === 0) {
-    if (grid.get(1046, 112) === Material.EMPTY && grid.get(1046, 108) === Material.EMPTY) {
+  if (animTick % 12 === 0) {
+    if (grid.get(1046, 111) === Material.EMPTY && grid.get(1046, 108) === Material.EMPTY) {
       grid.set(1046, 108, Material.WATER);
     }
     if (grid.get(1144, 128) === Material.WATER && grid.get(1144, 139) === Material.WATER) {

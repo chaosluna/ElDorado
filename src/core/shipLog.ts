@@ -207,6 +207,10 @@ export class ShipLog {
     return this.upgradeMaskCache === 7;
   }
 
+  public get hasAllCoreSeals(): boolean {
+    return this.hasAllUpgrades && this.hollowBackLauncherFlag;
+  }
+
   public get hasAnyCoreLog(): boolean {
     return this.hasAny('hw_core_log', 'hg_core_log', 'comet_core_log', 'hollow_core_log');
   }

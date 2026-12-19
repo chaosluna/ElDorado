@@ -38,6 +38,11 @@ const TRAIL_STYLES: ReadonlyArray<[string, number, number, number]> = [
   ['rgba(94,238,255,0.36)', 1.5, 0.35, 0.7],
   ['rgba(94,238,255,0.56)', 2.0, 0.7, 1],
 ];
+const TRAIL_STYLES_GOLD: ReadonlyArray<[string, number, number, number]> = [
+  ['rgba(255,216,107,0.2)', 1.0, 0, 0.35],
+  ['rgba(255,226,136,0.4)', 1.5, 0.35, 0.7],
+  ['rgba(255,242,184,0.62)', 2.1, 0.7, 1],
+];
 
 export class SpaceShip {
   public x = 0;
@@ -150,7 +155,7 @@ export class SpaceShip {
     vx: number,
     vy: number,
     life: number,
-    kind: 0 | 1 | 2
+    kind: 0 | 1 | 2 | 3
   ): void {
     const idx = this.sparkCount < MAX_SPARKS ? this.sparkCount++ : MAX_SPARKS - 1;
     this.sparkX[idx] = x;
@@ -242,7 +247,8 @@ export class SpaceShip {
     solar: SolarSystem,
     loopProgress: number,
     lockedPlanet: PlanetBody | null,
-    upgradeMask = 0
+    upgradeMask = 0,
+    goldenResonance = false
   ): string | null {
     this.prevX = this.x;
     this.prevY = this.y;
@@ -284,8 +290,12 @@ export class SpaceShip {
       const alongRel = relVx * tx + relVy * ty;
       const responseMult =
         alongRel < 0 ? 1.38 : alongRel < 44 ? 1 + (1 - alongRel / 44) * 0.28 : 1;
-      const thrustMult = (hasThruster ? 1.3 : 1) * (overclocked ? 1.35 : 1);
-      const capMult = Math.min(1.38, (hasThruster ? 1.15 : 1) * (overclocked ? 1.2 : 1));
+      const thrustMult =
+        (hasThruster ? 1.3 : 1) * (overclocked ? 1.35 : 1) * (goldenResonance ? 1.08 : 1);
+      const capMult = Math.min(
+        1.45,
+        (hasThruster ? 1.15 : 1) * (overclocked ? 1.2 : 1) * (goldenResonance ? 1.05 : 1)
+      );
       const taperStart = CRUISE_TAPER_START * capMult;
       const maxCruise = MAX_CRUISE_SPEED * capMult;
       const speedAlong = this.vx * tx + this.vy * ty;
@@ -308,7 +318,7 @@ export class SpaceShip {
           this.vx + backX * (overclocked ? 62 : 48) + (Math.random() - 0.5) * 16,
           this.vy + backY * (overclocked ? 62 : 48) + (Math.random() - 0.5) * 16,
           0.25 + Math.random() * 0.15,
-          overclocked ? 2 : 0
+          overclocked ? 2 : goldenResonance && Math.random() < 0.45 ? 3 : 0
         );
       }
     }
@@ -328,7 +338,7 @@ export class SpaceShip {
       const dMag = Math.sqrt(dvx * dvx + dvy * dvy);
       if (dMag > 0.6) {
         this.isMatchingVelocity = true;
-        const matchMult = hasThruster ? 1.35 : 1;
+        const matchMult = (hasThruster ? 1.35 : 1) * (goldenResonance ? 1.1 : 1);
         const decel = Math.min(dMag, (310 + dMag * 2.2) * matchMult * dt);
         this.vx += (dvx / dMag) * decel;
         this.vy += (dvy / dMag) * decel;
@@ -491,7 +501,8 @@ export class SpaceShip {
     solar?: SolarSystem,
     alpha = 1,
     renderOrbitTime?: number,
-    renderScale = 1
+    renderScale = 1,
+    goldenResonance = false
   ): void {
     const offX = viewW * 0.5 - camX;
     const offY = viewH * 0.5 - camY;
@@ -500,8 +511,9 @@ export class SpaceShip {
 
     const tLen = this.trailCount;
     if (tLen >= 2) {
-      for (let st = 0; st < TRAIL_STYLES.length; st++) {
-        const [style, width, f0, f1] = TRAIL_STYLES[st];
+      const styles = goldenResonance ? TRAIL_STYLES_GOLD : TRAIL_STYLES;
+      for (let st = 0; st < styles.length; st++) {
+        const [style, width, f0, f1] = styles[st];
         const s0 = Math.max(1, (tLen * f0) | 0);
         const s1 = Math.max(1, (tLen * f1) | 0);
         if (s0 >= s1) continue;
@@ -515,7 +527,7 @@ export class SpaceShip {
           ctx.lineTo(offX + this.trailX[iCur], offY + this.trailY[iCur]);
         }
         // Smoothly bridge latest breadcrumb to live interpolated ship pos for 90Hz/120Hz fluidity
-        if (st === TRAIL_STYLES.length - 1) {
+        if (st === styles.length - 1) {
           const iLast = (this.trailHead + tLen - 1) & TRAIL_MASK;
           ctx.moveTo(offX + this.trailX[iLast], offY + this.trailY[iLast]);
           ctx.lineTo(offX + interp.x, offY + interp.y);
@@ -692,6 +704,16 @@ export class SpaceShip {
           ctx.fillRect(px, py, 2.2, 2.2);
         }
       }
+      if (goldenResonance) {
+        ctx.fillStyle = '#ffe898';
+        for (let i = 0; i < this.sparkCount; i++) {
+          if (this.sparkKind[i] === 3) {
+            const px = offX + this.sparkX[i] - this.sparkVx[i] * backDt;
+            const py = offY + this.sparkY[i] - this.sparkVy[i] * backDt;
+            ctx.fillRect(px, py, 2, 2);
+          }
+        }
+      }
     }
 
     const sx = offX + interp.x;
@@ -769,8 +791,12 @@ export class SpaceShip {
     ctx.fill();
 
     // Accent stripe & cockpit
-    ctx.fillStyle = '#c8733c';
+    ctx.fillStyle = goldenResonance ? '#ffd86b' : '#c8733c';
     ctx.fillRect(-4, -3, 5, 6);
+    if (goldenResonance) {
+      ctx.fillStyle = '#fff3b8';
+      ctx.fillRect(-3, -1, 3, 2);
+    }
     ctx.fillStyle = '#5ee6e6';
     ctx.fillRect(2, -2, 3, 4);
     ctx.restore();
