@@ -518,6 +518,17 @@ export class SoundEngine {
     this.playNoiseBurst(1200, 1.4, 0.14, 0.06, 0.55);
   }
 
+  /** Warm resonant core-inversion whoosh when traversing a planet's CoreTransitZone */
+  public playCoreTransit(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime;
+    this.playTone(ctx, 'sine', 130.81, 65.41, 0.22, 0.03, 0.28, t);
+    this.playTone(ctx, 'triangle', 196, 392, 0.14, 0.05, 0.42, t + 0.08);
+    this.playTone(ctx, 'sine', 293.66, 587.33, 0.11, 0.06, 0.44, t + 0.14);
+    this.playNoiseBurst(680, 1.3, 0.12, 0.04, 0.38);
+  }
+
   /** Stepped pentatonic chime as a PixelSensorRegion charges up (ratio 0..1) */
   public playSensorProgress(ratio: number, kind: 'sand' | 'water' | 'steam' | 'light' = 'sand'): void {
     const ctx = this.ensureContext();

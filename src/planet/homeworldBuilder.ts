@@ -787,6 +787,7 @@ export const HOMEWORLD_DEF: PlanetDefinition = {
   width: HOMEWORLD_W,
   height: HOMEWORLD_H,
   gravityScale: 1.0,
+  mantleStartY: 241,
   hasAtmosphere: true,
   surfaceAtmoMaxY: 164,
   theme: DEFAULT_PLANET_THEME,

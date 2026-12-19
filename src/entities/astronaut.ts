@@ -42,6 +42,8 @@ export class Astronaut {
   public inWater = false;
   public inSteamUpdraft = false;
   public inAntigravity = false;
+  public inCoreBoost = false;
+  public coreBoostTimer = 0;
   public steamDensity = 0;
   public jetpacking = false;
 
@@ -89,6 +91,8 @@ export class Astronaut {
     this.inWater = false;
     this.inSteamUpdraft = false;
     this.inAntigravity = false;
+    this.inCoreBoost = false;
+    this.coreBoostTimer = 0;
     this.steamDensity = 0;
     this.jetpacking = false;
     this.oxygen = 100;
@@ -97,6 +101,15 @@ export class Astronaut {
     this.lavaExposure = 0;
     this.coyoteTimer = 0;
     this.particles = [];
+  }
+
+  public startCoreTransitBoost(duration = 1.4, launchVy = -78): void {
+    this.vy = launchVy;
+    this.vx *= 0.35;
+    this.grounded = false;
+    this.coyoteTimer = 0;
+    this.coreBoostTimer = Math.max(0, duration);
+    this.inCoreBoost = this.coreBoostTimer > 0;
   }
 
   public getShoulderPos(): { x: number; y: number } {
@@ -195,37 +208,52 @@ export class Astronaut {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
     }
 
-    // Jump impulse
+    // Effective gravity scaled by planet surface g0 and shell-theorem depth attenuation
+    const gScale = Math.max(0.06, env.gravityScale || 1);
+    const gravity = (deepWater ? 115 : 235) * gScale;
+
+    // Jump impulse calibrated across 0.35G..1.38G (1.00G = -78 exact; 0.35G stays safely under 100px steam chimney)
     if (input.jumpPressed && (this.coyoteTimer > 0 || deepWater)) {
-      this.vy = deepWater ? -68 : shallowWater ? -76 : -78;
+      const airJumpMag =
+        gScale >= 1
+          ? 78 + Math.min(4, (gScale - 1) * 5.5)
+          : 46 + 32 * Math.pow(Math.max(0.1, gScale), 0.75);
+      this.vy = deepWater ? -68 : shallowWater ? -(airJumpMag - 2) : -airJumpMag;
       this.grounded = false;
       this.coyoteTimer = 0;
     }
-
-    // Gravity scaled by planet
-    const gScale = env.gravityScale || 1;
-    const gravity = (deepWater ? 115 : 235) * gScale;
 
     // Steam Updraft detection (zero fuel cost!)
     this.steamDensity = this.sampleSteamDensity(grid);
     this.inSteamUpdraft = this.steamDensity >= 8;
 
-    // Jetpack thrust (calibrated so a full 100-fuel tank climbs ~40-44px vertically on Homeworld)
+    // Jetpack safety envelope across 0.35G..1.38G:
+    // - jetAccel = max(320, gravity + 64) guarantees +64 net lift on 1.38G (climbs 16px temple stairs reliably)
+    // - 1.00G climbs ~42px (<48px niche); 1.38G climbs ~28px (<46px cliff); 0.62G ~48-54px; 0.35G ~58-66px (<100px chimney)
     const wantsJet =
       input.jetpackHeld && (!this.grounded || input.moveX === 0 || this.vy < -10 || this.fuel > 6);
     this.jetpacking = false;
 
     if (wantsJet && this.fuel > 0.5) {
+      const jetMaxUpVy =
+        gScale >= 1
+          ? Math.max(38, 50 - (gScale - 1) * 26.3)
+          : 50 + Math.min(6, (1 - gScale) * 9.2);
+      const jetFuelDrain =
+        gScale >= 1
+          ? 122 + (gScale - 1) * 26
+          : 122 + Math.min(18, (1 - gScale) * 26);
+
       if (this.grounded) {
-        this.vy = -44;
+        this.vy = -Math.min(44, jetMaxUpVy - 4);
         this.grounded = false;
       }
       this.jetpacking = true;
-      const jetAccel = (deepWater ? 275 : 290) * gScale;
-      if (this.vy > -50) {
-        this.vy = Math.max(-50, this.vy - jetAccel * dt);
+      const jetAccel = deepWater ? Math.max(275, gravity + 55) : Math.max(320, gravity + 64);
+      if (this.vy > -jetMaxUpVy) {
+        this.vy = Math.max(-jetMaxUpVy, this.vy - jetAccel * dt);
       }
-      this.fuel = Math.max(0, this.fuel - 122 * dt);
+      this.fuel = Math.max(0, this.fuel - jetFuelDrain * dt);
 
       // Spawn jetpack flame particles
       if (Math.random() < 0.85) {
@@ -245,8 +273,36 @@ export class Astronaut {
       this.fuel = Math.min(100, this.fuel + recharge * dt);
     }
 
-    // Apply gravity
-    this.vy = Math.min(deepWater ? 55 : 155, this.vy + gravity * dt);
+    // Apply gravity (terminal fall speed scales smoothly with effective gravity)
+    const maxFallVy = deepWater ? 55 : Math.min(185, 110 + 45 * gScale);
+    this.vy = Math.min(maxFallVy, this.vy + gravity * dt);
+
+    // Core Transit antipodal upward escort boost (1.4s gentle upward thrust, zero fuel cost!)
+    if (this.coreBoostTimer > 0) {
+      this.coreBoostTimer = Math.max(0, this.coreBoostTimer - dt);
+      this.inCoreBoost = this.coreBoostTimer > 0;
+      const fade = this.coreBoostTimer < 0.35 ? this.coreBoostTimer / 0.35 : 1;
+      const escortAccel = gravity + 145 * fade;
+      const targetUpVy = -78 * (0.45 + 0.55 * fade);
+      if (this.vy > targetUpVy) {
+        this.vy = Math.max(targetUpVy, this.vy - escortAccel * dt);
+      }
+      this.grounded = false;
+
+      if (Math.random() < 0.7) {
+        this.particles.push({
+          x: grid.wrapX(this.x + (Math.random() - 0.5) * 8),
+          y: this.y - 2 - Math.random() * 7,
+          vx: (Math.random() - 0.5) * 10,
+          vy: -44 - Math.random() * 32,
+          life: 0.22 + Math.random() * 0.16,
+          maxLife: 0.38,
+          color: Math.random() < 0.5 ? '#ffe7a3' : '#9cf8ff',
+        });
+      }
+    } else {
+      this.inCoreBoost = false;
+    }
 
     // Apply Steam Updraft lift (smooth upward acceleration up to vy = -74 px/s, zero fuel drain!)
     if (this.inSteamUpdraft) {
@@ -710,9 +766,13 @@ export class Astronaut {
     const px = pos.sx;
     const py = pos.sy;
 
-    // Subtle upward airflow chevrons around astronaut when lifted by steam or antigravity
-    if (this.inSteamUpdraft || this.inAntigravity) {
-      ctx.fillStyle = this.inAntigravity ? 'rgba(210, 168, 255, 0.78)' : 'rgba(204, 250, 255, 0.72)';
+    // Subtle upward airflow chevrons around astronaut when lifted by steam, antigravity, or core transit boost
+    if (this.inSteamUpdraft || this.inAntigravity || this.inCoreBoost) {
+      ctx.fillStyle = this.inCoreBoost
+        ? 'rgba(255, 224, 138, 0.82)'
+        : this.inAntigravity
+          ? 'rgba(210, 168, 255, 0.78)'
+          : 'rgba(204, 250, 255, 0.72)';
       ctx.fillRect(px - 6, py - 9, 1, 4);
       ctx.fillRect(px + 6, py - 11, 1, 4);
     }

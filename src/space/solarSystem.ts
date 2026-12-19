@@ -170,6 +170,7 @@ export interface PlanetBody {
   colorCore: string;
   colorAccent: string;
   landable: boolean;
+  gravityG?: number;
   scanClue?: ClueId;
   // Live computed position, orbital velocity & analytical orbital acceleration
   x: number;
@@ -251,7 +252,7 @@ export class SolarSystem {
         id: 'hourglass',
         name: '沙漏星',
         shortName: '沙漏星',
-        subtitle: '流沙神殿随时间倾泻 · 可着陆',
+        subtitle: '1.38G · 流沙神殿随时间倾泻 · 可着陆',
         orbitRx: 98,
         orbitRy: 98,
         orbitTilt: 0,
@@ -262,6 +263,7 @@ export class SolarSystem {
         colorCore: '#e2b25e',
         colorAccent: '#b06d2e',
         landable: true,
+        gravityG: 1.38,
         scanClue: 'hourglass_surface',
         x: 0,
         y: 0,
@@ -275,7 +277,7 @@ export class SolarSystem {
         id: 'homeworld',
         name: '壁炉星（母星）',
         shortName: '壁炉星',
-        subtitle: '可再入大气层着陆',
+        subtitle: '1.00G · 可再入大气层着陆',
         orbitRx: 158,
         orbitRy: 158,
         orbitTilt: 0,
@@ -286,6 +288,7 @@ export class SolarSystem {
         colorCore: '#45a87a',
         colorAccent: '#3d8bc9',
         landable: true,
+        gravityG: 1.0,
         x: 0,
         y: 0,
         vx: 0,
@@ -298,7 +301,7 @@ export class SolarSystem {
         id: 'hollow',
         name: '碎空星',
         shortName: '碎空星',
-        subtitle: '熔核悬桥与奇点圣殿 · 可着陆',
+        subtitle: '0.62G · 熔核悬桥与奇点圣殿 · 可着陆',
         orbitRx: 222,
         orbitRy: 222,
         orbitTilt: 0,
@@ -309,6 +312,7 @@ export class SolarSystem {
         colorCore: '#6b4d96',
         colorAccent: '#ff6f3d',
         landable: true,
+        gravityG: 0.62,
         scanClue: 'orbit_hollow',
         x: 0,
         y: 0,
@@ -322,7 +326,7 @@ export class SolarSystem {
         id: 'comet',
         name: '冰彗星',
         shortName: '冰彗星',
-        subtitle: '椭圆轨道 · 近星点 (1:05–2:05) 融冰 · 可着陆',
+        subtitle: '0.35G · 近星点 (1:05–2:05) 融冰 · 可着陆',
         orbitRx: 255,
         orbitRy: 118,
         orbitTilt: 0.35,
@@ -333,6 +337,7 @@ export class SolarSystem {
         colorCore: '#8eeeff',
         colorAccent: '#d9fbff',
         landable: true,
+        gravityG: 0.35,
         scanClue: 'comet_surface',
         x: 0,
         y: 0,
@@ -1255,7 +1260,7 @@ export class SolarSystem {
           qScale
         );
         if (isLocked) {
-          this.drawLockedTelemetrySprite(ctx, px, py + p.radius + 15, p.id, dist, relV, qScale);
+          this.drawLockedTelemetrySprite(ctx, px, py + p.radius + 15, p.id, dist, relV, qScale, p.gravityG);
         }
         if (beaconBadge && beaconBadge.planetId === p.id) {
           const by = py + p.radius + (isLocked ? 27 : 15);
@@ -1713,23 +1718,25 @@ export class SolarSystem {
     planetId: PlanetBody['id'],
     dist: number,
     relV: number,
-    qScale: number
+    qScale: number,
+    gravityG?: number
   ): void {
     const distQ = Math.round(dist * 0.5) * 2;
     const relVQ = Math.round(relV * 5);
     const slot = this.lockedTelemetrySlot;
+    const gSuffix = gravityG !== undefined ? ` · ${gravityG.toFixed(2)}G` : '';
 
     if (typeof document === 'undefined') {
       ctx.font = 'bold 8.5px monospace';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffd880';
-      ctx.fillText(`${distQ}m · Δv ${(relVQ * 0.2).toFixed(1)}`, cx, baselineY);
+      ctx.fillText(`${distQ}m · Δv ${(relVQ * 0.2).toFixed(1)}${gSuffix}`, cx, baselineY);
       return;
     }
 
     if (!slot.canvas || !slot.ctx || slot.planetId !== planetId || slot.distQ !== distQ || slot.relVQ !== relVQ || slot.qScale !== qScale) {
       const font = 'bold 8.5px monospace';
-      const text = `${distQ}m · Δv ${(relVQ * 0.2).toFixed(1)}`;
+      const text = `${distQ}m · Δv ${(relVQ * 0.2).toFixed(1)}${gSuffix}`;
       const g = this.prepDynSlot(slot, Math.ceil(this.measureTextW(font, text) + 6), 15, qScale);
       if (!g) return;
       g.font = font;

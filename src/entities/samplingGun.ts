@@ -108,7 +108,8 @@ export class SamplingGun {
     originY: number,
     aimAngle: number,
     firing: boolean,
-    mode: GunMode
+    mode: GunMode,
+    gravityScale = 1
   ): GunFrameEvents {
     this.isFiring = firing;
     this.activeFireMode = mode;
@@ -160,8 +161,8 @@ export class SamplingGun {
         g.x = grid.wrapX(g.x + (dx / dist) * speed * dt);
         g.y += (dy / dist) * speed * dt;
       } else {
-        // Spray grain follows parabolic arc with sub-pixel ray stepping (prevents tunneling through thin walls)
-        g.vy += 175 * dt;
+        // Spray grain follows parabolic arc scaled by effective gravity with sub-pixel ray stepping (prevents tunneling through thin walls)
+        g.vy += 175 * gravityScale * dt;
         const totalDx = g.vx * dt;
         const totalDy = g.vy * dt;
         const steps = Math.max(1, Math.ceil(Math.max(Math.abs(totalDx), Math.abs(totalDy))));
@@ -221,7 +222,7 @@ export class SamplingGun {
       const s = this.sparks[i];
       s.x = grid.wrapX(s.x + s.vx * dt);
       s.y += s.vy * dt;
-      s.vy += 60 * dt;
+      s.vy += 60 * gravityScale * dt;
       s.life -= dt;
       if (s.life <= 0) {
         this.sparks.splice(i, 1);

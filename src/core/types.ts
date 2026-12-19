@@ -91,6 +91,8 @@ export interface TransitionState {
   to: 'PLANET' | 'SPACE';
   targetPlanetId?: 'homeworld' | 'hourglass' | 'comet' | 'hollow';
   whiteHole?: boolean;
+  coreTransit?: boolean;
+  coreGlowRGB?: [number, number, number];
   progress: number; // 0..1
   duration: number;
   label: string;

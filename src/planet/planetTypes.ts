@@ -151,6 +151,13 @@ export interface SingularityZone {
   y: number;
 }
 
+export interface CoreTransitZone {
+  bandTopY: number;
+  triggerY: number;
+  antipodeShiftX: number;
+  glowRGB: [number, number, number];
+}
+
 export interface PlanetInstanceMeta {
   planetId: PlanetId;
   width: number;
@@ -167,6 +174,7 @@ export interface PlanetInstanceMeta {
   doors: GridDoor[];
   antigravityZones?: AntigravityZone[];
   singularityZone?: SingularityZone;
+  coreTransitZone?: CoreTransitZone;
   /** Planet-specific auxiliary data (trees, lanterns, fissure coords, etc.) */
   extras: Record<string, unknown>;
 }
@@ -193,6 +201,8 @@ export interface PlanetDefinition {
   width: number;
   height: number;
   gravityScale: number;
+  /** L3 deep mantle start Y for shell-theorem depth gravity reduction (effG = g0 * (1 - 0.82 * depthT)) */
+  mantleStartY?: number;
   hasAtmosphere: boolean;
   /** When hasAtmosphere is true, y <= surfaceAtmoMaxY is breathable surface atmosphere */
   surfaceAtmoMaxY: number;

@@ -99,6 +99,22 @@ body.space-mode #game-canvas {
   contain: layout style;
 }
 
+.hud-atmo-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.hud-atmo-row .atmo-badge {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .atmo-badge {
   font-size: 10px;
   line-height: 1.25;
@@ -107,6 +123,46 @@ body.space-mode #game-canvas {
   letter-spacing: 0.3px;
   font-weight: 600;
   text-align: center;
+}
+
+.gravity-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  line-height: 1.25;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 4px;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.gravity-badge.low {
+  background: rgba(88, 224, 255, 0.18);
+  border: 1px solid rgba(126, 240, 255, 0.58);
+  color: #a8f6ff;
+}
+
+.gravity-badge.light {
+  background: rgba(132, 186, 255, 0.18);
+  border: 1px solid rgba(164, 206, 255, 0.52);
+  color: #cfe6ff;
+}
+
+.gravity-badge.norm {
+  background: rgba(58, 201, 160, 0.16);
+  border: 1px solid rgba(105, 226, 156, 0.45);
+  color: #9bf2c0;
+}
+
+.gravity-badge.high {
+  background: rgba(240, 108, 66, 0.22);
+  border: 1px solid rgba(255, 134, 86, 0.62);
+  color: #ffc5a8;
 }
 
 .atmo-badge.surface {
@@ -131,6 +187,12 @@ body.space-mode #game-canvas {
   background: rgba(168, 118, 255, 0.26);
   border: 1px solid rgba(212, 168, 255, 0.78);
   color: #f3e4ff;
+}
+
+.atmo-badge.core-boost {
+  background: rgba(245, 190, 86, 0.24);
+  border: 1px solid rgba(255, 224, 138, 0.78);
+  color: #fff3c8;
 }
 
 .atmo-badge.draining {
@@ -1615,6 +1677,11 @@ body.space-mode #game-canvas {
     font-size: 9px;
     padding: 1px 4px;
   }
+
+  .gravity-badge {
+    font-size: 8.5px;
+    padding: 1px 4px;
+  }
   .hud-timer {
     padding: 3px 10px;
     min-width: 144px;
@@ -2558,6 +2625,12 @@ body.is-portrait .hud-portrait-meta .atmo-badge {
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
+}
+
+body.is-portrait .hud-portrait-meta .gravity-badge {
+  font-size: 8.5px;
+  line-height: 1.2;
+  padding: 1px 4px;
 }
 
 body.is-portrait .hud-portrait-meta .hud-timeline {

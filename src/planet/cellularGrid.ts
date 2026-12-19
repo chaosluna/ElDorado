@@ -19,6 +19,13 @@ export interface GridSnapshot {
   life: Uint8Array;
 }
 
+export interface GridStepViewport {
+  camX: number;
+  camY: number;
+  viewW: number;
+  viewH: number;
+}
+
 export interface PlanetRenderTheme {
   skyTopRGB: [number, number, number];
   skyBotRGB: [number, number, number];
@@ -56,10 +63,13 @@ export class CellularGrid {
 
   private readonly stamp: Uint8Array;
   private readonly thickIceInChunk: Uint16Array;
+  private readonly nearChunkX: Uint8Array;
   private activeChunks: Uint8Array;
   private nextActiveChunks: Uint8Array;
   private skyRowBuf: Uint32Array | null = null;
   private simTick = 0;
+  private stampSeq = 0;
+  private gravityStepAccum = 0;
 
   constructor(width: number, height: number) {
     this.width = width;
@@ -74,6 +84,7 @@ export class CellularGrid {
     this.chunksY = Math.ceil(height / CHUNK_SIZE);
     const totalChunks = this.chunksX * this.chunksY;
     this.thickIceInChunk = new Uint16Array(totalChunks);
+    this.nearChunkX = new Uint8Array(this.chunksX);
     this.activeChunks = new Uint8Array(totalChunks);
     this.nextActiveChunks = new Uint8Array(totalChunks);
   }
@@ -91,6 +102,8 @@ export class CellularGrid {
     this.activeChunks.fill(0);
     this.nextActiveChunks.fill(0);
     this.simTick = 0;
+    this.stampSeq = 0;
+    this.gravityStepAccum = 0;
     this.lastActiveChunkCount = 0;
     this.waterLavaReactionsThisStep = 0;
   }
@@ -122,6 +135,8 @@ export class CellularGrid {
     this.life.set(snap.life);
     this.stamp.fill(0);
     this.simTick = 0;
+    this.stampSeq = 0;
+    this.gravityStepAccum = 0;
     this.waterLavaReactionsThisStep = 0;
     this.rebuildThickIceChunkCounts();
     this.wakeAllChunks();
@@ -310,9 +325,27 @@ export class CellularGrid {
     this.wakeCell(bx, by);
   }
 
-  public step(ambientHeat = 0): void {
+  private nextStamp(): number {
+    this.stampSeq = (this.stampSeq + 1) & 255;
+    if (this.stampSeq === 0) this.stampSeq = 1;
+    return this.stampSeq;
+  }
+
+  /**
+   * Maps planet surface gravity scale to pixel-gravity step rate:
+   * 0.35G (Comet) -> ~65%, 0.62G (Hollow) -> ~80%, 1.00G (Homeworld) -> 100%, 1.38G (Hourglass) -> ~133% (4/3).
+   */
+  private static getGravityStepRate(gravityScale: number): number {
+    if (Math.abs(gravityScale - 1) < 0.01) return 1;
+    if (gravityScale < 1) {
+      return Math.max(0.5, Math.min(1, 0.455 + 0.555 * gravityScale));
+    }
+    return Math.min(1.5, 1 + (gravityScale - 1) * (1 / 1.14));
+  }
+
+  public step(ambientHeat = 0, gravityScale = 1, viewport?: GridStepViewport): void {
     this.simTick = (this.simTick + 1) & 0xffff;
-    const curStamp = (this.simTick & 255) || 1;
+    const curStamp = this.nextStamp();
     const w = this.width;
     const h = this.height;
     const cxs = this.chunksX;
@@ -320,11 +353,23 @@ export class CellularGrid {
     const leftToRight = (this.simTick & 1) === 0;
     this.waterLavaReactionsThisStep = 0;
 
+    // Fractional gravity stepping (zero extra memory / GC):
+    // 0 = skip SAND/WATER gravity this tick (preserve active chunks), 1 = standard, 2 = +1 gravity sub-step
+    let gravSteps = 1;
+    if (Math.abs(gravityScale - 1) >= 0.01) {
+      this.gravityStepAccum += CellularGrid.getGravityStepRate(gravityScale);
+      gravSteps = Math.floor(this.gravityStepAccum + 1e-6);
+      this.gravityStepAccum -= gravSteps;
+    } else {
+      this.gravityStepAccum = 0;
+    }
+
     // Swap chunk active buffers: iterate chunks woken before this step, collect newly woken chunks for next step
     const curActive = this.nextActiveChunks;
     this.nextActiveChunks = this.activeChunks;
     this.activeChunks = curActive;
-    this.nextActiveChunks.fill(0);
+    const nextActive = this.nextActiveChunks;
+    nextActive.fill(0);
 
     // Count active chunks for telemetry/profiling
     let activeCount = 0;
@@ -348,6 +393,43 @@ export class CellularGrid {
       return;
     }
 
+    // Remote Active Chunk 30Hz throttling when live viewport is supplied (injectTimeSlice / settle calls pass no viewport -> 60Hz full-map)
+    const skipRemote = viewport !== undefined && (this.simTick & 1) === 1;
+    const nearX = this.nearChunkX;
+    let cyMin = 0;
+    let cyMax = cys - 1;
+    let runCount = activeCount;
+    if (skipRemote && viewport) {
+      const viewCenterX = this.wrapX(viewport.camX + viewport.viewW * 0.5);
+      const halfSpanX = viewport.viewW * 0.5 + CHUNK_SIZE * 2.5;
+      for (let cx = 0; cx < cxs; cx++) {
+        const x0 = cx * CHUNK_SIZE;
+        const x1 = x0 + CHUNK_SIZE < w ? x0 + CHUNK_SIZE : w;
+        const chunkCenterX = (x0 + x1) * 0.5;
+        nearX[cx] = Math.abs(this.shortestDeltaX(viewCenterX, chunkCenterX)) <= halfSpanX ? 1 : 0;
+      }
+      cyMin = Math.max(0, Math.floor(viewport.camY / CHUNK_SIZE) - 2);
+      cyMax = Math.min(cys - 1, Math.floor((viewport.camY + viewport.viewH) / CHUNK_SIZE) + 2);
+
+      for (let cy = 0; cy < cys; cy++) {
+        const rowOff = cy * cxs;
+        const yNear = cy >= cyMin && cy <= cyMax;
+        for (let cx = 0; cx < cxs; cx++) {
+          const idx = rowOff + cx;
+          if (!curActive[idx]) continue;
+          if (!yNear || !nearX[cx]) {
+            // Preserve remote active chunk in nextActiveChunks so distant sandfalls/waterfalls never sleep prematurely!
+            nextActive[idx] = 1;
+            curActive[idx] = 0;
+            runCount--;
+          }
+        }
+      }
+      if (runCount <= 0) {
+        return;
+      }
+    }
+
     // Pass 1: Bottom-to-top for gravity-driven materials (SAND, WATER, LAVA) & ice phase logic
     for (let cy = cys - 1; cy >= 0; cy--) {
       const chunkRowOff = cy * cxs;
@@ -359,7 +441,10 @@ export class CellularGrid {
       for (let cx = 0; cx < cxs; cx++) {
         if (curActive[chunkRowOff + cx]) {
           bandActive = true;
-          break;
+          // On skipped gravity frames (gravSteps === 0), carry active chunks to next tick so falling sand/water stays awake
+          if (gravSteps === 0) {
+            nextActive[chunkRowOff + cx] = 1;
+          }
         }
       }
       if (!bandActive) continue;
@@ -382,9 +467,9 @@ export class CellularGrid {
             if (mat === Material.EMPTY || this.stamp[idx] === curStamp) continue;
 
             if (mat === Material.SAND) {
-              this.updateSand(x, y, idx, curStamp);
+              if (gravSteps > 0) this.updateSand(x, y, idx, curStamp);
             } else if (mat === Material.WATER) {
-              this.updateWater(x, y, idx, curStamp);
+              if (gravSteps > 0) this.updateWater(x, y, idx, curStamp);
             } else if (mat === Material.LAVA) {
               this.updateLava(x, y, idx, curStamp);
             } else if (mat === Material.CRUMBLING_STONE) {
@@ -415,16 +500,64 @@ export class CellularGrid {
       }
     }
 
+    // Extra gravity sub-step for high-gravity worlds (e.g. 1.38G Hourglass: +1 sub-step every 3 frames -> ~1.33x)
+    if (gravSteps > 1) {
+      const subStamp = this.nextStamp();
+      const subLtr = !leftToRight;
+      for (let cy = cys - 1; cy >= 0; cy--) {
+        const chunkRowOff = cy * cxs;
+        const yNear = !skipRemote || (cy >= cyMin && cy <= cyMax);
+        if (!yNear) continue;
+        const yMin = cy * CHUNK_SIZE;
+        const yMax = Math.min(h - 2, yMin + CHUNK_SIZE - 1);
+
+        let bandActive = false;
+        for (let cx = 0; cx < cxs; cx++) {
+          if ((!skipRemote || nearX[cx]) && (curActive[chunkRowOff + cx] || nextActive[chunkRowOff + cx])) {
+            bandActive = true;
+            break;
+          }
+        }
+        if (!bandActive) continue;
+
+        for (let y = yMax; y >= yMin; y--) {
+          const rowOffset = y * w;
+          for (let ci = 0; ci < cxs; ci++) {
+            const cx = subLtr ? ci : cxs - 1 - ci;
+            if (skipRemote && !nearX[cx]) continue;
+            if (!curActive[chunkRowOff + cx] && !nextActive[chunkRowOff + cx]) continue;
+
+            const xStart = cx * CHUNK_SIZE;
+            const xEnd = Math.min(w - 1, xStart + CHUNK_SIZE - 1);
+            const span = xEnd - xStart + 1;
+
+            for (let i = 0; i < span; i++) {
+              const x = subLtr ? xStart + i : xEnd - i;
+              const idx = rowOffset + x;
+              const mat = this.cells[idx] as Material;
+              if (this.stamp[idx] === subStamp) continue;
+              if (mat === Material.SAND) {
+                this.updateSand(x, y, idx, subStamp);
+              } else if (mat === Material.WATER) {
+                this.updateWater(x, y, idx, subStamp);
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Pass 2: Top-to-bottom for rising gases & fire (STEAM, FIRE)
     // Check both curActive and nextActiveChunks so STEAM newly created in Pass 1 rises immediately!
-    const nextActive = this.nextActiveChunks;
     for (let cy = 0; cy < cys; cy++) {
       const chunkRowOff = cy * cxs;
+      if (skipRemote && (cy < cyMin || cy > cyMax)) continue;
       const yMin = Math.max(1, cy * CHUNK_SIZE);
       const yMax = Math.min(h - 2, cy * CHUNK_SIZE + CHUNK_SIZE - 1);
 
       let bandActive = false;
       for (let cx = 0; cx < cxs; cx++) {
+        if (skipRemote && !nearX[cx]) continue;
         if (curActive[chunkRowOff + cx] || nextActive[chunkRowOff + cx]) {
           bandActive = true;
           break;
@@ -436,6 +569,7 @@ export class CellularGrid {
         const rowOffset = y * w;
         for (let ci = 0; ci < cxs; ci++) {
           const cx = leftToRight ? cxs - 1 - ci : ci;
+          if (skipRemote && !nearX[cx]) continue;
           if (!curActive[chunkRowOff + cx] && !nextActive[chunkRowOff + cx]) continue;
 
           const xStart = cx * CHUNK_SIZE;
