@@ -1121,9 +1121,15 @@ class ElDoradoGame {
       return;
     }
 
-    // Singularity bottom core contact (Phase 4A/4B white-hole warp — strictly checked before CoreTransitZone)
+    // Singularity bottom core contact (Phase 4A/4B white-hole warp — strictly bounded to Sanctum vortex well, isolated from L3/L4 CoreTransitZone)
     const sz = meta.singularityZone;
-    if (sz && this.astronaut.y >= sz.y && this.astronaut.x >= sz.x0 && this.astronaut.x <= sz.x1) {
+    if (
+      sz &&
+      this.astronaut.y >= sz.y &&
+      this.astronaut.y <= (sz.maxY ?? sz.y + 18) &&
+      this.astronaut.x >= sz.x0 &&
+      this.astronaut.x <= sz.x1
+    ) {
       this.handleSingularityContact();
       return;
     }
@@ -1648,7 +1654,12 @@ class ElDoradoGame {
     } else if (this.log.has('hollow_debris')) {
       loreReply =
         '“原来三段频率只能硬摁住爆炸，外环那粒奇点才是真正的泄压口。索伦和莱拉当年没走完最后一步，现在轮到我们了。”';
-    } else if (this.log.has('hw_core_log') || this.log.has('hg_core_log')) {
+    } else if (
+      this.log.has('hw_core_log') ||
+      this.log.has('hg_core_log') ||
+      this.log.has('comet_core_log') ||
+      this.log.has('hollow_core_log')
+    ) {
       loreReply =
         '“你是说每隔三分半太阳就炸一次，连地心另一面的旧遗迹你都钻过去了？听着像天方夜谭……可你连旧飞船的启动码都背得出来，我信你。先民留下雕像和共鸣频率，八成就是为了拦住这一刻。”';
     } else {
@@ -2714,6 +2725,8 @@ const STATIC_INTERACT_LABELS: Record<string, readonly [string, string]> = {
   hollow_freq_stele: ['扫描 碎空频率碑（●-61）', '收录频率'],
   hw_core_stele: ['阅读 沉星遗迹 · 莱拉钻心碑', '阅读'],
   hg_core_stele: ['阅读 钻探前哨 · 索伦钻心碑', '阅读'],
+  comet_core_stele: ['阅读 暗面星象台 · 索伦暗面碑', '阅读'],
+  hollow_core_stele: ['阅读 外环残桥 · 莱拉残壁碑', '阅读'],
   relic_sand_prism: ['拾取 时砂棱芯', '拾取棱芯'],
   relic_singularity_core: ['拾取 奇点星核', '拾取星核'],
 };
@@ -2737,6 +2750,8 @@ const STELE_DIALOGUES: Record<string, readonly [ClueId | null, string, string]> 
   hollow_freq_stele: ['hollow_freq', '碎空频率碑 · ●-61', '紫金光环在失重微尘里荡开，显出第四道刻纹：碎空 ●-61。莱拉留字：不必害怕脚下这片深黑的奇点——它吞下去的东西，都在更外头的星海等着重逢。'],
   hw_core_stele: ['hw_core_log', '沉星遗迹 · 莱拉钻心记', '莱拉钻心记：地表那扇打不开的沉星石门，钥匙就在星球正对面脚下。越往地心走身子越轻，穿过发烫的核心就能从另一头钻出来。'],
   hg_core_stele: ['hg_core_log', '钻探前哨 · 索伦钻心记', '索伦钻心记：沙漏星压得人喘不过气，可一头扎进地心，那股死沉竟散得干干净净。高崖挡得住地面上的腿，挡不住从星核钻过来的人。'],
+  comet_core_stele: ['comet_core_log', '永夜暗面星象台 · 索伦暗面记', '索伦暗面记：彗星背光这面冷得连回声都冻住了，脚尖一点就能飘出老远。从冰壳肚子里钻透星核，抬头是全星系最清澈的一片星空。'],
+  hollow_core_stele: ['hollow_core_log', '外环残桥废墟 · 莱拉残壁记', '莱拉残壁记：奇点吞下去的东西飞去了外环，可顺着岩壳边缘往最深处钻，竟还能绕到碎空星的另一面。这颗空心石头，比我们想的更耐折腾。'],
 };
 
 new ElDoradoGame();

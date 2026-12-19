@@ -13,8 +13,8 @@ import {
   WorldToScreenFn,
 } from './planetTypes';
 
-export const COMET_W = 560;
-export const COMET_H = 240;
+export const COMET_W = 1280;
+export const COMET_H = 448;
 
 export const COMET_THEME: PlanetRenderTheme = {
   skyTopRGB: [6, 12, 28],
@@ -31,12 +31,17 @@ export const COMET_THEME: PlanetRenderTheme = {
 function computeCometSurfaceY(w: number): Int16Array {
   const sy = new Int16Array(w);
   for (let x = 0; x < w; x++) {
-    const theta = (x / w) * Math.PI * 2;
+    // Front [0, 560) keeps exact v0.5 wave (0px displacement); back [560, 1280) spans 720px with matched value & slope at 560 and 1280 <-> 0
+    const theta = x < 560 ? (x / 560) * Math.PI * 2 : ((x - 560) / (w - 560)) * Math.PI * 2;
     let y = 96 + Math.sin(theta * 2) * 3 + Math.cos(theta * 3) * 1.5;
     if (x >= 46 && x <= 296) {
       y = lerpZone(x, 46, 296, 14, y, 96); // Landing pad, observatory & North Fissure plateau
     } else if (x >= 488 && x <= 540) {
       y = lerpZone(x, 488, 540, 10, y, 96); // East sanctuary return terrace
+    } else if (x >= 816 && x <= 994) {
+      y = lerpZone(x, 816, 994, 16, y, 96); // Back continent: Eternal-Night Dark-Side Star Observatory
+    } else if (x >= 1010 && x <= 1220) {
+      y = lerpZone(x, 1010, 1220, 14, y, 96); // Back continent: 0.35G floating-ice glide return plain
     }
     sy[x] = Math.round(y);
   }
@@ -49,6 +54,8 @@ function createCometMeta(): PlanetInstanceMeta {
     mkVent('vent_comet_mid', 230, 166, 26, '古代补氧晶簇 · 中层冰道'),
     mkVent('vent_comet_sanctuary', 394, 104, 26, '古代补氧晶簇 · 寒核圣殿'),
     mkVent('vent_comet_secret', 90, 204, 24, '古代补氧晶簇 · 水汽密室'),
+    mkVent('vent_comet_mantle', 228, 304, 24, '古代补氧晶簇 · 极寒深冰渊'),
+    mkVent('vent_comet_back', 896, 96, 24, '古代补氧晶簇 · 暗面星象台'),
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -113,6 +120,7 @@ function createCometMeta(): PlanetInstanceMeta {
     mkInteract('comet_freq_stele', 418, 104, 24, '霜轨频率碑（✦-82）'),
     mkInteract('echo_core_console', 452, 104, 26, '恒星回响调谐核心'),
     mkInteract('comet_hollow_archive', 72, 204, 24, '寒核密室 · 碎空潮汐档案碑'),
+    mkInteract('comet_core_stele', 936, 96, 24, '永夜暗面星象台 · 索伦暗面碑'),
   ];
 
   return {
@@ -127,6 +135,12 @@ function createCometMeta(): PlanetInstanceMeta {
     interactables,
     sensors,
     doors,
+    coreTransitZone: {
+      bandTopY: 373,
+      triggerY: 434,
+      antipodeShiftX: COMET_W * 0.5,
+      glowRGB: [110, 224, 255],
+    },
     extras: {
       lastElapsedSec: 0,
       fissureMelted: false,
@@ -136,8 +150,10 @@ function createCometMeta(): PlanetInstanceMeta {
 }
 
 /**
- * Builds Ice Comet ("冰彗星 · 寒核裂隙", 560 x 240) at t = 0s (aphelion, frozen sealed).
- * Strictly obeys geometry redlines: horizontal headroom >= 20px, vertical shafts >= 18px, sloped >= 24px.
+ * Builds Ice Comet ("冰彗星 · 寒核裂隙", 1280 x 448, 0.35G) at t = 0s (aphelion, frozen sealed).
+ * Front hemisphere [0, 560) x [0, 232] is 100% zero-displacement; L3 deep ice abyss (y=233..372)
+ * connects through L4 ice-blue core band (y=373..434) to back continent "永夜暗面星象台".
+ * Strictly obeys geometry redlines: horizontal headroom >= 20px, vertical shafts >= 18px, sloped/antipode >= 24px.
  */
 export function buildComet(grid: CellularGrid): PlanetInstanceMeta {
   const fr = (x: number, y: number, rw: number, rh: number, m: Material) => fillRect(grid, x, y, rw, rh, m);
@@ -340,14 +356,77 @@ export function buildComet(grid: CellularGrid): PlanetInstanceMeta {
   // Inner Secret Vault (x = 56..99, y = 176..203 -> 44px wide x 28px tall, floor y = 204)
   fr(56, 176, 44, 28, Material.EMPTY);
 
+  // 12. v0.6 Front Deep Ice Well & L3 Extreme-Cold Ice Abyss (95% dark, y = 233..372) + L4 Ice-Blue Core (y = 373..447)
+  // Meltable THIN_ICE hatch flush in Core West Safe Ledge floor (x = 216..240, y = 204..208 -> 25px wide; 18px stone barrier from Lava Sea x=259!)
+  fr(216, 204, 25, 5, Material.THIN_ICE);
+  // Protective indestructible lining flanking the upper ice well throat (insulates from Lava Sea)
+  fr(212, 209, 4, 28, Material.RUIN_STONE);
+  fr(241, 209, 4, 28, Material.RUIN_STONE);
+  // Open upper deep-ice shaft (x = 216..240, y = 209..279 -> 25px wide >= 18px!)
+  fr(216, 209, 25, 71, Material.EMPTY);
+  fr(216, 236, 5, 2, Material.RUIN_STONE); // Climb ledge 1 (20px clear shaft)
+  fr(236, 260, 5, 2, Material.RUIN_STONE); // Climb ledge 2 (20px clear shaft)
+
+  // Mid L3 Deep Ice Abyss cavern (x = 196..266, y = 280..332; 95% pitch-dark)
+  fr(196, 280, 71, 53, Material.EMPTY);
+  // Safe platform holding `vent_comet_mantle` (228, 304) with 24px headroom above & below, 25px open drop east!
+  fr(214, 304, 28, 4, Material.RUIN_STONE);
+  // Shallow recessed frost-melt catch pan on west floor so melted hatch water stays <= 2px deep
+  fr(198, 333, 16, 3, Material.EMPTY);
+
+  // Lower L3 descent shaft + L4 Ice-Blue Microgravity Core Cavity (x = 216..242, y = 332..447 -> 27px wide >= 24px!)
+  // Maps cleanly via +640 antipode shift directly into back rising ice well x = 856..882 (zero solid-rock overlap!)
+  fr(216, 332, 27, 116, Material.EMPTY);
+  fr(216, 356, 4, 2, Material.RUIN_STONE);
+  fr(239, 380, 4, 2, Material.RUIN_STONE);
+
+  // 13. v0.6 Back Continent "永夜暗面星象台" (x = 640..1279) & Antipodal Rising Ice Well (x = 856..882)
+  // L4 open antipodal receiver (x = 856..882, y = 360..447 -> 27px wide, 100% open air, exact antipode of 216..242!)
+  fr(856, 360, 27, 88, Material.EMPTY);
+  // Widened L3/L2 climbable rising ice well (x = 852..886, y = 96..360) with alternating 5px ledges every 28px -> 25px clear center!
+  fr(852, 96, 35, 265, Material.EMPTY);
+  for (let ly = 352, side = 0; ly >= 120; ly -= 28, side ^= 1) {
+    fr(side === 0 ? 852 : 882, ly, 5, 2, Material.RUIN_STONE);
+  }
+  // Keep well mouth crisp & open at surface y = 96 (x = 856..882)
+  fr(856, 94, 27, 8, Material.EMPTY);
+
+  // Eternal-Night Dark-Side Star Observatory terraces flanking well mouth (y = 96)
+  fr(832, 96, 24, 6, Material.RUIN_STONE); // West terrace pad
+  fr(828, 98, 4, 4, Material.RUIN_STONE);
+  fr(883, 96, 95, 6, Material.RUIN_STONE); // East observatory pad holding vent_comet_back (896,96) & comet_core_stele (936,96)
+  fr(978, 98, 4, 4, Material.RUIN_STONE);
+
+  // Scenic 0.35G floating ice stepping terraces east of observatory (all >= 23px headroom above y=96 surface -> smooth glide OR ground walk to x=1280->0!)
+  const floatSteps: readonly [number, number, number][] = [
+    [1008, 72, 24],
+    [1062, 66, 28],
+    [1120, 68, 28],
+    [1178, 73, 24],
+  ];
+  for (const [fx, fy, fw] of floatSteps) {
+    fr(fx, fy, fw, 3, Material.RUIN_STONE);
+    fr(fx + 2, fy - 1, fw - 4, 1, Material.THIN_ICE);
+  }
+
+  // Subtle frost crust decor on back outer plains (non-blocking)
+  for (let x = 660; x < 790; x++) {
+    const sy = surfaceY[x];
+    if ((x & 3) !== 0) grid.set(x, sy - 1, Material.THIN_ICE);
+  }
+  for (let x = 1228; x < 1274; x++) {
+    const sy = surfaceY[x];
+    if ((x & 3) !== 0) grid.set(x, sy - 1, Material.THIN_ICE);
+  }
+
   // Create metadata & seal the Sanctuary East Exit Gate (opens once player reaches Sanctuary inside!)
   const meta = createCometMeta();
   syncAllDoorsToGrid(grid, meta.doors);
 
-  // Brief settle (20 frames) so lava pool settles smoothly before snapshot caching
+  // Brief settle (16 frames at 0.35G) so lava pool settles smoothly before snapshot caching
   grid.wakeAllChunks();
-  for (let i = 0; i < 20; i++) {
-    grid.step(0);
+  for (let i = 0; i < 16; i++) {
+    grid.step(0, 0.35);
   }
 
   return meta;
@@ -416,9 +495,10 @@ export function injectCometTimeSlice(
       meta.extras.fissureMelted = true;
     }
 
-    // Silent 20-tick settle so injected meltwater levels naturally inside the reservoir (< 10ms)
-    for (let i = 0; i < 20; i++) {
-      grid.step(0);
+    // Silent 14-tick settle at 0.35G so injected meltwater levels naturally inside the reservoir (< 8ms on 1280x448)
+    grid.wakeRect(230, 84, 125, 100);
+    for (let i = 0; i < 14; i++) {
+      grid.step(0, 0.35);
     }
   }
 
@@ -593,6 +673,50 @@ function renderCometProps(
     ctx.fillRect(sx, sy - 1, 1, 3);
     ctx.fillRect(sx + 1, sy - 2, 1, 1);
     ctx.fillRect(sx + 1, sy + 2, 1, 1);
+  }
+
+  // 9. v0.6 Back Continent "永夜暗面星象台" — Ancient Celestial Astrolabe Arch (916, 96) & Soren Dark-Side Stele (936, 96)
+  const astro = worldToScreen(916, 96);
+  if (astro.visible) {
+    const ax = Math.round(astro.sx);
+    const ay = Math.round(astro.sy);
+    // Open twin stone observatory pillars & overhead celestial ring (background visual landmark, zero collision)
+    ctx.fillStyle = '#384c6e';
+    ctx.fillRect(ax - 14, ay - 26, 3, 26);
+    ctx.fillRect(ax + 11, ay - 26, 3, 26);
+    ctx.fillStyle = '#5c7aa8';
+    ctx.fillRect(ax - 15, ay - 28, 30, 2);
+    ctx.fillRect(ax - 13, ay - 26, 1, 24);
+    ctx.fillRect(ax + 12, ay - 26, 1, 24);
+    // Levitating frost astrolabe armillary ring
+    const bob = Math.round(Math.sin(animTick * 0.08) * 1.2);
+    const ry = ay - 35 + bob;
+    ctx.strokeStyle = 'rgba(126, 242, 255, 0.72)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(ax, ry, 5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = (animTick & 24) < 12 ? '#e4ffff' : '#74e8ff';
+    ctx.fillRect(ax - 1, ry - 1, 2, 2);
+  }
+
+  const coreStele = worldToScreen(936, 96);
+  if (coreStele.visible) {
+    const cx = Math.round(coreStele.sx);
+    const cy = Math.round(coreStele.sy);
+    drawRadialGlow(ctx, cx, cy - 10, 1, 16 + Math.sin(animTick * 0.1) * 2, 'rgba(110, 236, 255, 0.44)', 'rgba(64, 168, 255, 0)');
+    ctx.fillStyle = '#485c80';
+    ctx.fillRect(cx - 5, cy - 16, 10, 16);
+    ctx.fillStyle = '#7ea0cf';
+    ctx.fillRect(cx - 4, cy - 18, 8, 2);
+    // Frost-core star & transit ring glyph
+    const glint = (animTick & 15) < 8 ? '#e2ffff' : '#6ef2ff';
+    ctx.fillStyle = glint;
+    ctx.fillRect(cx, cy - 14, 1, 5);
+    ctx.fillRect(cx - 2, cy - 12, 5, 1);
+    ctx.fillStyle = '#ffd87a';
+    ctx.fillRect(cx - 2, cy - 7, 5, 1);
+    ctx.fillRect(cx - 1, cy - 5, 3, 1);
   }
 }
 

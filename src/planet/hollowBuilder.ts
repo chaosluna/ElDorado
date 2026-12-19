@@ -13,8 +13,8 @@ import {
   WorldToScreenFn,
 } from './planetTypes';
 
-export const HOLLOW_W = 640;
-export const HOLLOW_H = 240;
+export const HOLLOW_W = 1280;
+export const HOLLOW_H = 448;
 
 export const HOLLOW_THEME: PlanetRenderTheme = {
   skyTopRGB: [8, 5, 22],
@@ -31,12 +31,15 @@ export const HOLLOW_THEME: PlanetRenderTheme = {
 function computeHollowSurfaceY(w: number): Int16Array {
   const sy = new Int16Array(w);
   for (let x = 0; x < w; x++) {
-    const theta = (x / w) * Math.PI * 2;
+    // 640-periodic base wave guarantees 0px shift on front [0, 640) & seamless wrap at x = 640 and x = 1280 <-> 0
+    const theta = (x / 640) * Math.PI * 2;
     let y = 96 + Math.sin(theta * 3) * 2.5 + Math.cos(theta * 2) * 1.5;
     if (x >= 20 && x <= 192) {
       y = lerpZone(x, 20, 192, 12, y, 96);
     } else if (x >= 448 && x <= 596) {
       y = lerpZone(x, 448, 596, 12, y, 96);
+    } else if (x >= 796 && x <= 1156) {
+      y = lerpZone(x, 796, 1156, 16, y, 96); // Back continent: Outer-Ring Broken Bridge Ruins & return plateau
     }
     sy[x] = Math.round(y);
   }
@@ -48,6 +51,8 @@ function createHollowMeta(): PlanetInstanceMeta {
     mkVent('vent_hollow_pier', 275, 96, 24, '古代补氧晶簇 · 西中桥墩'),
     mkVent('vent_hollow_obs', 478, 96, 24, '古代补氧晶簇 · 熔核天文台'),
     mkVent('vent_hollow_sanctum', 256, 178, 24, '古代补氧晶簇 · 奇点圣殿西台', false),
+    mkVent('vent_hollow_mantle', 210, 308, 24, '古代补氧晶簇 · 环奇点深地幔'),
+    mkVent('vent_hollow_back', 884, 96, 24, '古代补氧晶簇 · 外环残桥废墟'),
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -84,6 +89,7 @@ function createHollowMeta(): PlanetInstanceMeta {
     mkInteract('hollow_obs_stele', 526, 96, 24, '熔核天文台档案碑'),
     mkInteract('hollow_freq_stele', 268, 178, 24, '碎空频率碑（●-61）'),
     mkInteract('relic_singularity_core', 246, 178, 18, '奇点星核台座'),
+    mkInteract('hollow_core_stele', 920, 96, 24, '外环残桥废墟 · 莱拉残壁碑'),
   ];
 
   return {
@@ -99,7 +105,13 @@ function createHollowMeta(): PlanetInstanceMeta {
     sensors,
     doors,
     antigravityZones: [{ x: 284, y: 164, w: 72, h: 56, accelY: -310, maxUpVy: -68 }],
-    singularityZone: { x0: 288, x1: 352, y: 228 },
+    singularityZone: { x0: 288, x1: 352, y: 228, maxY: 244 },
+    coreTransitZone: {
+      bandTopY: 373,
+      triggerY: 434,
+      antipodeShiftX: HOLLOW_W * 0.5,
+      glowRGB: [186, 128, 255],
+    },
     extras: {
       lastElapsedSec: 0,
       bridgeCollapsed: false,
@@ -138,8 +150,10 @@ export function collapseHollowBridge(grid: CellularGrid, meta: PlanetInstanceMet
 }
 
 /**
- * Builds The Hollow ("碎空星 · 熔核悬桥 / 奇点圣殿", 640 x 240) at t = 0s.
- * Strictly obeys geometry redlines: horizontal headroom >= 20px, vertical >= 18px, sloped >= 24px.
+ * Builds The Hollow ("碎空星 · 熔核悬桥 / 奇点圣殿", 1280 x 448, 0.62G) at t = 0s.
+ * Front hemisphere [0, 640) x [0, 238] & central white-hole singularityZone (288..352, y=228..244) are 100% preserved.
+ * West-ring deep mantle (x=112..254, y=248..447) routes cleanly below the sanctum shell to L4 CoreTransitZone -> back "外环残桥废墟".
+ * Strictly obeys geometry redlines: horizontal headroom >= 20px, vertical >= 18px, sloped/antipode >= 24px.
  */
 export function buildHollow(grid: CellularGrid): PlanetInstanceMeta {
   const fr = (x: number, y: number, rw: number, rh: number, m: Material) => fillRect(grid, x, y, rw, rh, m);
@@ -268,13 +282,80 @@ export function buildHollow(grid: CellularGrid): PlanetInstanceMeta {
   fr(460, 106, 4, 24, Material.EMPTY);
   fr(460, 130, 4, 4, Material.RUIN_STONE);
 
+  // 9. v0.6 West-Ring Deep Mantle Entrance & L3/L4 Core Transit (strictly isolated from central singularityZone 288..352, y=228..244!)
+  // Sand-sealed U-trap bore mouth at west bridgehead outer edge (x = 160..186, y = 96..125 -> 27px wide >= 24px).
+  // Natural 45-deg repose floor extends west under intact landing slab (y=96..103) so ZERO sand spills into vertical shaft at t=0!
+  fr(160, 96, 27, 30, Material.EMPTY);
+  fr(138, 104, 22, 22, Material.EMPTY); // 22px headroom >= 20px beneath intact landing slab y=96..103
+  fr(138, 126, 51, 5, Material.RUIN_STONE); // Solid repose floor (x = 138..188)
+  fr(138, 124, 2, 2, Material.RUIN_STONE); // 2px sand-retaining lip (20px headroom above lip)
+  fr(181, 112, 6, 2, Material.RUIN_STONE); // Climb-out ledge inside pit (leaves 21px clear drop >= 18px)
+  for (let y = 96; y <= 125; y++) {
+    for (let x = 160; x <= 186; x++) {
+      if (grid.get(x, y) === Material.EMPTY) grid.set(x, y, Material.SAND);
+    }
+  }
+  for (let x = 140; x <= 159; x++) {
+    const slopeTop = 105 + (160 - x);
+    for (let y = slopeTop; y <= 125; y++) {
+      if (grid.get(x, y) === Material.EMPTY) grid.set(x, y, Material.SAND);
+    }
+  }
+
+  // West-ring vertical descent shaft (x = 112..137, y = 104..255 -> 26px wide >= 24px, safely below intact surface & hollow_surface_stele!)
+  fr(112, 104, 26, 152, Material.EMPTY);
+  for (let ly = 128, side = 0; ly <= 212; ly += 28, side ^= 1) {
+    fr(side === 0 ? 112 : 133, ly, 5, 2, Material.RUIN_STONE); // 21px clear shaft >= 18px
+  }
+  fr(112, 238, 5, 2, Material.RUIN_STONE); // West-wall step clear of east sloped corridor
+
+  // Sloped mantle ring corridor routing below Singularity Sanctum west shell (32px vertical cut -> >= 26px perpendicular clearance >= 24px redline!)
+  for (let x = 120; x <= 188; x++) {
+    const t = (x - 120) / 68;
+    const floorY = Math.round(256 + t * 50); // 256 at west shaft -> 306 at Mid L3 cavern
+    fr(x, floorY - 32, 1, 32, Material.EMPTY);
+  }
+
+  // Mid L3 Deep-Mantle Dark Ring Cavern (x = 182..254, y = 274..336; 95% dark, strictly west of central singularityZone x=288..352!)
+  fr(182, 274, 73, 63, Material.EMPTY);
+  // Platform holding `vent_hollow_mantle` (210, 308) with 34px headroom above, 24px below, 31px open east drop
+  fr(196, 308, 28, 4, Material.RUIN_STONE);
+
+  // Lower L3 descent shaft + L4 Dark-Violet Core Cavity (x = 198..224, y = 336..447 -> 27px wide >= 24px!)
+  // Maps cleanly via +640 antipode shift directly into back rising well x = 838..864 (zero solid-rock overlap!)
+  fr(198, 336, 27, 112, Material.EMPTY);
+  fr(198, 354, 4, 2, Material.RUIN_STONE);
+  fr(221, 378, 4, 2, Material.RUIN_STONE);
+
+  // 10. v0.6 Back Continent "外环残桥废墟" (x = 640..1279) & Antipodal Rising Well (x = 838..864)
+  // L4 open antipodal receiver (x = 838..864, y = 360..447 -> 27px wide, 100% open air, exact antipode of 198..224!)
+  fr(838, 360, 27, 88, Material.EMPTY);
+  // Widened L3/L2 climbable rising well (x = 834..868, y = 96..360) with alternating 5px ledges every 24px -> 25px clear center!
+  fr(834, 96, 35, 265, Material.EMPTY);
+  for (let ly = 352, side = 0; ly >= 112; ly -= 24, side ^= 1) {
+    fr(side === 0 ? 834 : 864, ly, 5, 2, Material.RUIN_STONE);
+  }
+  fr(838, 94, 27, 8, Material.EMPTY);
+
+  // Outer-Ring Broken Bridge Ruins stone terraces flanking the rising well (y = 96)
+  fr(810, 96, 28, 6, Material.RUIN_STONE); // West terrace pad
+  fr(806, 98, 4, 4, Material.RUIN_STONE);
+  fr(865, 96, 80, 6, Material.RUIN_STONE); // East ruin pad holding vent_hollow_back (884,96) & hollow_core_stele (920,96)
+  fr(945, 98, 4, 4, Material.RUIN_STONE);
+
+  // 0.62G wide-span broken bridge arch parkour east of stele (all >= 20px headroom above y=96 surface -> smooth parkour OR walk wrap to x=1280->0!)
+  fr(958, 72, 26, 3, Material.RUIN_STONE);
+  fr(1010, 67, 28, 3, Material.RUIN_STONE);
+  fr(1064, 70, 28, 3, Material.RUIN_STONE);
+  fr(1116, 73, 22, 3, Material.RUIN_STONE);
+
   const meta = createHollowMeta();
   syncAllDoorsToGrid(grid, meta.doors);
 
-  // Brief settle before binary snapshot capture
+  // Brief settle (16 frames at 0.62G) before binary snapshot capture
   grid.wakeAllChunks();
   for (let i = 0; i < 16; i++) {
-    grid.step(0);
+    grid.step(0, 0.62);
   }
   evaluateMechanisms(grid, meta.sensors, meta.doors, false);
   return meta;
@@ -305,8 +386,8 @@ export function injectHollowTimeSlice(
   if (t >= TIMELINE_WINDOWS.hollowBridgeCollapseSec) {
     collapseHollowBridge(grid, meta, false);
     meta.extras.collapseAnnounced = true;
-    for (let i = 0; i < 15; i++) {
-      grid.step(0);
+    for (let i = 0; i < 12; i++) {
+      grid.step(0, 0.62);
     }
     evaluateMechanisms(grid, meta.sensors, meta.doors, false);
     return;
@@ -345,7 +426,7 @@ export function injectHollowTimeSlice(
     erodeSpan(232, 78);
     erodeSpan(316, 95);
     for (let i = 0; i < 8; i++) {
-      grid.step(0);
+      grid.step(0, 0.62);
     }
   }
 
@@ -541,6 +622,58 @@ function renderHollowProps(
     ctx.fillStyle = (animTick & (surge ? 7 : 15)) < (surge ? 4 : 8) ? '#e6c8ff' : '#ffd87a';
     ctx.fillRect(vx - 14, vy - 4, 28, 1);
     ctx.fillRect(vx - 10, vy + 3, 20, 1);
+  }
+
+  // 7. Subtle carved stone trim flanking the West-Ring sand-sealed deep bore (x = 160..186, y = 96)
+  const boreMark = worldToScreen(173, 96);
+  if (boreMark.visible) {
+    const bx = Math.round(boreMark.sx);
+    const by = Math.round(boreMark.sy);
+    ctx.fillStyle = '#8b73b5';
+    ctx.fillRect(bx - 15, by - 3, 2, 3);
+    ctx.fillRect(bx + 14, by - 3, 2, 3);
+    ctx.fillStyle = '#d49a4a';
+    ctx.fillRect(bx - 15, by - 4, 2, 1);
+    ctx.fillRect(bx + 14, by - 4, 2, 1);
+  }
+
+  // 8. v0.6 Back Continent "外环残桥废墟" — Broken Arch Silhouette (902, 96) & Layla Ruin-Wall Stele (920, 96)
+  const arch = worldToScreen(902, 96);
+  if (arch.visible) {
+    const ax = Math.round(arch.sx);
+    const ay = Math.round(arch.sy);
+    // Weathered outer-ring broken bridge arch (background visual landmark, zero collision)
+    ctx.fillStyle = 'rgba(66, 50, 94, 0.85)';
+    ctx.fillRect(ax - 16, ay - 26, 4, 26);
+    ctx.fillRect(ax + 12, ay - 20, 4, 20);
+    ctx.fillRect(ax - 16, ay - 28, 18, 3);
+    ctx.fillStyle = 'rgba(126, 98, 168, 0.72)';
+    ctx.fillRect(ax - 15, ay - 25, 1, 24);
+    ctx.fillRect(ax + 13, ay - 19, 1, 18);
+    ctx.fillStyle = '#d49a4a';
+    ctx.fillRect(ax - 15, ay - 28, 10, 1);
+  }
+
+  const coreStele = worldToScreen(920, 96);
+  if (coreStele.visible) {
+    const cx = Math.round(coreStele.sx);
+    const cy = Math.round(coreStele.sy);
+    drawRadialGlow(ctx, cx, cy - 10, 1, 16 + Math.sin(animTick * 0.1) * 2, 'rgba(196, 146, 255, 0.44)', 'rgba(120, 72, 220, 0)');
+    ctx.fillStyle = '#534172';
+    ctx.fillRect(cx - 5, cy - 16, 10, 16);
+    ctx.fillStyle = '#8b72b5';
+    ctx.fillRect(cx - 4, cy - 18, 8, 2);
+    // Concentric violet-gold core-transit ring glyph
+    const pulse = (animTick & 15) < 8 ? '#f4e4ff' : '#c496ff';
+    ctx.fillStyle = pulse;
+    ctx.fillRect(cx - 2, cy - 14, 5, 1);
+    ctx.fillRect(cx - 2, cy - 10, 5, 1);
+    ctx.fillRect(cx - 2, cy - 13, 1, 3);
+    ctx.fillRect(cx + 2, cy - 13, 1, 3);
+    ctx.fillStyle = '#ffd87a';
+    ctx.fillRect(cx, cy - 12, 1, 1);
+    ctx.fillRect(cx - 2, cy - 7, 5, 1);
+    ctx.fillRect(cx - 1, cy - 5, 3, 1);
   }
 }
 

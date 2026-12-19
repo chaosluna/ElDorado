@@ -86,23 +86,25 @@ const CLUE_ROWS: readonly ClueTuple[] = [
   ['hourglass_freq', 'hourglass', '流沙密室 · 流沙频率（◆-19）', '流沙 ◆-19', '神殿上殿 · 未知频率', '上殿密室收录第二段共鸣：流沙 ◆-19。铭文记下冰彗星于每轮 1:05–2:05 贴近太阳融冰。', ['comet_surface', 'echo_core'], 632, 114, true, '◆-19'],
   ['hourglass_tower', 'hourglass', '逆向漏斗塔 · 时间回溯残卷', '漏斗塔残卷', '东侧沙丘 · 埋藏尖塔', '晚窗漏斗尖塔内的索伦遗卷：三段共鸣用于在太阳坍缩前于冰彗星寒核摁住爆炸。西侧坡道直通上殿回廊。', ['echo_core'], 632, 54],
   ['hg_core_log', 'hourglass', '钻探前哨 · 索伦钻心记', '沙漏钻心记', '沙漏星背面 · 钻探前哨', '从下殿西侧清沙入井下潜深地幔，借地心减重穿越金砂核心绕过 1.38G 风蚀断崖，破冰直抵背面钻探前哨并从内侧解封西崖返程光门。', [], 560, 170],
-  // Comet (4; Phase 6C slot reserved at (560, 344) for comet_core_log)
-  ['comet_surface', 'comet', '冰彗星 · 冰壳观测台', '冰彗星观测', '冰彗星 · 椭圆轨道', '冰彗星无大气，北裂隙被采样枪融不动的万年玄冰封死；每轮 1:05–2:05 掠过近星点时冰壳会自行融穿。', ['comet_core_freq'], 488, 242],
+  // Comet (5)
+  ['comet_surface', 'comet', '冰彗星 · 冰壳观测台', '冰彗星观测', '冰彗星 · 椭圆轨道', '冰彗星无大气，北裂隙被采样枪融不动的万年玄冰封死；每轮 1:05–2:05 掠过近星点时冰壳会自行融穿。', ['comet_core_freq', 'comet_core_log'], 488, 242],
   ['comet_core_freq', 'comet', '寒核圣殿 · 霜轨频率（✦-82）', '霜轨 ✦-82', '寒核圣殿 · 未知频率', '趁近星点融通裂隙，引水浇灭熔岩海凝出玄武岩桥并乘蒸汽登顶，收录第三段共鸣：霜轨 ✦-82。', ['echo_core'], 632, 242, true, '✦-82'],
   ['echo_core', 'comet', '恒星回响调谐核心', '回响核心', '太阳系终局 · 未知核心', '寒核圣殿中央的终局调谐台。前三频可暂定星云，四频齐鸣唤起星环余晖；若同循环嵌齐三枚实体核心与四频，则可彻底终结循环。', ['true_ending_rite'], 632, 294, true],
   ['true_ending_rite', 'comet', '黄金冲刺 · 三核归位', '三核归位', '冰彗星寒核 · 终局仪式', '单循环带齐壁炉星记忆锚芯、沙漏星时砂棱芯与碎空星奇点星核，携四段频率汇入冰彗星寒核，即可彻底终结循环。', [], 488, 294, true],
-  // Hollow (8; Phase 6C slot reserved for hollow_core_log -> total 25 in 6B, 27 in 6C)
+  ['comet_core_log', 'comet', '暗面星象台 · 索伦暗面记', '暗面星象记', '冰彗星背面 · 永夜星象台', '融开地核西安全台底板薄冰潜入 0.35G 极寒冰渊，滑翔穿过冰蓝微光地心直抵背面永夜暗面星象台，读取索伦暗面手记。', [], 560, 344],
+  // Hollow (9)
   ['hollow_dormancy_log', 'hollow', '壁炉星沉沙密室 · 碎空奇点残碑', '奇点休眠录', '壁炉星地下 · 水感密室', '沉沙密室的索伦残碑：碎空星地心奇点与太阳 210 秒脉动同拍，太阳发红时表层旧石桥恐难撑住潮汐。', ['orbit_hollow'], 96, 418],
   ['orbit_hollow', 'hollow', '轨道扫描 · 碎空星', '碎空星扫描', '外环轨道 · 裂壳行星', '碎空星地壳布满熔岩悬桥与引力奇点，西侧平台可安全着陆。三颗旧星的暗室里亦留有关于它的先民档案。', ['hollow_surface', 'hollow_dormancy_log', 'hollow_gravity_seal', 'hollow_tidal_archive'], 266, 418],
   ['hollow_gravity_seal', 'hollow', '沙漏星沙下秘室 · 碎空引力碑文', '碎空引力碑', '沙漏星下殿 · 沙下秘室', '沙下秘室的莱拉碑文：碎空星深层奇点会令沙石与人倒悬上浮，先民在调谐台预留了第四枚圆环符文（●）。', ['orbit_hollow'], 436, 418],
   ['hollow_tidal_archive', 'hollow', '冰彗星寒核密室 · 碎空潮汐档案碑', '潮汐档案碑', '冰彗星地核 · 水汽分流室', '寒核暗室的索伦档案：寒核回响仅能暂缓外环潮汐，潮汐临界时碎空星旧桥崩塌，将砸开通往奇点圣殿的裂隙。', ['orbit_hollow'], 612, 418],
-  ['hollow_surface', 'hollow', '碎空星 · 熔核悬桥观测碑', '熔核悬桥', '碎空星 · 熔核悬桥', '碎空星低重力无大气，三座脆岩悬桥遭熔岩滴蚀并于 1:45 崩塌。桥面铺沙隔热或凝玄武岩盾可抢进东侧天文台。', ['hollow_observatory', 'hollow_freq'], 100, 476],
+  ['hollow_surface', 'hollow', '碎空星 · 熔核悬桥观测碑', '熔核悬桥', '碎空星 · 熔核悬桥', '碎空星低重力无大气，三座脆岩悬桥遭熔岩滴蚀并于 1:45 崩塌。桥面铺沙隔热或凝玄武岩盾可抢进东侧天文台。', ['hollow_observatory', 'hollow_freq', 'hollow_core_log'], 100, 476],
   ['hollow_observatory', 'hollow', '熔核天文台 · 奇点抛射录', '熔核天文台', '碎空星 · 熔核天文台', '天文台东角地板有道窄缝，投入信标照亮暗腔并隔缝融冰起汽，可提前打开捷径下圣殿；1:45 断桥时中跨石匣将坠入奇点。', ['hollow_freq', 'hollow_debris'], 274, 476],
   ['hollow_freq', 'hollow', '奇点圣殿 · 碎空频率（●-61）', '碎空 ●-61', '奇点圣殿 · 未知频率', '借捷径或 1:45 裂隙下潜奇点圣殿，乘反重力升流登西台收录第四段共鸣：碎空 ●-61。跌落奇点底心会跃迁至外环。', ['echo_core'], 448, 476, true, '●-61'],
   ['hollow_debris', 'hollow', '外环白洞残骸 · 先民真钥', '白洞残骸', '外环轨道 · 白洞残骸', '1:52 后于外环白洞残骸带找到摔裂石匣，收录索伦终卷与 ●-61 备份：四频齐鸣可将余焰导入奇点，彻底终结循环。', ['echo_core', 'hollow_freq'], 622, 476, true, '●-61'],
+  ['hollow_core_log', 'hollow', '残桥废墟 · 莱拉残壁记', '残桥钻心记', '碎空星背面 · 外环残桥废墟', '清开西桥头沙井绕过奇点外壳潜入深地幔暗环，穿越暗紫地心升抵背面外环残桥废墟，读取莱拉残壁手记。', [], 360, 536],
 ];
 
-/** v6 networked ShipLog graph (25 nodes in Phase 6B; 27 once Phase 6C adds Comet/Hollow core logs). */
+/** v6 networked ShipLog graph (27 nodes: 8 Homeworld + 5 Hourglass + 5 Comet + 9 Hollow). */
 export const CLUE_CATALOG: ClueDefinition[] = CLUE_ROWS.map(
   ([id, region, title, shortTitle, lockedTitle, description, links, graphX, graphY, keyClue, frequencyCode]) => ({
     id,
@@ -321,6 +323,7 @@ export class ShipLog {
       'comet_surface',
       'hourglass_freq',
       'comet_core_freq',
+      'comet_core_log',
       'echo_core',
       'hollow_tidal_archive'
     );
@@ -330,6 +333,7 @@ export class ShipLog {
       'hollow_observatory',
       'hollow_freq',
       'hollow_debris',
+      'hollow_core_log',
       'hollow_dormancy_log',
       'hollow_gravity_seal',
       'hollow_tidal_archive'

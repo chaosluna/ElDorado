@@ -1109,17 +1109,28 @@ export class PlanetLightingSystem {
           break;
         case 'hw_core_stele':
         case 'hg_core_stele':
+        case 'comet_core_stele':
+        case 'hollow_core_stele': {
+          const coreTint: LightTintKind =
+            item.kind === 'hw_core_stele'
+              ? 'warm'
+              : item.kind === 'hg_core_stele'
+                ? 'gold'
+                : item.kind === 'comet_core_stele'
+                  ? 'cyan'
+                  : 'violet';
           this.pushWorldLight(
             item.x,
             item.y - 10,
             24 + Math.sin(animTick * 0.1) * 1.8,
             0.78,
-            item.kind === 'hw_core_stele' ? 'warm' : 'gold',
+            coreTint,
             0.22,
             0.84,
             true
           );
           break;
+        }
       }
     }
 

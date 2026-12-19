@@ -3,7 +3,7 @@ import { ClueId, ResonanceCode, TIMELINE_WINDOWS } from '../core/types';
 import { PlanetBody, SolarSystem } from '../space/solarSystem';
 
 const GRAPH_W = 720;
-const GRAPH_H = 528;
+const GRAPH_H = 582;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export interface LogOrreryContext {
@@ -192,7 +192,7 @@ export class LogModal {
       { label: REGION_LABELS.homeworld.name, x: 14, y: 12, w: 392, h: 280, color: 'rgba(105, 226, 156, 0.22)' },
       { label: REGION_LABELS.hourglass.name, x: 418, y: 12, w: 288, h: 186, color: 'rgba(245, 180, 84, 0.24)' },
       { label: REGION_LABELS.comet.name, x: 418, y: 206, w: 288, h: 162, color: 'rgba(110, 242, 255, 0.24)' },
-      { label: REGION_LABELS.hollow.name, x: 14, y: 376, w: 692, h: 140, color: 'rgba(180, 140, 255, 0.28)' },
+      { label: REGION_LABELS.hollow.name, x: 14, y: 376, w: 692, h: 194, color: 'rgba(180, 140, 255, 0.28)' },
     ];
     for (const c of clusters) {
       const box = document.createElement('div');
