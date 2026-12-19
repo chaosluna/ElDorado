@@ -214,6 +214,9 @@ export class ScoutBeacon {
 
     if (meta.planetId === 'hourglass') {
       if (this.state === 'buried') return out(ix < 700 && iy >= 184 && iy <= 228 ? '下殿已沙满' : '已埋没', '⚠ 已被流沙掩埋', true);
+      if (iy >= 641) return out('地心微重带');
+      if (iy >= 229) return out('深沙暗窟在线');
+      if (ix >= 720) return out('风蚀前哨在线');
       if (ix >= 530 && ix <= 660 && iy <= 120) {
         let n = 0;
         for (let y = 58; y <= 84; y += 6)
@@ -310,6 +313,9 @@ export class ScoutBeacon {
       if (this.state === 'buried') {
         return out(ix < 700 && iy >= 184 && iy <= 228 ? '下殿已沙满' : '已埋没', '⚠ 已被流沙掩埋', true);
       }
+      if (iy >= 641) return out('地心微重带');
+      if (iy >= 229) return out('深沙暗窟在线');
+      if (ix >= 720) return out('风蚀前哨在线');
       if (ix >= 530 && ix <= 660 && iy <= 120) {
         if (elapsed >= 108) return out('漏斗塔已显露');
         let n = 0;
