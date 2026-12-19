@@ -30,6 +30,8 @@ export type InteractableKind =
   | 'hollow_freq_stele'
   | 'hw_core_stele'
   | 'hg_core_stele'
+  | 'comet_core_stele'
+  | 'hollow_core_stele'
   | 'relic_sand_prism'
   | 'relic_singularity_core';
 
@@ -151,6 +153,8 @@ export interface SingularityZone {
   x0: number;
   x1: number;
   y: number;
+  /** Optional lower vertical bound so deep-mantle L3/L4 tunnels underneath never misfire white-hole warp */
+  maxY?: number;
 }
 
 export interface CoreTransitZone {
