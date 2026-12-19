@@ -29,6 +29,8 @@ export interface HudUpdateData {
   oxygenStatus: OxygenStatus;
   inSteamUpdraft: boolean;
   inAntigravity: boolean;
+  inCoreBoost: boolean;
+  gravityG: number | null;
   fuel: number;
   sand: number;
   maxSand: number;
@@ -88,7 +90,9 @@ export class HudUI {
   private readonly o2Row: HTMLDivElement;
   private readonly o2Fill: HTMLDivElement;
   private readonly o2Val: HTMLSpanElement;
+  private readonly atmoRow: HTMLDivElement;
   private readonly atmoBadge: HTMLDivElement;
+  private readonly gravityBadge: HTMLSpanElement;
   private readonly fuelRow: HTMLDivElement;
   private readonly fuelFill: HTMLDivElement;
   private readonly fuelVal: HTMLSpanElement;
@@ -149,6 +153,8 @@ export class HudUI {
   private lastAtmoLow: boolean | null = null;
   private lastAtmoSteam: boolean | null = null;
   private lastAtmoAntigrav: boolean | null = null;
+  private lastAtmoCoreBoost: boolean | null = null;
+  private lastGravityCenti = -2;
   private lastFuelPct = -1;
   private lastFuelLow: boolean | null = null;
   private lastInSpace: boolean | null = null;
@@ -212,7 +218,10 @@ export class HudUI {
     this.o2Fill = o2.fill;
     this.o2Val = o2.val;
 
+    this.atmoRow = mk('div', 'hud-atmo-row');
     this.atmoBadge = mk('div', 'atmo-badge surface', '地表大气 · 自动供氧');
+    this.gravityBadge = mk('span', 'gravity-badge norm', '1.00G', '当前有效重力（随深入地心衰减）');
+    this.atmoRow.append(this.atmoBadge, this.gravityBadge);
 
     const fuel = this.createGaugeRow('燃料', 'fuel');
     this.fuelRow = fuel.row;
@@ -244,7 +253,7 @@ export class HudUI {
       this.relicBar.append(slot);
     }
 
-    gauges.append(o2.row, this.atmoBadge, fuel.row, sand.row, this.gunPill, this.relicBar);
+    gauges.append(o2.row, this.atmoRow, fuel.row, sand.row, this.gunPill, this.relicBar);
 
     const centerCol = mk('div', 'hud-center-col');
     this.centerColEl = centerCol;
@@ -425,14 +434,15 @@ export class HudUI {
 
     if (isPortrait) {
       this.portraitBarsRow.replaceChildren(this.o2Row, this.fuelRow, this.sandRow);
-      this.portraitMetaRow.replaceChildren(this.atmoBadge, this.timelineEl, this.relicBar);
+      this.portraitMetaRow.replaceChildren(this.atmoBadge, this.gravityBadge, this.timelineEl, this.relicBar);
       this.gaugesEl.replaceChildren(this.portraitBarsRow, this.portraitMetaRow, this.gunPill);
       this.timerEl.replaceChildren(this.timerMain, this.timerSub);
       this.centerColEl.replaceChildren(this.timerEl, this.spaceTelemetryEl, this.scrubPill);
     } else {
+      this.atmoRow.replaceChildren(this.atmoBadge, this.gravityBadge);
       this.gaugesEl.replaceChildren(
         this.o2Row,
-        this.atmoBadge,
+        this.atmoRow,
         this.fuelRow,
         this.sandRow,
         this.gunPill,
@@ -500,13 +510,42 @@ export class HudUI {
       data.oxygenStatus !== this.lastAtmoStatus ||
       o2Low !== this.lastAtmoLow ||
       data.inSteamUpdraft !== this.lastAtmoSteam ||
-      data.inAntigravity !== this.lastAtmoAntigrav
+      data.inAntigravity !== this.lastAtmoAntigrav ||
+      data.inCoreBoost !== this.lastAtmoCoreBoost
     ) {
       this.lastAtmoStatus = data.oxygenStatus;
       this.lastAtmoLow = o2Low;
       this.lastAtmoSteam = data.inSteamUpdraft;
       this.lastAtmoAntigrav = data.inAntigravity;
-      this.applyAtmoBadge(data.oxygenStatus, o2Low, data.inSteamUpdraft, data.inAntigravity);
+      this.lastAtmoCoreBoost = data.inCoreBoost;
+      this.applyAtmoBadge(
+        data.oxygenStatus,
+        o2Low,
+        data.inSteamUpdraft,
+        data.inAntigravity,
+        data.inCoreBoost
+      );
+    }
+
+    const inSpace = data.mode === 'SPACE';
+    const gravCenti =
+      !inSpace && data.gravityG !== null ? Math.max(1, Math.round(data.gravityG * 100)) : -1;
+    if (gravCenti !== this.lastGravityCenti) {
+      this.lastGravityCenti = gravCenti;
+      if (gravCenti < 0) {
+        this.gravityBadge.style.display = 'none';
+      } else {
+        this.gravityBadge.style.display = 'inline-flex';
+        this.gravityBadge.textContent = `${(gravCenti * 0.01).toFixed(2)}G`;
+        this.gravityBadge.className =
+          gravCenti <= 45
+            ? 'gravity-badge low'
+            : gravCenti <= 80
+              ? 'gravity-badge light'
+              : gravCenti <= 115
+                ? 'gravity-badge norm'
+                : 'gravity-badge high';
+      }
     }
 
     const safeO2Now =
@@ -529,7 +568,6 @@ export class HudUI {
       this.fuelFill.classList.toggle('low', fuelLow);
     }
 
-    const inSpace = data.mode === 'SPACE';
     if (inSpace !== this.lastInSpace) {
       this.lastInSpace = inSpace;
       this.sandRow.style.display = inSpace ? 'none' : 'flex';
@@ -752,10 +790,24 @@ export class HudUI {
     }
   }
 
-  private applyAtmoBadge(status: OxygenStatus, isLow: boolean, inSteam: boolean, inAntigrav: boolean): void {
-    if ((inAntigrav || inSteam) && !isLow) {
-      this.atmoBadge.className = inAntigrav ? 'atmo-badge antigrav' : 'atmo-badge steam';
-      this.atmoBadge.textContent = inAntigrav ? '↑ 奇点反重力升流（不耗燃料）' : '↑ 蒸汽气流托举中（不耗燃料）';
+  private applyAtmoBadge(
+    status: OxygenStatus,
+    isLow: boolean,
+    inSteam: boolean,
+    inAntigrav: boolean,
+    inCoreBoost: boolean
+  ): void {
+    if ((inCoreBoost || inAntigrav || inSteam) && !isLow) {
+      this.atmoBadge.className = inCoreBoost
+        ? 'atmo-badge core-boost'
+        : inAntigrav
+          ? 'atmo-badge antigrav'
+          : 'atmo-badge steam';
+      this.atmoBadge.textContent = inCoreBoost
+        ? '↑ 地心反推升流护航'
+        : inAntigrav
+          ? '↑ 奇点反重力升流（不耗燃料）'
+          : '↑ 蒸汽气流托举中（不耗燃料）';
       return;
     }
     const spec = ATMO_SPECS[status];

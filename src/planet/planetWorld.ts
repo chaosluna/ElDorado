@@ -1,6 +1,6 @@
 import { LoopPhase } from '../core/types';
 import { ScoutBeaconState } from '../entities/scoutBeacon';
-import { CellularGrid, StarDot } from './cellularGrid';
+import { CellularGrid, GridStepViewport, StarDot } from './cellularGrid';
 import { DynamicLightContext, PlanetLightingSystem, SkyAtmosphereState } from './lighting';
 import { Material } from './materials';
 import {
@@ -14,6 +14,7 @@ import {
 import { PlanetManager } from './planetManager';
 import {
   AntigravityZone,
+  CoreTransitZone,
   isHiddenHollowInteractable,
   OxygenVent,
   PixelSensorRegion,
@@ -86,6 +87,7 @@ export class PlanetWorld {
   private readonly offCtx: CanvasRenderingContext2D;
   private readonly lighting: PlanetLightingSystem;
   private readonly renderState: PlanetRenderState;
+  private readonly stepViewport: GridStepViewport = { camX: 0, camY: 0, viewW: VIEW_W, viewH: VIEW_H };
   private offW = OFF_W;
   private offH = OFF_H;
   private imageData: ImageData;
@@ -190,6 +192,32 @@ export class PlanetWorld {
       }
     }
     return null;
+  }
+
+  /**
+   * Normalized deep-mantle depth ratio [0, 1] for shell-theorem gravity attenuation.
+   * Safely clamps to 0 when the planet has not yet been expanded below L2 (Phase 6A grids).
+   */
+  public getDepthRatio(y: number): number {
+    const def = this.def;
+    const coreCenterY = this.meta.coreTransitZone
+      ? this.meta.coreTransitZone.triggerY
+      : def.height - 14;
+    const mantleStartY = def.mantleStartY ?? Math.round(def.height * 0.55);
+    const span = coreCenterY - mantleStartY;
+    if (span <= 16) return 0;
+    const rawT = (y - mantleStartY) / span;
+    return rawT <= 0 ? 0 : rawT >= 1 ? 1 : rawT;
+  }
+
+  /**
+   * Shell-theorem effective gravity at world depth `y` (zero allocation):
+   * `effG = g0 * (1 - 0.82 * depthT)`, smoothly dropping to ~0.18 * g0 at the L4 core band.
+   */
+  public getEffectiveGravity(y: number): number {
+    const g0 = this.def.gravityScale;
+    const depthT = this.getDepthRatio(y);
+    return depthT <= 0 ? g0 : g0 * (1 - 0.82 * depthT);
   }
 
   /**
@@ -425,7 +453,12 @@ export class PlanetWorld {
       def.updateDynamic(grid, meta, this.animTick, loopActive, loopElapsed);
     }
 
-    grid.step(ambientHeat);
+    const vp = this.stepViewport;
+    vp.camX = this.camX;
+    vp.camY = this.camY;
+    vp.viewW = this.viewW;
+    vp.viewH = this.viewH;
+    grid.step(ambientHeat, def.gravityScale, vp);
     if (loopActive) {
       this.manager.syncActiveElapsed(loopElapsed);
     }
@@ -489,7 +522,10 @@ export class PlanetWorld {
     const w2off = (wx: number, wy: number) =>
       this.project(wx, wy, baseCamX, baseCamY, this.offW, this.offH);
 
-    // 2. Shared planet props: Parked Spaceship + Oxygen Crystals + Sensors/Doors/Conduits
+    // 2. Shared planet props: Parked Spaceship + Oxygen Crystals + Sensors/Doors/Conduits + L4 Core Band
+    if (meta.coreTransitZone) {
+      this.drawCoreTransitBand(this.offCtx, meta.coreTransitZone, baseCamY);
+    }
     this.drawParkedShip(this.offCtx, meta.shipX, meta.shipY, shipUnlocked, w2off);
     this.drawOxygenVents(this.offCtx, meta.oxygenVents, w2off);
     renderMechanisms(this.offCtx, meta.sensors, meta.doors, w2off, this.animTick, grid.width);
@@ -538,6 +574,39 @@ export class PlanetWorld {
       dyn
     );
     this.lighting.compositeToViewport(ctx, offsetX, offsetY, scale, fracX, fracY);
+  }
+
+  private drawCoreTransitBand(
+    ctx: CanvasRenderingContext2D,
+    zone: CoreTransitZone,
+    baseCamY: number
+  ): void {
+    const topSY = Math.round(zone.bandTopY - baseCamY);
+    if (topSY >= this.offH) return;
+    const trigSY = Math.round(zone.triggerY - baseCamY);
+    const startY = Math.max(0, topSY);
+    const bandH = this.offH - startY;
+    if (bandH <= 0) return;
+
+    const r = zone.glowRGB[0];
+    const g = zone.glowRGB[1];
+    const b = zone.glowRGB[2];
+    const pulse = 0.78 + 0.22 * Math.sin(this.animTick * 0.08);
+    ctx.fillStyle = `rgba(${r},${g},${b},${(0.11 * pulse).toFixed(3)})`;
+    ctx.fillRect(0, startY, this.offW, bandH);
+
+    if (trigSY >= -8 && trigSY < this.offH + 8) {
+      const coreTop = Math.max(0, trigSY - 6);
+      const coreH = Math.min(this.offH - coreTop, 14);
+      if (coreH > 0) {
+        ctx.fillStyle = `rgba(${r},${g},${b},${(0.24 * pulse).toFixed(3)})`;
+        ctx.fillRect(0, coreTop, this.offW, coreH);
+      }
+      if (trigSY >= 0 && trigSY < this.offH) {
+        ctx.fillStyle = `rgba(${Math.min(255, r + 50)},${Math.min(255, g + 50)},${Math.min(255, b + 50)},${(0.45 * pulse).toFixed(3)})`;
+        ctx.fillRect(0, trigSY, this.offW, 2);
+      }
+    }
   }
 
   private drawParkedShip(

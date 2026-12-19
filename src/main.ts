@@ -8,7 +8,7 @@ import { SamplingGun } from './entities/samplingGun';
 import { BeaconTelemetrySummary, ScoutBeacon } from './entities/scoutBeacon';
 import { InputManager } from './input/inputManager';
 import { DynamicLightContext } from './planet/lighting';
-import { OxygenVent, PlanetId, PlanetInteractable } from './planet/planetTypes';
+import { CoreTransitZone, OxygenVent, PlanetId, PlanetInteractable } from './planet/planetTypes';
 import { PlanetWorld, VIEW_H, VIEW_W } from './planet/planetWorld';
 import { EndingScene } from './space/endingScene';
 import {
@@ -95,6 +95,8 @@ class ElDoradoGame {
   };
   private lastVentId: string | null = null;
   private lowO2WarnCooldown = 0;
+  private coreTransitCooldown = 0;
+  private pendingCoreTransitZone: CoreTransitZone | null = null;
   private cameraShakeTimer = 0;
   private dozeOverlayTimer = 0;
   private dozeOverlayLabel = '';
@@ -140,6 +142,8 @@ class ElDoradoGame {
     oxygenStatus: 'surface',
     inSteamUpdraft: false,
     inAntigravity: false,
+    inCoreBoost: false,
+    gravityG: 1.0,
     fuel: 100,
     sand: 0,
     maxSand: 100,
@@ -233,7 +237,8 @@ class ElDoradoGame {
     this.state = new GameStateMachine(
       this.log,
       () => this.handleWorldReset(),
-      (target, targetPlanetId, whiteHole) => this.handleWorldSwap(target, targetPlanetId, whiteHole)
+      (target, targetPlanetId, whiteHole) => this.handleWorldSwap(target, targetPlanetId, whiteHole),
+      () => this.executeCoreTransitMidpoint()
     );
 
     // Unified Input + UI
@@ -742,7 +747,11 @@ class ElDoradoGame {
     this.lockedPlanetId = null;
     this.activeOxygenVent = null;
     this.lastVentId = null;
+    this.coreTransitCooldown = 0;
+    this.pendingCoreTransitZone = null;
     this.lowO2WarnCooldown = 0;
+    this.coreTransitCooldown = 0;
+    this.pendingCoreTransitZone = null;
     this.cameraShakeTimer = 0;
     this.dozeOverlayTimer = 0;
     this.lastCountdownPulseSec = -1;
@@ -782,6 +791,8 @@ class ElDoradoGame {
     this.clearMicroTelemetry();
     this.activeOxygenVent = null;
     this.lastVentId = null;
+    this.coreTransitCooldown = 0;
+    this.pendingCoreTransitZone = null;
 
     if (target === 'SPACE') {
       this.solar.syncPrev();
@@ -838,18 +849,18 @@ class ElDoradoGame {
       if (destId === 'hourglass') {
         const winLabel = this.getHourglassWindowLabel();
         this.hud.showToast(
-          `✦ 已着陆沙漏星（${winLabel}）· 无大气耗氧，飞船与地下晶簇可补氧`
+          `✦ 已着陆沙漏星 1.38G（${winLabel}）· 高重力无大气，飞船与地下晶簇可补氧`
         );
       } else if (destId === 'comet') {
         const cometHeat = this.solar.getPlanetAmbientHeat('comet');
         this.wasCometPerihelion = cometHeat >= 0.65;
         const cometLabel = this.getCometWindowLabel();
         this.hud.showToast(
-          `✦ 已着陆冰彗星（${cometLabel}）· 低重力无大气，飞船与晶簇可补氧`
+          `✦ 已着陆冰彗星 0.35G（${cometLabel}）· 低重力无大气，飞船与晶簇可补氧`
         );
       } else if (destId === 'hollow') {
         this.hud.showToast(
-          `✦ 已着陆碎空星（${this.getHollowWindowLabel()}）· 低重力无大气，喷沙可护桥隔热`
+          `✦ 已着陆碎空星 0.62G（${this.getHollowWindowLabel()}）· 轻重力无大气，喷沙可护桥隔热`
         );
       }
     }
@@ -984,6 +995,9 @@ class ElDoradoGame {
     if (this.lowO2WarnCooldown > 0) {
       this.lowO2WarnCooldown = Math.max(0, this.lowO2WarnCooldown - dt);
     }
+    if (!modalOpen && this.state.mode === 'PLANET' && this.coreTransitCooldown > 0) {
+      this.coreTransitCooldown = Math.max(0, this.coreTransitCooldown - dt);
+    }
     if (this.cameraShakeTimer > 0) {
       this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - dt);
     }
@@ -1071,6 +1085,7 @@ class ElDoradoGame {
     }
 
     const antigravityZone = this.planet.findAntigravityZone(this.astronaut.x, this.astronaut.y);
+    const effG = this.planet.getEffectiveGravity(this.astronaut.y);
     const deathReason = this.astronaut.update(
       dt,
       grid,
@@ -1086,13 +1101,15 @@ class ElDoradoGame {
         hasSurfaceAtmo,
         nearOxygenVent: nearOxygenSupply,
         nearFuelSource: nearShipOrCamp,
-        gravityScale: def.gravityScale,
+        gravityScale: effG,
         antigravityZone,
       }
     );
 
-    // Continuous steam / antigravity updraft wind SFX
-    this.sound.setSteamUpdraftActive(this.astronaut.inSteamUpdraft || this.astronaut.inAntigravity);
+    // Continuous steam / antigravity / core-boost updraft wind SFX
+    this.sound.setSteamUpdraftActive(
+      this.astronaut.inSteamUpdraft || this.astronaut.inAntigravity || this.astronaut.inCoreBoost
+    );
 
     if (deathReason) {
       this.hud.clearOxygenWarningToast();
@@ -1104,10 +1121,17 @@ class ElDoradoGame {
       return;
     }
 
-    // Singularity bottom core contact (Phase 4A: safe memory rewind; Phase 4B upgrades to white-hole warp!)
+    // Singularity bottom core contact (Phase 4A/4B white-hole warp — strictly checked before CoreTransitZone)
     const sz = meta.singularityZone;
     if (sz && this.astronaut.y >= sz.y && this.astronaut.x >= sz.x0 && this.astronaut.x <= sz.x1) {
       this.handleSingularityContact();
+      return;
+    }
+
+    // Generic L4 CoreTransitZone antipodal core traversal (0.45s flash-free flip -> (x + W/2) % W, vy=-78, 1.4s escort, 1.8s cooldown)
+    const ctz = meta.coreTransitZone;
+    if (ctz && this.coreTransitCooldown <= 0 && this.astronaut.y >= ctz.triggerY) {
+      this.handleCoreTransitTrigger(ctz);
       return;
     }
 
@@ -1150,7 +1174,8 @@ class ElDoradoGame {
       updatedShoulder.y,
       snap.aimAngle,
       snap.gunFiring,
-      snap.effectiveGunMode
+      snap.effectiveGunMode,
+      this.planet.getEffectiveGravity(updatedShoulder.y)
     );
     if (gunEvents.feedback) {
       this.hud.showToast(gunEvents.feedback);
@@ -1276,7 +1301,7 @@ class ElDoradoGame {
 
     // Update Scout Beacon (local physics + 20Hz periscope)
     if (this.beacon.active && this.beacon.planetId === def.id) {
-      if (this.beacon.updateOnPlanet(dt, grid, def.gravityScale)) {
+      if (this.beacon.updateOnPlanet(dt, grid, this.planet.getEffectiveGravity(this.beacon.y))) {
         this.sound.playBeaconMeltdown();
         this.beaconTelemetry = null;
         this.hud.showToast('🔥 探测信标触及熔岩已熔毁回收（冷却 2.0s）');
@@ -1755,6 +1780,39 @@ class ElDoradoGame {
     this.state.beginTransition('SPACE', '✦ 奇点白洞跃迁 — 正在抛射至外环残骸带...', undefined, true);
   }
 
+  private handleCoreTransitTrigger(zone: CoreTransitZone): void {
+    this.pendingCoreTransitZone = zone;
+    this.hud.clearOxygenWarningToast();
+    this.resetInputAndTouches();
+    this.sound.setSteamUpdraftActive(false);
+    this.sound.playCoreTransit();
+    this.planet.capturePrevCamera();
+    this.planet.syncRenderCameraToCurrent();
+    this.astronaut.syncPrev();
+    this.state.beginCoreTransit('✦ 穿过地心 — 抵达星球另一面', zone.glowRGB);
+  }
+
+  private executeCoreTransitMidpoint(): void {
+    const zone = this.pendingCoreTransitZone ?? this.planet.meta.coreTransitZone;
+    this.pendingCoreTransitZone = null;
+    if (!zone) return;
+
+    const grid = this.planet.grid;
+    const shiftX = zone.antipodeShiftX || grid.width * 0.5;
+    const destX = grid.wrapX(this.astronaut.x + shiftX);
+    const destY = Math.max(this.astronaut.height + 2, zone.triggerY - 14);
+
+    // Map astronaut to antipodal shaft (preserving LoopInventory, O2, fuel, sand, beacon, and 210s time loop)
+    this.astronaut.x = destX;
+    this.astronaut.y = destY;
+    this.astronaut.ensureSafePosition(grid, destX, destY);
+    this.astronaut.startCoreTransitBoost(1.4, -78);
+    this.astronaut.syncPrev();
+    this.planet.snapCameraTo(this.astronaut.x, this.astronaut.y - 9);
+    this.coreTransitCooldown = 1.8;
+    this.hud.showToast('✦ 穿过地心 — 抵达星球另一面');
+  }
+
   private activateMemoryStatue(): void {
     const activated = this.state.triggerMemoryLink();
     const gateOpened = this.planet.openObservatoryEastGate();
@@ -1849,7 +1907,8 @@ class ElDoradoGame {
           : this.setInteractLabels('轨道扫描 · 外环奇点带', null, '扫描', null);
       }
       if (p.landable && this.planet.manager.isLandable(p.id)) {
-        return this.setInteractLabels(`着陆 · ${p.name}`, null, '着陆', null);
+        const gTag = p.gravityG !== undefined ? `（${p.gravityG.toFixed(2)}G）` : '';
+        return this.setInteractLabels(`着陆 · ${p.name}${gTag}`, null, '着陆', null);
       }
       return this.setInteractLabels(`轨道扫描 · ${p.name}`, null, '扫描', null);
     }
@@ -2162,6 +2221,8 @@ class ElDoradoGame {
     hd.oxygenStatus = oxygenStatus;
     hd.inSteamUpdraft = !inSpace && this.astronaut.inSteamUpdraft;
     hd.inAntigravity = !inSpace && this.astronaut.inAntigravity;
+    hd.inCoreBoost = !inSpace && this.astronaut.inCoreBoost;
+    hd.gravityG = inSpace ? null : this.planet.getEffectiveGravity(this.astronaut.y);
     hd.fuel = inSpace ? this.ship.fuel : this.astronaut.fuel;
     hd.sand = this.gun.sandStored;
     hd.maxSand = this.gun.maxSand;
@@ -2251,11 +2312,40 @@ class ElDoradoGame {
       }
     }
 
-    // Atmosphere / White-Hole Warp Transition Overlay
+    // Atmosphere / White-Hole Warp / Core Transit Overlay
     if (this.state.mode === 'TRANSITION' && this.state.transition) {
       const tr = this.state.transition;
       const p = tr.progress;
-      if (tr.whiteHole) {
+      if (tr.coreTransit) {
+        // 0.00..0.42 ramp to full cover, 0.42..0.58 opaque core-glow peak (zero swap flash!), 0.58..1.00 fade out
+        const veilAlpha = p < 0.42 ? p / 0.42 : p <= 0.58 ? 1 : Math.max(0, (1 - p) / 0.42);
+        const rgb = tr.coreGlowRGB ?? [255, 196, 98];
+        const r = rgb[0];
+        const g = rgb[1];
+        const b = rgb[2];
+        const maxR = Math.hypot(cw, ch) * 0.72;
+        const pulseR = Math.max(12, maxR * (p < 0.5 ? 0.25 + p * 1.65 : 1.08 - (p - 0.5) * 0.55));
+        const grad = ctx.createRadialGradient(cw * 0.5, overlayCenterY, pulseR * 0.06, cw * 0.5, overlayCenterY, pulseR);
+        grad.addColorStop(0, `rgba(${Math.min(255, r + 60)},${Math.min(255, g + 60)},${Math.min(255, b + 60)},${veilAlpha.toFixed(3)})`);
+        grad.addColorStop(0.5, `rgba(${r},${g},${b},${(veilAlpha * 0.96).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${(r * 0.22) | 0},${(g * 0.22) | 0},${(b * 0.28) | 0},${(veilAlpha * 0.95).toFixed(3)})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, cw, ch);
+        if (veilAlpha >= 0.98) {
+          ctx.fillStyle = `rgb(${Math.min(255, (r * 0.45 + 140) | 0)},${Math.min(255, (g * 0.45 + 140) | 0)},${Math.min(255, (b * 0.45 + 140) | 0)})`;
+          ctx.fillRect(0, 0, cw, ch);
+        }
+        if (veilAlpha > 0.35) {
+          this.drawOverlayText(
+            ctx,
+            tr.label,
+            veilAlpha > 0.85 ? '#181426' : `rgba(255, 250, 238, ${veilAlpha.toFixed(3)})`,
+            cw,
+            overlayCenterY,
+            overlayFontBase
+          );
+        }
+      } else if (tr.whiteHole) {
         // 0.00..0.42 ramp to full cover, 0.42..0.58 100% opaque violet-white plateau (zero swap flash!), 0.58..1.00 fade out
         const veilAlpha = p < 0.42 ? p / 0.42 : p <= 0.58 ? 1 : Math.max(0, (1 - p) / 0.42);
         const maxR = Math.hypot(cw, ch) * 0.75;

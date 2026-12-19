@@ -56,17 +56,20 @@ export class GameStateMachine {
 
   private onWorldReset: () => void;
   private onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId, whiteHole?: boolean) => void;
+  private onCoreTransit?: () => void;
 
   constructor(
     log: ShipLog,
     onWorldReset: () => void,
-    onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId, whiteHole?: boolean) => void
+    onSwapWorld: (target: 'PLANET' | 'SPACE', targetPlanetId?: PlanetId, whiteHole?: boolean) => void,
+    onCoreTransit?: () => void
   ) {
     this.log = log;
     this.loop = new TimeLoopManager(log.hasLinkedStatue);
     this.shipUnlocked = log.shipUnlocked || (log.launchCodeKnown && log.loopCount > 1);
     this.onWorldReset = onWorldReset;
     this.onSwapWorld = onSwapWorld;
+    this.onCoreTransit = onCoreTransit;
   }
 
   public beginTransition(
@@ -84,6 +87,21 @@ export class GameStateMachine {
       whiteHole,
       progress: 0,
       duration: 0.9,
+      label,
+      swapped: false,
+    };
+    this.mode = 'TRANSITION';
+  }
+
+  public beginCoreTransit(label: string, glowRGB: [number, number, number]): void {
+    if (this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
+    this.transition = {
+      from: 'PLANET',
+      to: 'PLANET',
+      coreTransit: true,
+      coreGlowRGB: glowRGB,
+      progress: 0,
+      duration: 0.45,
       label,
       swapped: false,
     };
@@ -185,11 +203,15 @@ export class GameStateMachine {
       this.transition.progress += dt / this.transition.duration;
       if (!this.transition.swapped && this.transition.progress >= 0.5) {
         this.transition.swapped = true;
-        this.onSwapWorld(
-          this.transition.to,
-          this.transition.targetPlanetId,
-          this.transition.whiteHole
-        );
+        if (this.transition.coreTransit) {
+          this.onCoreTransit?.();
+        } else {
+          this.onSwapWorld(
+            this.transition.to,
+            this.transition.targetPlanetId,
+            this.transition.whiteHole
+          );
+        }
       }
       if (this.transition.progress >= 1) {
         const dest = this.transition.to;
