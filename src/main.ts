@@ -1443,7 +1443,7 @@ class ElDoradoGame {
 
     this.prevSpaceCamX = this.spaceCamX;
     this.prevSpaceCamY = this.spaceCamY;
-    const lerp = 1 - Math.exp(-6.5 * dt);
+    const lerp = 1 - Math.exp(-9.5 * dt);
     this.spaceCamX += (this.ship.x - this.spaceCamX) * lerp;
     this.spaceCamY += (this.ship.y - this.spaceCamY) * lerp;
 
