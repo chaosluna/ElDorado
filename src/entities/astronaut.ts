@@ -7,7 +7,8 @@ import {
 } from '../core/types';
 import { CellularGrid } from '../planet/cellularGrid';
 import { Material } from '../planet/materials';
-import { AntigravityZone } from '../planet/planetTypes';
+import { AntigravityZone, PixelSensorRegion } from '../planet/planetTypes';
+import { isInsideSensorZone, tryLiftSand } from '../planet/planetWorld';
 
 const MAX_ASTRO_PARTICLES = 48;
 const ASTRO_PARTICLE_COLORS = [
@@ -27,6 +28,83 @@ const ASTRO_PARTICLE_COLORS = [
 
 const ASTRO_HALF_W = 3;
 const ASTRO_HEIGHT = 13;
+const JUMP_BUFFER_SEC = 0.1;
+
+/**
+ * Zero-GC jet exhaust thermal/kinetic interaction for Core Overcharge and Golden Core Resonance.
+ * Whitelist-only: heats THIN_ICE below (+28/+14), puffs capped short STEAM over surface WATER (0 water loss, <5 ambient),
+ * kicks 1 non-sensor surface SAND grain (mass-conserving), and melts overhead 3px THIN_ICE caps while rising overcharged.
+ */
+export function applyJetExhaustPhysics(
+  grid: CellularGrid,
+  packX: number,
+  feetY: number,
+  vy: number,
+  overcharged: boolean,
+  golden: boolean,
+  tick: number,
+  sensors?: readonly PixelSensorRegion[]
+): number {
+  if (!overcharged && !golden) return 0;
+  let hits = 0;
+  const bx = Math.floor(packX);
+  const by = Math.floor(feetY);
+  const h = grid.height;
+  let didSteam = false;
+  let didSand = false;
+
+  for (let dy = 1; dy <= 8; dy++) {
+    const py = by + dy;
+    if (py < 1 || py >= h - 1) continue;
+    for (let dx = -2; dx <= 2; dx++) {
+      const px = grid.wrapX(bx + dx);
+      const m = grid.get(px, py);
+      if (m === Material.THIN_ICE) {
+        grid.heatIce(px, py, overcharged ? 28 : 14);
+        hits++;
+      } else if (
+        m === Material.WATER &&
+        !didSteam &&
+        tick % 6 === 0 &&
+        py > 1 &&
+        grid.get(px, py - 1) === Material.EMPTY &&
+        sampleSteamAt(grid, bx, py) < 4
+      ) {
+        grid.set(px, py - 1, Material.STEAM, undefined, 28);
+        didSteam = true;
+        hits++;
+      } else if (
+        m === Material.SAND &&
+        !didSand &&
+        py > 1 &&
+        grid.get(px, py - 1) === Material.EMPTY &&
+        !isInsideSensorZone(grid, px, py, sensors)
+      ) {
+        const tx = grid.wrapX(px + (dx < 0 ? -1 : dx > 0 ? 1 : (tick + px) & 1 ? -1 : 1));
+        if (tryLiftSand(grid, px, py, tx, py - 1, sensors)) {
+          didSand = true;
+          hits++;
+        }
+      }
+    }
+  }
+
+  if (overcharged && vy < -10) {
+    const headY = Math.floor(feetY - 14);
+    for (let oy = 0; oy < 3; oy++) {
+      const hy = headY - oy;
+      if (hy < 1 || hy >= h - 1) continue;
+      for (let dx = -3; dx <= 3; dx++) {
+        const px = grid.wrapX(bx + dx);
+        if (grid.get(px, hy) === Material.THIN_ICE) {
+          grid.heatIce(px, hy, 34);
+          hits++;
+        }
+      }
+    }
+  }
+  return hits;
+}
 
 function overlapsSolidAt(grid: CellularGrid, cx: number, bottomY: number): boolean {
   const left = Math.floor(cx - ASTRO_HALF_W);
@@ -141,6 +219,7 @@ export interface AstronautEnvironment {
   antigravityZone?: AntigravityZone | null;
   upgradeMask?: number;
   goldenResonance?: boolean;
+  sensors?: readonly PixelSensorRegion[];
 }
 
 export class Astronaut {
@@ -172,6 +251,8 @@ export class Astronaut {
   public lavaExposure = 0;
 
   private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
+  private physTick = 0;
   private walkAnim = 0;
   private overchargeAnim = 0;
   private goldenAnim = 0;
@@ -228,6 +309,8 @@ export class Astronaut {
     this.fuel = 100;
     this.lavaExposure = 0;
     this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.physTick = 0;
     this.overchargeAnim = 0;
     this.goldenAnim = 0;
     this.pCount = 0;
@@ -306,6 +389,7 @@ export class Astronaut {
     this.vx *= 0.35;
     this.grounded = false;
     this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
     this.coreBoostTimer = Math.max(0, duration);
     this.inCoreBoost = this.coreBoostTimer > 0;
   }
@@ -315,6 +399,17 @@ export class Astronaut {
       x: this.x + this.facing * 2,
       y: this.y - 8,
     };
+  }
+
+  private performJump(gScale: number, deepWater: boolean, shallowWater: boolean): void {
+    const airJumpMag =
+      gScale >= 1
+        ? 78 + Math.min(4, (gScale - 1) * 5.5)
+        : 46 + 32 * Math.pow(Math.max(0.1, gScale), 0.75);
+    this.vy = deepWater ? -68 : shallowWater ? -(airJumpMag - 2) : -airJumpMag;
+    this.grounded = false;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
   }
 
   /**
@@ -416,11 +511,16 @@ export class Astronaut {
       }
     }
 
-    // Coyote time for responsive jumping
+    // Coyote time & 0.10s jump input buffer for crisp cave landings
     if (this.grounded) {
       this.coyoteTimer = 0.1;
     } else {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
+    if (input.jumpPressed) {
+      this.jumpBufferTimer = JUMP_BUFFER_SEC;
+    } else if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
 
     // Effective gravity scaled by planet surface g0 and shell-theorem depth attenuation
@@ -428,14 +528,8 @@ export class Astronaut {
     const gravity = (deepWater ? 115 : 235) * gScale;
 
     // Jump impulse calibrated across 0.35G..1.38G (1.00G = -78 exact; 0.35G stays safely under 100px steam chimney)
-    if (input.jumpPressed && (this.coyoteTimer > 0 || deepWater)) {
-      const airJumpMag =
-        gScale >= 1
-          ? 78 + Math.min(4, (gScale - 1) * 5.5)
-          : 46 + 32 * Math.pow(Math.max(0.1, gScale), 0.75);
-      this.vy = deepWater ? -68 : shallowWater ? -(airJumpMag - 2) : -airJumpMag;
-      this.grounded = false;
-      this.coyoteTimer = 0;
+    if (this.jumpBufferTimer > 0 && (this.coyoteTimer > 0 || deepWater)) {
+      this.performJump(gScale, deepWater, shallowWater);
     }
 
     // Steam Updraft detection (zero fuel cost!)
@@ -486,8 +580,8 @@ export class Astronaut {
       this.fuel = Math.max(0, this.fuel - jetFuelDrain * dt);
 
       // Spawn jetpack flame particles into fixed pool
+      const packX = grid.wrapX(this.x - this.facing * 4);
       if (Math.random() < 0.85) {
-        const packX = grid.wrapX(this.x - this.facing * 4);
         this.spawnParticle(
           packX + (Math.random() - 0.5) * 2,
           this.y - 5,
@@ -501,7 +595,33 @@ export class Astronaut {
               : Math.random() < 0.45 ? 0 : 1
         );
       }
+
+      // Throttled zero-GC exhaust thermal/kinetic interaction (overcharged / golden)
+      if ((overcharged || hasGolden) && this.physTick % 3 === 0) {
+        if (
+          applyJetExhaustPhysics(
+            grid,
+            this.x,
+            this.y,
+            this.vy,
+            overcharged,
+            hasGolden,
+            this.physTick,
+            env.sensors
+          ) > 0
+        ) {
+          this.spawnParticle(
+            packX,
+            this.y - 1,
+            (Math.random() - 0.5) * 24,
+            -12 - Math.random() * 14,
+            0.22 + Math.random() * 0.12,
+            overcharged ? 3 : 11
+          );
+        }
+      }
     }
+    this.physTick = (this.physTick + 1) | 0;
 
     // Apply gravity (terminal fall speed scales smoothly with effective gravity)
     const maxFallVy = deepWater ? 55 : Math.min(185, 110 + 45 * gScale);
@@ -586,8 +706,12 @@ export class Astronaut {
     this.moveVertical(this.vy * dt, grid, input.moveX);
 
     // Zero-delay fuel recharge starting on the exact touchdown frame (+ Thermal Coil instant kick & airborne heat harvest)
-    if (hasThermal && !wasGrounded && this.grounded && !this.jetpacking) {
+    const landedNow = !wasGrounded && this.grounded;
+    if (hasThermal && landedNow && !this.jetpacking) {
       this.fuel = Math.min(100, this.fuel + 18);
+    }
+    if (landedNow && this.jumpBufferTimer > 0) {
+      this.performJump(gScale, deepWater, shallowWater);
     }
     const nearThermal =
       hasThermal &&
@@ -834,6 +958,22 @@ export class Astronaut {
           this.vx *= 0.86;
           stepped = true;
         }
+        if (!stepped && !this.grounded) {
+          for (let dn = 1; dn <= 2; dn++) {
+            const ny = this.y + dn;
+            if (
+              ny < grid.height - 1 &&
+              !overlapsSolidAt(grid, nextX, ny) &&
+              grid.get(Math.floor(nextX), Math.floor(ny - 2)) !== Material.LAVA &&
+              grid.get(Math.floor(nextX), Math.floor(ny - 1)) !== Material.LAVA
+            ) {
+              this.x = nextX;
+              this.y = ny;
+              stepped = true;
+              break;
+            }
+          }
+        }
         if (!stepped) {
           const curOverlap = countSolidOverlapsAt(grid, this.x, this.y);
           if (curOverlap > 0 && countSolidOverlapsAt(grid, nextX, this.y) < curOverlap) {
@@ -870,13 +1010,16 @@ export class Astronaut {
         if (stepSize < 0) {
           let nudged = false;
           const pref = moveX !== 0 ? Math.sign(moveX) : this.facing;
-          for (const offset of [pref, -pref, pref * 2, -pref * 2]) {
-            const candidateX = grid.wrapX(this.x + offset);
-            if (!overlapsSolidAt(grid, candidateX, nextY)) {
-              this.x = candidateX;
-              this.y = nextY;
-              nudged = true;
-              break;
+          const maxD = Math.abs(this.vy) > 12 ? 3 : 2;
+          for (let d = 1; d <= maxD && !nudged; d++) {
+            for (let s = 1; s >= -1; s -= 2) {
+              const cx = grid.wrapX(this.x + pref * d * s);
+              if (!overlapsSolidAt(grid, cx, nextY)) {
+                this.x = cx;
+                this.y = nextY;
+                nudged = true;
+                break;
+              }
             }
           }
           if (nudged) continue;

@@ -106,6 +106,7 @@ const HEAT_DIST_NEAR = 118;
 export interface PlanetExploreBadge {
   hasMoreToExplore: boolean;
   completed: boolean;
+  coreSealDone?: boolean;
 }
 
 export type PlanetExploreBadgeMap = Partial<Record<PlanetBody['id'], PlanetExploreBadge>>;
@@ -1228,20 +1229,12 @@ export class SolarSystem {
       if (onScreen) {
         const displayName = p.id === 'debris' && !debrisOpen ? '外环奇点带' : p.name;
         if (badgeInfo) {
-          this.drawTagPill(
-            ctx,
-            px,
-            py - p.radius - 23,
-            badgeInfo.completed ? '✓ 已全破' : p.id === 'debris' ? '✦ 封匣现身' : '✦ 待探明',
-            'bold 7.5px sans-serif',
-            11,
-            badgeInfo.completed ? 'rgba(10, 32, 24, 0.86)' : 'rgba(32, 24, 12, 0.86)',
-            badgeInfo.completed ? 'rgba(105, 226, 156, 0.78)' : 'rgba(245, 180, 84, 0.78)',
-            badgeInfo.completed ? '#9ef5c2' : '#ffe29c',
-            0.9,
-            true,
-            qScale
-          );
+          const sealPending = badgeInfo.completed && badgeInfo.coreSealDone === false;
+          const bTxt = sealPending ? '⚡ 秘库未破' : badgeInfo.completed ? '✓ 已全破' : p.id === 'debris' ? '✦ 封匣现身' : '✦ 待探明';
+          const bBg = sealPending ? 'rgba(38,18,58,.9)' : badgeInfo.completed ? 'rgba(10,32,24,.86)' : 'rgba(32,24,12,.86)';
+          const bBd = sealPending ? 'rgba(218,158,255,.86)' : badgeInfo.completed ? 'rgba(105,226,156,.78)' : 'rgba(245,180,84,.78)';
+          const bFg = sealPending ? '#ffe89c' : badgeInfo.completed ? '#9ef5c2' : '#ffe29c';
+          this.drawTagPill(ctx, px, py - p.radius - 23, bTxt, 'bold 7.5px sans-serif', 11, bBg, bBd, bFg, 0.9, true, qScale);
         }
 
         this.drawCachedLabel(
@@ -1328,7 +1321,13 @@ export class SolarSystem {
         const labelMaxX = Math.min(viewW - 40, edgeRight);
         const labelX = Math.max(labelPadX, Math.min(labelMaxX, ix - ca * 16));
         const labelY = Math.max(edgeMinY + 6, Math.min(edgeMaxY - 4, iy - sa * 14));
-        const statusCode = badgeInfo ? (badgeInfo.completed ? 2 : 1) : 0;
+        const statusCode = badgeInfo
+          ? badgeInfo.completed
+            ? badgeInfo.coreSealDone === false
+              ? 3
+              : 2
+            : 1
+          : 0;
         const hasBeaconHere = beaconBadge?.planetId === p.id;
         this.drawOffscreenWaypointPill(
           ctx,
@@ -1673,7 +1672,7 @@ export class SolarSystem {
     const slot = this.offscreenPillSlots[planetIdx];
 
     if (typeof document === 'undefined' || !slot) {
-      const statusGlyph = statusCode === 2 ? ' ✓' : statusCode === 1 ? ' ✦' : '';
+      const statusGlyph = statusCode === 3 ? ' ⚡' : statusCode === 2 ? ' ✓' : statusCode === 1 ? ' ✦' : '';
       this.drawTagPill(
         ctx, cx, cy, `${isLocked ? '◎ ' : ''}${p.shortName}${statusGlyph} ${distQ}m`,
         isLocked ? 'bold 8.5px sans-serif' : '8px sans-serif', 13,
@@ -1686,7 +1685,7 @@ export class SolarSystem {
 
     if (!slot.canvas || !slot.ctx || slot.distQ !== distQ || slot.flags !== flags || slot.qScale !== qScale) {
       const font = isLocked ? 'bold 8.5px sans-serif' : '8px sans-serif';
-      const statusGlyph = statusCode === 2 ? ' ✓' : statusCode === 1 ? ' ✦' : '';
+      const statusGlyph = statusCode === 3 ? ' ⚡' : statusCode === 2 ? ' ✓' : statusCode === 1 ? ' ✦' : '';
       const text = `${isLocked ? '◎ ' : ''}${p.shortName}${statusGlyph} ${distQ}m`;
       const pw = this.measureTextW(font, text) + 8;
       const g = this.prepDynSlot(slot, pw + 4, 17, qScale);

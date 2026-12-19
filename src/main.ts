@@ -1,7 +1,7 @@
 import './styles/main.css';
 import { createSoundEngine } from './audio/soundEngine';
 import { DETACHED_REWIND_MSG, GameStateMachine } from './core/gameState';
-import { ShipLog } from './core/shipLog';
+import { CORE_SEAL_BIT_HOLLOW, ShipLog } from './core/shipLog';
 import {
   ClueId,
   CORE_OVERCHARGE_SECONDS,
@@ -25,7 +25,7 @@ import { BeaconTelemetrySummary, ScoutBeacon } from './entities/scoutBeacon';
 import { createInputManager } from './input/inputManager';
 import { DynamicLightContext } from './planet/lighting';
 import { CoreTransitZone, OxygenVent, PlanetId, PlanetInteractable } from './planet/planetTypes';
-import { PlanetWorld, VIEW_H, VIEW_W } from './planet/planetWorld';
+import { applyOverchargeThermalPulse, PlanetWorld, VIEW_H, VIEW_W } from './planet/planetWorld';
 import { EndingScene } from './space/endingScene';
 import {
   COMET_MELT_HEAT_THRESHOLD,
@@ -181,6 +181,7 @@ function startGame(): void {
     thermalBoostSec: 0,
     goldenResonance: false,
     upgradeMask: 0,
+    coreSealMask: 0,
     upgradeActiveMask: 0,
   };
   const touchSyncOut: TouchSyncData = {
@@ -445,6 +446,7 @@ function startGame(): void {
         solar: solar,
         getLiveElapsed: () => state.loop.elapsed,
         getBeaconPlanetId: () => (beacon.active ? beacon.planetId : null),
+        getDoors: (pid) => planet.manager.getCachedState(pid)?.meta.doors,
         onPreviewFrequency: (code, isHover) => sound.playFrequencyChord(code, isHover),
       }
     );
@@ -488,11 +490,16 @@ function startGame(): void {
 
   function refreshExploreBadges(): void {
     const debrisDone = log.has('hollow_debris');
+    const knowsCore = log.hasAnyCoreLog || log.coreSealCount > 0;
+    const withSeal = (pid: PlanetId, done: boolean) => ({
+      ...log.getRegionExplorationStatus(pid),
+      ...(knowsCore ? { coreSealDone: done } : {}),
+    });
     exploreBadges = {
-      homeworld: log.getRegionExplorationStatus('homeworld'),
-      hourglass: log.getRegionExplorationStatus('hourglass'),
-      comet: log.getRegionExplorationStatus('comet'),
-      hollow: log.getRegionExplorationStatus('hollow'),
+      homeworld: withSeal('homeworld', log.hasUpgrade('thruster_booster')),
+      hourglass: withSeal('hourglass', log.hasUpgrade('thermal_coil')),
+      comet: withSeal('comet', log.hasUpgrade('resonant_nozzle')),
+      hollow: withSeal('hollow', log.hollowBackLauncherUnlocked),
       debris: { hasMoreToExplore: !debrisDone, completed: debrisDone },
     };
   }
@@ -1141,6 +1148,7 @@ function startGame(): void {
         antigravityZone,
         upgradeMask: log.upgradeBitmask,
         goldenResonance: log.hasAllCoreSeals,
+        sensors: meta.sensors,
       }
     );
 
@@ -1396,6 +1404,12 @@ function startGame(): void {
     if (nearSealDoor) {
       if (astronaut.isCoreOvercharged) {
         if (planet.openDoorById(nearSealDoor.id)) {
+          applyOverchargeThermalPulse(
+            grid,
+            nearSealDoor.x + nearSealDoor.w * 0.5,
+            nearSealDoor.y + nearSealDoor.h * 0.5 + 7,
+            meta.sensors
+          );
           sound.playCoreSealBreak();
           cameraShakeTimer = 0.35;
           if (nearSealDoor.id === 'hollow_core_seal_door') {
@@ -2049,6 +2063,7 @@ function startGame(): void {
     astronaut.ensureSafePosition(grid, destX, destY);
     astronaut.startCoreTransitBoost(1.4, -78);
     astronaut.triggerCoreOvercharge(CORE_OVERCHARGE_SECONDS);
+    applyOverchargeThermalPulse(grid, astronaut.x, astronaut.y, planet.meta.sensors);
     astronaut.syncPrev();
     planet.snapCameraTo(astronaut.x, astronaut.y - 9);
     coreTransitCooldown = 1.8;
@@ -2505,6 +2520,7 @@ function startGame(): void {
     hd.thermalBoostSec = state.mode === 'PLANET' ? astronaut.thermalBoostTimer : 0;
     hd.goldenResonance = log.hasAllCoreSeals;
     hd.upgradeMask = log.upgradeBitmask;
+    hd.coreSealMask = log.coreSealBitmask;
     hd.upgradeActiveMask =
       ((!inSpace && astronaut.jetpacking) ||
       (inSpace && (ship.isThrusting || ship.isMatchingVelocity))
@@ -2515,7 +2531,8 @@ function startGame(): void {
         (astronaut.grounded && astronaut.fuel < 99 && !astronaut.jetpacking))
         ? UPGRADE_BIT_THERMAL
         : 0) |
-      (!inSpace && gun.isFiring ? UPGRADE_BIT_NOZZLE : 0);
+      (!inSpace && gun.isFiring ? UPGRADE_BIT_NOZZLE : 0) |
+      (inSpace && ship.overclockTimer > 0 ? CORE_SEAL_BIT_HOLLOW : 0);
     hud.update(hd);
 
     hud.updateMicroTelemetry(
