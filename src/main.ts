@@ -1215,7 +1215,33 @@ class ElDoradoGame {
 
     // Step cellular automata simulation + 10Hz mechanisms
     const ambientHeat = this.solar.getPlanetAmbientHeat(def.id);
-    if (def.id === 'comet') {
+    if (def.id === 'homeworld') {
+      // Auto-unlock Sunken Star Basin surface gate once player rises from the antipodal shaft into the sealed ruin
+      if (
+        this.astronaut.x >= 1034 &&
+        this.astronaut.x <= 1116 &&
+        this.astronaut.y >= 164 &&
+        this.astronaut.y <= 212
+      ) {
+        if (this.planet.openDoorById('hw_antipode_gate')) {
+          this.sound.playGateToggle(true);
+          this.hud.showToast('✦ 已抵达沉星盆地遗迹底层！地表封门光门已从内侧永久解封');
+        }
+      }
+    } else if (def.id === 'hourglass') {
+      // Auto-unlock West Cliff one-way return gate from the back continent side (x < 1388)
+      if (
+        this.astronaut.x >= 1344 &&
+        this.astronaut.x <= 1385 &&
+        this.astronaut.y >= 64 &&
+        this.astronaut.y <= 96
+      ) {
+        if (this.planet.openDoorById('hg_cliff_gate')) {
+          this.sound.playGateToggle(true);
+          this.hud.showToast('✦ 西断崖单向返程光门已从背面解封，可直返着陆区飞船！');
+        }
+      }
+    } else if (def.id === 'comet') {
       const inPerihelion = ambientHeat >= 0.65;
       if (inPerihelion && !this.wasCometPerihelion) {
         this.wasCometPerihelion = true;
@@ -1614,7 +1640,7 @@ class ElDoradoGame {
     }
 
     const toolsReply =
-      '“采样枪正着吸松沙、烤薄冰，翻过来能喷沙——别小看喷沙，垫脚、改沙路、往脆桥上铺一层挡岩浆都靠它。遇到黑洞洞又钻不进的小缝？甩颗探测信标进去，既当照明弹，屏上还能远远盯着里头的动静。”';
+      '“采样枪正着吸松沙、烤薄冰，翻过来能喷沙——别小看喷沙，垫脚、改沙路、往脆桥上铺一层挡岩浆都靠它。遇到黑洞洞的深地幔或钻不进的小缝？甩颗探测信标进去，既当照明弹，屏上还能远远盯着里头的动静。”';
 
     let loreReply: string;
     if (!this.log.hasLinkedStatue) {
@@ -1622,6 +1648,9 @@ class ElDoradoGame {
     } else if (this.log.has('hollow_debris')) {
       loreReply =
         '“原来三段频率只能硬摁住爆炸，外环那粒奇点才是真正的泄压口。索伦和莱拉当年没走完最后一步，现在轮到我们了。”';
+    } else if (this.log.has('hw_core_log') || this.log.has('hg_core_log')) {
+      loreReply =
+        '“你是说每隔三分半太阳就炸一次，连地心另一面的旧遗迹你都钻过去了？听着像天方夜谭……可你连旧飞船的启动码都背得出来，我信你。先民留下雕像和共鸣频率，八成就是为了拦住这一刻。”';
     } else {
       loreReply =
         '“你是说每隔三分半太阳就炸一次，只有你记着一切？听着像胡话……可你连旧飞船的启动码都背得出来，我信你。先民留下雕像和共鸣频率，八成就是为了拦住这一刻。”';
@@ -2683,6 +2712,8 @@ const STATIC_INTERACT_LABELS: Record<string, readonly [string, string]> = {
   hollow_surface_stele: ['扫描 熔核悬桥观测碑', '扫描'],
   hollow_obs_stele: ['扫描 熔核天文台档案碑', '扫描'],
   hollow_freq_stele: ['扫描 碎空频率碑（●-61）', '收录频率'],
+  hw_core_stele: ['阅读 沉星遗迹 · 莱拉钻心碑', '阅读'],
+  hg_core_stele: ['阅读 钻探前哨 · 索伦钻心碑', '阅读'],
   relic_sand_prism: ['拾取 时砂棱芯', '拾取棱芯'],
   relic_singularity_core: ['拾取 奇点星核', '拾取星核'],
 };
@@ -2704,6 +2735,8 @@ const STELE_DIALOGUES: Record<string, readonly [ClueId | null, string, string]> 
   hollow_surface_stele: ['hollow_surface', '碎空星 · 莱拉警示碑', '莱拉记：头顶滴落的岩浆正在咬穿东边三座旧桥，撑不过 1:45 就会连桥带匣一起塌进深渊。往桥面多铺点松沙隔热，或者用西头的冰水浇出黑石盾，兴许来得及抢进东边天文台。'],
   hollow_obs_stele: ['hollow_observatory', '熔核天文台 · 莱拉遗记', '莱拉记：桥怕是撑不到三分半。我在东角地板留了道人钻不进的小缝——底下暗腔里的冰水若能借热雾顶开西闸，就能早一步下圣殿。至于中跨那口焊死的石匣，落进奇点也未必会毁，或许会吐在外环某个角落。'],
   hollow_freq_stele: ['hollow_freq', '碎空频率碑 · ●-61', '紫金光环在失重微尘里荡开，显出第四道刻纹：碎空 ●-61。莱拉留字：不必害怕脚下这片深黑的奇点——它吞下去的东西，都在更外头的星海等着重逢。'],
+  hw_core_stele: ['hw_core_log', '沉星遗迹 · 莱拉钻心记', '莱拉钻心记：地表那扇打不开的沉星石门，钥匙就在星球正对面脚下。越往地心走身子越轻，穿过发烫的核心就能从另一头钻出来。'],
+  hg_core_stele: ['hg_core_log', '钻探前哨 · 索伦钻心记', '索伦钻心记：沙漏星压得人喘不过气，可一头扎进地心，那股死沉竟散得干干净净。高崖挡得住地面上的腿，挡不住从星核钻过来的人。'],
 };
 
 new ElDoradoGame();

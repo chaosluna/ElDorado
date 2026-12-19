@@ -50,7 +50,11 @@ export type ClueId =
   | 'hollow_observatory'
   | 'hollow_freq'
   | 'hollow_debris'
-  | 'true_ending_rite';
+  | 'true_ending_rite'
+  | 'hw_core_log'
+  | 'hg_core_log'
+  | 'comet_core_log'
+  | 'hollow_core_log';
 
 export interface ClueDefinition {
   id: ClueId;

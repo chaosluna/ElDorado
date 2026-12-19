@@ -213,14 +213,14 @@ export class ScoutBeacon {
     }
 
     if (meta.planetId === 'hourglass') {
-      if (this.state === 'buried') return out(iy >= 184 ? '下殿已沙满' : '已埋没', '⚠ 已被流沙掩埋', true);
-      if (ix >= 530 && ix <= 660) {
+      if (this.state === 'buried') return out(ix < 700 && iy >= 184 && iy <= 228 ? '下殿已沙满' : '已埋没', '⚠ 已被流沙掩埋', true);
+      if (ix >= 530 && ix <= 660 && iy <= 120) {
         let n = 0;
         for (let y = 58; y <= 84; y += 6)
           for (let x = 584; x <= 612; x += 7) if (grid.get(x, y) === Material.SAND) n++;
         return out(n <= 1 ? '漏斗塔已显露' : '沙丘封锁中');
       }
-      if (iy >= 186) return out(elapsed >= 52 ? '下殿沙升中' : '下殿畅通');
+      if (ix < 700 && iy >= 186 && iy <= 228) return out(elapsed >= 52 ? '下殿沙升中' : '下殿畅通');
     }
 
     if (meta.planetId === 'comet') {
@@ -302,9 +302,9 @@ export class ScoutBeacon {
 
     if (meta.planetId === 'hourglass') {
       if (this.state === 'buried') {
-        return out(iy >= 184 ? '下殿已沙满' : '已埋没', '⚠ 已被流沙掩埋', true);
+        return out(ix < 700 && iy >= 184 && iy <= 228 ? '下殿已沙满' : '已埋没', '⚠ 已被流沙掩埋', true);
       }
-      if (ix >= 530 && ix <= 660) {
+      if (ix >= 530 && ix <= 660 && iy <= 120) {
         if (elapsed >= 108) return out('漏斗塔已显露');
         let n = 0;
         for (let y = 58; y <= 84; y += 6) {
@@ -314,7 +314,7 @@ export class ScoutBeacon {
         }
         return out(n <= 1 ? '漏斗塔已显露' : '沙丘封锁中');
       }
-      if (iy >= 184) {
+      if (ix < 700 && iy >= 184 && iy <= 228) {
         if ((elapsed >= 66 && iy >= 196) || (elapsed >= 58 && ix >= 274 && ix <= 416 && iy >= 200)) {
           return out('下殿已沙满', '⚠ 已被流沙掩埋', true);
         }

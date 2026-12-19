@@ -28,6 +28,8 @@ export type InteractableKind =
   | 'hollow_surface_stele'
   | 'hollow_obs_stele'
   | 'hollow_freq_stele'
+  | 'hw_core_stele'
+  | 'hg_core_stele'
   | 'relic_sand_prism'
   | 'relic_singularity_core';
 

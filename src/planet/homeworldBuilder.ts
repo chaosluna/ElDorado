@@ -12,8 +12,8 @@ import {
   WorldToScreenFn,
 } from './planetTypes';
 
-export const HOMEWORLD_W = 720;
-export const HOMEWORLD_H = 256;
+export const HOMEWORLD_W = 1440;
+export const HOMEWORLD_H = 480;
 
 interface HomeworldExtras {
   sandFissureX: number;
@@ -27,7 +27,8 @@ interface HomeworldExtras {
 function computeSurfaceY(w: number): Int16Array {
   const surfaceY = new Int16Array(w);
   for (let x = 0; x < w; x++) {
-    const theta = (x / w) * Math.PI * 2;
+    // 720-periodic base wave guarantees 0px shift on front [0, 720) & seamless wrap at x = 720 and x = 1440 <-> 0
+    const theta = (x / 720) * Math.PI * 2;
     let y = 155 + Math.sin(theta) * 5 + Math.cos(theta * 2) * 3.5 + Math.sin(theta * 3) * 1.5;
 
     if (x >= 56 && x <= 144) {
@@ -38,6 +39,12 @@ function computeSurfaceY(w: number): Int16Array {
       y = lerpZone(x, 382, 558, 14, y, 152); // Observatory plateau
     } else if (x >= 594 && x <= 656) {
       y = lerpZone(x, 594, 656, 12, y, 148); // Ruin overlook
+    } else if (x >= 836 && x <= 924) {
+      y = lerpZone(x, 836, 924, 14, y, 152); // Back continent: Ancient Borehole Derrick
+    } else if (x >= 990 && x <= 1156) {
+      y = lerpZone(x, 990, 1156, 16, y, 152); // Back continent: Sunken Star Basin sealed ruin
+    } else if (x >= 1240 && x <= 1330) {
+      y = lerpZone(x, 1240, 1330, 14, y, 150); // Back continent: Eastern meadow overlook
     }
 
     surfaceY[x] = Math.round(y);
@@ -75,6 +82,8 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     mkVent('vent_cavern', 346, 217, 24, '古代补氧晶簇 · 地热腔'),
     mkVent('vent_hydro_vault', 382, 217, 22, '古代补氧晶簇 · 沉沙密室'),
     mkVent('vent_hw_sunwell', 610, 209, 22, '古代补氧晶簇 · 日晷密室'),
+    mkVent('vent_hw_mantle', 360, 320, 24, '古代补氧晶簇 · 深地幔暗窟'),
+    mkVent('vent_hw_back', 1052, 206, 24, '古代补氧晶簇 · 沉星遗迹'),
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -155,6 +164,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     mkDoor('obs_east_gate', 538, 128, 5, 24, [], 'AND', true),
     mkDoor('hw_hydro_gate', 480, 193, 4, 24, ['hw_hydro_sensor']),
     mkDoor('hw_light_gate', 642, 184, 4, 25, ['hw_sunwell_light']),
+    mkDoor('hw_antipode_gate', 1030, 128, 4, 24, [], 'AND', true),
   ];
 
   const interactables = [
@@ -169,6 +179,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     mkInteract('ruin_chronicle', 624, 148, 24, '太阳系星图残碑'),
     mkInteract('hw_hollow_tablet', 504, 217, 24, '沉沙密室 · 碎空奇点残碑'),
     mkInteract('hw_sunwell_stele', 626, 209, 22, '日晷密室 · 星光刻铭碑'),
+    mkInteract('hw_core_stele', 1092, 206, 24, '沉星遗迹 · 莱拉钻心碑'),
   ];
 
   const lanterns = [
@@ -179,6 +190,10 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     { x: 564, y: surfaceY[564] },
     { x: 705, y: surfaceY[705] },
     { x: 18, y: surfaceY[18] },
+    { x: 854, y: surfaceY[854] },
+    { x: 1018, y: surfaceY[1018] },
+    { x: 1138, y: surfaceY[1138] },
+    { x: 1294, y: surfaceY[1294] },
   ];
 
   const trees = [
@@ -188,6 +203,12 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     { x: 254, y: surfaceY[254], height: 18 },
     { x: 576, y: surfaceY[576], height: 21 },
     { x: 713, y: surfaceY[713], height: 19 },
+    { x: 768, y: surfaceY[768], height: 21 },
+    { x: 816, y: surfaceY[816], height: 18 },
+    { x: 948, y: surfaceY[948], height: 22 },
+    { x: 1188, y: surfaceY[1188], height: 20 },
+    { x: 1264, y: surfaceY[1264], height: 23 },
+    { x: 1368, y: surfaceY[1368], height: 19 },
   ];
 
   const extras: HomeworldExtras = {
@@ -213,6 +234,12 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     interactables,
     sensors,
     doors,
+    coreTransitZone: {
+      bandTopY: 403,
+      triggerY: 466,
+      antipodeShiftX: HOMEWORLD_W * 0.5,
+      glowRGB: [255, 184, 88],
+    },
     extras: extras as unknown as Record<string, unknown>,
   };
 }
@@ -228,11 +255,12 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   const h = grid.height;
   const surfaceY = computeSurfaceY(w);
 
-  // 1. Fill planetary strata: Grass -> Soil -> Bedrock core
+  // 1. Fill planetary strata: Grass -> Soil -> Deep Bedrock Mantle (front y < 240 pixel-identical to v0.5!)
   for (let x = 0; x < w; x++) {
     const sy = surfaceY[x];
+    const bedStart = 238 + ((Math.sin((x / 720) * Math.PI * 10) * 2) | 0);
     for (let y = sy; y < h; y++) {
-      if (y >= h - 18 + ((Math.sin((x / w) * Math.PI * 10) * 2) | 0)) {
+      if (y >= bedStart) {
         grid.set(x, y, Material.BEDROCK);
       } else if (y === sy || y === sy + 1) {
         grid.set(x, y, Material.GRASS);
@@ -466,13 +494,77 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   fr(694, 168, 7, 2, Material.RUIN_STONE);
   fr(694, 188, 7, 2, Material.RUIN_STONE);
 
-  // Create metadata and sync closed GridDoor (obs_east_gate) before settling
+  // 8. v0.6 Front Deep Mantle L3 (95% dark, y = 241..402) & L4 Warm Amber Core Band (y = 403..479)
+  // Meltable THIN_ICE well hatch on Geothermal Cavern east floor (x = 351..371, y = 217..221 -> 21px >= 18px).
+  // Preserves solid RUIN_STONE under geothermal_stele (334, 217), vent_cavern (346, 217), and Hydro Vault lip (372..375)!
+  fr(351, 217, 21, 5, Material.THIN_ICE);
+  // Open upper mantle descent throat below hatch (x = 342..371, y = 222..293 -> 30px wide)
+  fr(342, 222, 30, 72, Material.EMPTY);
+  fr(339, 232, 3, 12, Material.RUIN_STONE);
+  fr(372, 232, 3, 12, Material.RUIN_STONE);
+  fr(342, 250, 6, 2, Material.RUIN_STONE); // Climb ledge 1 (24px clear shaft)
+  fr(366, 272, 6, 2, Material.RUIN_STONE); // Climb ledge 2 (24px clear shaft)
+
+  // Mid L3 Deep Geothermal Dark Cavern (x = 320..390, y = 294..345)
+  fr(320, 294, 71, 52, Material.EMPTY);
+  // Platform holding deep-mantle oxygen crystal `vent_hw_mantle` (360, 320)
+  fr(346, 320, 28, 5, Material.RUIN_STONE);
+  fr(320, 310, 8, 2, Material.RUIN_STONE);
+  fr(320, 330, 8, 2, Material.RUIN_STONE);
+  // Natural deep-mantle lava pocket (safely curbed west of main drop)
+  fr(322, 341, 15, 5, Material.LAVA);
+  fr(337, 338, 3, 8, Material.RUIN_STONE);
+  // Loose-sand side passage east of platform (x = 374..406, y = 298..345)
+  fr(374, 320, 17, 5, Material.RUIN_STONE);
+  fr(391, 298, 16, 48, Material.EMPTY);
+  fr(376, 300, 13, 20, Material.SAND);
+
+  // Lower L3 descent shaft + L4 Warm Amber Core Cavity (x = 338..364, y = 346..479 -> 27px wide >= 24px!)
+  // Maps cleanly via +720 antipode shift into back rising well x = 1058..1084 (zero solid-rock overlap!)
+  fr(338, 346, 27, 134, Material.EMPTY);
+  fr(338, 366, 4, 2, Material.RUIN_STONE);
+  fr(361, 386, 4, 2, Material.RUIN_STONE);
+
+  // 9. v0.6 Back Continent "沉星盆地" (x = 720..1439) — Ancient Borehole Derrick & Sealed Antipode Ruin
+  // Ancient Borehole Derrick stone pad (x = 880, y = 152)
+  fr(868, 152, 25, 5, Material.RUIN_STONE);
+  fr(877, 152, 7, 3, Material.WOOD);
+
+  // Back Antipodal Rising Shaft (x = 1058..1084, y = 206..479 -> 27px wide >= 24px; exact antipode of 338..364!)
+  fr(1058, 206, 27, 274, Material.EMPTY);
+  // Slightly widened climb pockets in L3 section (y = 218..391) with alternating 5px ledges -> 25px clear center!
+  fr(1054, 218, 35, 174, Material.EMPTY);
+  for (let ly = 384, side = 0; ly >= 220; ly -= 24, side ^= 1) {
+    fr(side === 0 ? 1054 : 1084, ly, 5, 2, Material.RUIN_STONE);
+  }
+
+  // Sealed Deep-Well Ruin ("沉星盆地封门遗迹", x = 1028..1120, y = 124..214)
+  // Surface is completely sealed by indestructible RUIN_STONE + transparent GLASS floor window (x = 1054..1090, y = 152..155)
+  // and outer-locked one-way gate `hw_antipode_gate` (x = 1030..1033, y = 128..151).
+  fr(1028, 152, 92, 62, Material.RUIN_STONE);
+  fr(1058, 206, 27, 12, Material.EMPTY); // Keep antipodal shaft throat open into ruin floor
+  // Lower sealed ruin hall (x = 1034..1116, y = 176..205, floor y = 206 holds vent_hw_back & hw_core_stele)
+  fr(1034, 176, 83, 30, Material.EMPTY);
+  // Crystal skylight atrium beneath surface GLASS floor window (x = 1054..1090, y = 156..175)
+  fr(1054, 156, 37, 20, Material.EMPTY);
+  fr(1054, 152, 37, 4, Material.GLASS);
+  // West surface gatehouse covering exit stairwell (x = 1028..1055, y = 124..155)
+  fr(1028, 124, 28, 4, Material.RUIN_STONE); // Sealed indestructible roof
+  fr(1030, 128, 4, 24, Material.EMPTY); // Doorway for `hw_antipode_gate` (24px tall)
+  fr(1034, 128, 20, 48, Material.EMPTY); // Vertical stairwell (x = 1036..1053 -> 18px clear width >= 18px)
+  fr(1054, 128, 2, 24, Material.GLASS); // Transparent east bulkhead letting surface walkers peer in
+  fr(1026, 152, 10, 2, Material.RUIN_STONE); // Gate sill + 2px inner lip
+  // Interior ascent steps under atrium (y = 190 & y = 176 -> 20px headroom below GLASS y = 156!)
+  fr(1054, 190, 7, 2, Material.RUIN_STONE);
+  fr(1054, 176, 7, 2, Material.RUIN_STONE);
+
+  // Create metadata and sync closed GridDoors (obs_east_gate, hw_antipode_gate) before settling
   const meta = createHomeworldMeta();
   syncAllDoorsToGrid(grid, meta.doors);
 
-  // Settle initial falling sand/water cleanly (45 frames) before snapshot caching
+  // Settle initial falling sand/water cleanly (32 frames) before snapshot caching
   grid.wakeAllChunks();
-  for (let i = 0; i < 45; i++) {
+  for (let i = 0; i < 32; i++) {
     grid.step();
   }
 
@@ -523,6 +615,19 @@ function updateHomeworldDynamic(
     const fx = extras.sandFissureX + ((animTick % 3) - 1);
     if (grid.get(fx, extras.sandFissureY) === Material.EMPTY) {
       grid.set(fx, extras.sandFissureY, Material.SAND);
+    }
+  }
+
+  // Gentle geothermal steam updraft in back antipodal rising shaft (x = 1069..1073)
+  // Smoothly carries players from core-transit boost ceiling (~y=350) straight up into Sunken Star Basin ruin (y=206)
+  if ((animTick & 1) === 0) {
+    const sx = 1069 + ((animTick >> 1) % 5);
+    if (grid.get(sx, 376) === Material.EMPTY) {
+      grid.set(sx, 376, Material.STEAM, undefined, 118);
+    }
+    const sx2 = 1073 - ((animTick >> 1) % 5);
+    if (grid.get(sx2, 298) === Material.EMPTY) {
+      grid.set(sx2, 298, Material.STEAM, undefined, 112);
     }
   }
 }
@@ -777,6 +882,56 @@ function renderHomeworldProps(
     ctx.fillStyle = '#8efcff';
     ctx.fillRect(sx - 2, sy - 6, 5, 1);
     ctx.fillRect(sx - 1, sy - 4, 3, 1);
+  }
+
+  // v0.6 Back Continent Landmark: Ancient Borehole Derrick at Sunken Star Basin west ridge (880, 152)
+  const derrick = worldToScreen(880, 152);
+  if (derrick.visible) {
+    const dx = Math.round(derrick.sx);
+    const dy = Math.round(derrick.sy);
+    // Timber A-frame derrick tower & cross-braces
+    ctx.fillStyle = '#6c4932';
+    ctx.fillRect(dx - 8, dy - 10, 2, 10);
+    ctx.fillRect(dx + 6, dy - 10, 2, 10);
+    ctx.fillRect(dx - 6, dy - 20, 2, 11);
+    ctx.fillRect(dx + 4, dy - 20, 2, 11);
+    ctx.fillRect(dx - 4, dy - 28, 2, 9);
+    ctx.fillRect(dx + 2, dy - 28, 2, 9);
+    ctx.fillStyle = '#8b6142';
+    ctx.fillRect(dx - 6, dy - 12, 12, 2);
+    ctx.fillRect(dx - 4, dy - 21, 8, 2);
+    ctx.fillRect(dx - 5, dy - 29, 10, 2);
+    // Pulley wheel & plumb cable descending into sealed test bore
+    ctx.fillStyle = '#9aa8ba';
+    ctx.fillRect(dx - 1, dy - 27, 2, 2);
+    ctx.fillStyle = '#cfd9e8';
+    ctx.fillRect(dx, dy - 25, 1, 23);
+    // Warm amber survey beacon atop derrick
+    ctx.fillStyle = (animTick & 31) < 16 ? '#ffd87a' : '#d68f3c';
+    ctx.fillRect(dx - 1, dy - 31, 2, 2);
+  }
+
+  // v0.6 Sunken Star Basin Core-Drilling Stele inside sealed ruin (1092, 206)
+  const coreStele = worldToScreen(1092, 206);
+  if (coreStele.visible) {
+    const cx = Math.round(coreStele.sx);
+    const cy = Math.round(coreStele.sy);
+    drawRadialGlow(ctx, cx, cy - 10, 1, 16 + Math.sin(animTick * 0.1) * 2, 'rgba(255, 196, 98, 0.38)', 'rgba(255, 140, 52, 0)');
+    ctx.fillStyle = '#534a6b';
+    ctx.fillRect(cx - 5, cy - 16, 10, 16);
+    ctx.fillStyle = '#8c7ca6';
+    ctx.fillRect(cx - 4, cy - 18, 8, 2);
+    // Concentric planetary core-transit rune
+    const pulse = (animTick & 15) < 8 ? '#ffe598' : '#ffad54';
+    ctx.fillStyle = pulse;
+    ctx.fillRect(cx - 2, cy - 13, 5, 1);
+    ctx.fillRect(cx - 2, cy - 9, 5, 1);
+    ctx.fillRect(cx - 2, cy - 12, 1, 3);
+    ctx.fillRect(cx + 2, cy - 12, 1, 3);
+    ctx.fillStyle = '#8efcff';
+    ctx.fillRect(cx, cy - 11, 1, 1);
+    ctx.fillRect(cx - 2, cy - 6, 5, 1);
+    ctx.fillRect(cx - 1, cy - 4, 3, 1);
   }
 }
 
