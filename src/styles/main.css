@@ -341,6 +341,7 @@ body.space-mode #game-canvas {
 .upgrade-slot.u-thrust.owned { border-color: #ff9c54; background: rgba(212, 92, 36, 0.28); color: #ffdfa8; }
 .upgrade-slot.u-coil.owned { border-color: #ffc854; background: rgba(218, 146, 36, 0.26); color: #fff0b4; }
 .upgrade-slot.u-nozzle.owned { border-color: #6ef2ff; background: rgba(42, 168, 206, 0.26); color: #bdfcff; }
+.upgrade-slot.u-hollow.owned { border-color: #c896ff; background: rgba(138, 72, 226, 0.28); color: #f0dcff; }
 .relic-slot.r-mem.owned, .console-relic-slot.r-mem.owned { border-color: #6ef4ff; background: rgba(46, 175, 198, 0.24); color: #9cfcff; }
 .relic-slot.r-sand.owned, .console-relic-slot.r-sand.owned { border-color: #ffd466; background: rgba(215, 156, 46, 0.24); color: #ffe89c; }
 .relic-slot.r-sing.owned, .console-relic-slot.r-sing.owned { border-color: #cc96ff; background: rgba(154, 92, 232, 0.26); color: #ebd6ff; }
@@ -1247,30 +1248,22 @@ body.space-mode #game-canvas {
 }
 
 /* ShipLog Permanent Upgrades Bar */
-.upgrade-log-bar {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.upgrade-log-slot {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 2px;
-  padding: 5px 7px;
-  border-radius: 8px;
-  border: 1px dashed rgba(130, 180, 230, 0.28);
-  background: rgba(12, 20, 38, 0.72);
-  color: var(--text-dim);
-}
+.log-stat-chip.golden { border-color: rgba(255, 214, 102, 0.8); background: rgba(62, 44, 14, 0.85); color: #ffebaa; }
+.log-stat-chip.seal-missing { border-color: rgba(206, 152, 255, 0.68); background: rgba(38, 20, 62, 0.82); color: #f0dcff; }
+.upgrade-log-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 8px; }
+.upgrade-log-slot { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 5px 7px; border-radius: 8px; border: 1px dashed rgba(130, 180, 230, 0.28); background: rgba(12, 20, 38, 0.72); color: var(--text-dim); }
 .upgrade-log-slot.unlocked { border-style: solid; color: #f6f9ff; }
 .upgrade-log-slot.u-thrust.unlocked { border-color: rgba(255, 156, 84, 0.8); background: linear-gradient(180deg, rgba(54, 26, 14, 0.88), rgba(16, 24, 44, 0.88)); }
 .upgrade-log-slot.u-coil.unlocked { border-color: rgba(255, 202, 84, 0.8); background: linear-gradient(180deg, rgba(52, 36, 14, 0.88), rgba(16, 24, 44, 0.88)); }
 .upgrade-log-slot.u-nozzle.unlocked { border-color: rgba(110, 242, 255, 0.8); background: linear-gradient(180deg, rgba(14, 42, 56, 0.88), rgba(14, 24, 44, 0.88)); }
+.upgrade-log-slot.u-hollow.unlocked { border-color: rgba(200, 150, 255, 0.8); background: linear-gradient(180deg, rgba(44, 22, 68, 0.88), rgba(16, 24, 44, 0.88)); }
 .upgrade-log-head { font-size: 11.5px; font-weight: 700; }
 .upgrade-log-meta { font-size: 9.5px; opacity: 0.85; line-height: 1.3; }
+.puzzle-progress-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 8px; padding: 4px 9px; margin-bottom: 8px; border-radius: 8px; border: 1px solid rgba(120, 178, 226, 0.24); background: rgba(10, 18, 34, 0.72); font-size: 10.5px; color: #cfe4fa; }
+.pz-planets, .pz-planet { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pz-planet { padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.05); font-size: 10px; color: var(--text-dim); }
+.pz-dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid rgba(130, 180, 230, 0.45); background: rgba(12, 22, 40, 0.9); }
+.pz-dot.solved { border-color: #82f5b4; background: #69e29c; }
 
 /* ShipLog Holographic Orrery Time-Scrub Strip */
 .log-orrery-wrap {
@@ -2995,11 +2988,7 @@ body.space-mode #game-canvas {
     font-size: 9.5px;
     text-align: center;
   }
-  .upgrade-log-bar {
-    grid-template-columns: 1fr;
-    gap: 5px;
-    margin-bottom: 8px;
-  }
+  .upgrade-log-bar { grid-template-columns: repeat(2, 1fr); gap: 5px; margin-bottom: 6px; }
   .upgrade-log-slot {
     padding: 4px 8px;
   }

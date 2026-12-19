@@ -1241,5 +1241,34 @@ export class CellularGrid {
         buf32[sy * viewW + sx] = packABGR(outR, outG, outB);
       }
     }
+
+    // Deterministic L4-L5 deep-strata parallax dust motes (reuses stars[0..27], zero per-frame allocations)
+    if (strata && stars.length > 0 && baseCamY + viewH > strata.l4Y && h > strata.l4Y) {
+      const l4Y = strata.l4Y;
+      const spanY = h - l4Y;
+      const vRGB = strata.l4VeinRGB;
+      const cRGB = strata.coreRGB;
+      const drift = vRGB[2] > vRGB[0] ? 0.22 : 0.12;
+      for (let i = 0, n = Math.min(28, stars.length); i < n; i++) {
+        const s = stars[i];
+        const sx = ((Math.floor(s.x - baseCamX * 0.65) % viewW) + viewW) % viewW;
+        const wy = l4Y + (((Math.floor(s.y * 3 - animTick * drift) % spanY) + spanY) % spanY);
+        const sy = wy - baseCamY;
+        if (sy < 0 || sy >= viewH) continue;
+        const wx = (((baseCamX + sx) % w) + w) % w;
+        if (this.cells[wy * w + wx] !== Material.EMPTY) continue;
+        const inL5 = wy >= strata.l5Y;
+        const p = (0.55 + 0.45 * Math.sin(animTick * s.twinkleSpeed * 0.8 + s.phase)) * (inL5 ? 1.35 : 1);
+        const rgb = inL5 ? cRGB : vRGB;
+        const k = (inL5 ? 0.65 : 2.1) * p;
+        const add = (inL5 ? 18 : 14) * p;
+        const px = buf32[sy * viewW + sx];
+        buf32[sy * viewW + sx] = packABGR(
+          Math.min(255, ((px & 255) + rgb[0] * k + add) | 0),
+          Math.min(255, (((px >> 8) & 255) + rgb[1] * k + add) | 0),
+          Math.min(255, (((px >> 16) & 255) + rgb[2] * k + add) | 0)
+        );
+      }
+    }
   }
 }

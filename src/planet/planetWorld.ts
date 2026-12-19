@@ -74,6 +74,101 @@ export interface OverchargeGuideTarget {
   kind: 0 | 1 | 2;
 }
 
+export interface OverchargePulseResult {
+  meltedIce: number;
+  movedSand: number;
+  steamSpawned: number;
+}
+
+export function isInsideSensorZone(
+  grid: CellularGrid,
+  px: number,
+  py: number,
+  sensors?: readonly PixelSensorRegion[]
+): boolean {
+  if (!sensors) return false;
+  for (let i = 0; i < sensors.length; i++) {
+    const s = sensors[i];
+    if (
+      py >= s.y - 4 &&
+      py < s.y + s.h + 4 &&
+      Math.abs(grid.shortestDeltaX(px, s.x + s.w * 0.5)) <= s.w * 0.5 + 4
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function tryLiftSand(
+  grid: CellularGrid,
+  px: number,
+  py: number,
+  tx: number,
+  ty: number,
+  sensors?: readonly PixelSensorRegion[]
+): boolean {
+  if (ty < 1 || grid.get(tx, ty) !== Material.EMPTY || isInsideSensorZone(grid, tx, ty, sensors)) {
+    return false;
+  }
+  const cv = grid.colorVar[grid.index(px, py)];
+  grid.set(px, py, Material.EMPTY);
+  grid.set(tx, ty, Material.SAND, cv);
+  return true;
+}
+
+/**
+ * Deterministic transient thermal-kinetic pulse on Core Transit landing and CoreSealDoor unseal.
+ * Whitelist-only (THIN_ICE / surface WATER / non-sensor surface SAND), zero water loss, strict sand conservation.
+ */
+export function applyOverchargeThermalPulse(
+  grid: CellularGrid,
+  cx: number,
+  cy: number,
+  sensors?: readonly PixelSensorRegion[]
+): OverchargePulseResult {
+  const ox = Math.floor(cx);
+  const oy = Math.floor(cy - 7);
+  const h = grid.height;
+  let meltedIce = 0;
+  let movedSand = 0;
+  let steamSpawned = 0;
+
+  for (let dy = -12; dy <= 12; dy++) {
+    const py = oy + dy;
+    if (py < 1 || py >= h - 1) continue;
+    for (let dx = -12; dx <= 12; dx++) {
+      const d2 = dx * dx + dy * dy;
+      if (d2 > 144) continue;
+      const px = grid.wrapX(ox + dx);
+      const m = grid.get(px, py);
+      if (m === Material.THIN_ICE) {
+        if (grid.heatIce(px, py, 100)) meltedIce++;
+      } else if (m === Material.WATER && d2 <= 100 && steamSpawned < 6 && grid.get(px, py - 1) === Material.EMPTY) {
+        grid.set(px, py - 1, Material.STEAM, undefined, 36);
+        steamSpawned++;
+      } else if (
+        m === Material.SAND &&
+        d2 <= 121 &&
+        movedSand < 8 &&
+        py > 1 &&
+        grid.get(px, py - 1) === Material.EMPTY &&
+        !isInsideSensorZone(grid, px, py, sensors)
+      ) {
+        const outX = dx < 0 ? -1 : dx > 0 ? 1 : (px & 1) ? -1 : 1;
+        for (let s = 0; s < 4; s++) {
+          const tx = grid.wrapX(px + (s === 0 ? outX * 2 : s < 3 ? outX : 0));
+          if (tryLiftSand(grid, px, py, tx, py - (s < 2 ? 2 : 1), sensors)) {
+            movedSand++;
+            break;
+          }
+        }
+      }
+    }
+  }
+  return { meltedIce, movedSand, steamSpawned };
+}
+
 const KEY_MATERIAL_TELEMETRY: Partial<Record<Material, MicroTelemetrySample>> = {
   [Material.SAND]: { text: '金沙 · 可吸取 / 喷射筑堤', tone: 'sand' },
   [Material.WATER]: { text: '液态水 · 遇熔岩凝桥生蒸汽 / 蓄水触发水感皿', tone: 'water' },

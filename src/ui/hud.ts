@@ -1,3 +1,4 @@
+import { CORE_SEAL_BIT_HOLLOW } from '../core/shipLog';
 import {
   DialogueChoice,
   DialoguePayload,
@@ -71,8 +72,14 @@ export interface HudUpdateData {
   thermalBoostSec: number;
   goldenResonance: boolean;
   upgradeMask: number;
+  coreSealMask: number;
   upgradeActiveMask: number;
 }
+
+const SEAL_HUD_SLOTS = [
+  ...UPGRADE_LIST,
+  { bit: CORE_SEAL_BIT_HOLLOW, icon: '◎', name: '奇点弹射井', origin: '碎空星背面秘库', effect: '直出外环 +20s 超频', cls: 'u-hollow' },
+] as const;
 
 const DEPTH_LAYER_TITLES: readonly string[] = [
   '',
@@ -104,6 +111,118 @@ export function mkEl<K extends 'div' | 'span' | 'button'>(
   if (text !== undefined) el.textContent = text;
   if (title) el.title = title;
   return el;
+}
+
+let activeMouseScrub: ((x: number) => void) | null = null;
+let activeTouchScrub: { id: number; onEnd: () => void } | null = null;
+let globalScrubBound = false;
+
+export function bindScrubControl(
+  el: HTMLElement,
+  track: HTMLElement,
+  isEnabled: () => boolean,
+  onClientX: (clientX: number, rect: { left: number; width: number }) => void
+): void {
+  if (!globalScrubBound) {
+    globalScrubBound = true;
+    window.addEventListener('mousemove', (e) => {
+      if (activeMouseScrub) {
+        e.preventDefault();
+        activeMouseScrub(e.clientX);
+      }
+    });
+    window.addEventListener('mouseup', () => {
+      activeMouseScrub = null;
+    });
+    const endGlobalTouch = (e: TouchEvent) => {
+      if (!activeTouchScrub) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === activeTouchScrub.id) {
+          activeTouchScrub.onEnd();
+          activeTouchScrub = null;
+          e.stopPropagation();
+          break;
+        }
+      }
+    };
+    window.addEventListener('touchend', endGlobalTouch, { passive: true });
+    window.addEventListener('touchcancel', endGlobalTouch, { passive: true });
+  }
+  let cachedRect: { left: number; width: number } | null = null;
+  const measure = () => {
+    const r = track.getBoundingClientRect();
+    cachedRect = r.width > 1 ? { left: r.left, width: r.width } : null;
+  };
+  const emit = (x: number) => {
+    if (!isEnabled()) {
+      activeMouseScrub = null;
+      cachedRect = null;
+      return;
+    }
+    if (!cachedRect) measure();
+    if (cachedRect && cachedRect.width > 1) onClientX(x, cachedRect);
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (isEnabled()) e.stopPropagation();
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (isEnabled() && (activeMouseScrub === emit || activeTouchScrub !== null)) e.stopPropagation();
+  });
+  el.addEventListener('mousedown', (e) => {
+    if (!isEnabled() || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    activeMouseScrub = emit;
+    measure();
+    emit(e.clientX);
+  });
+  el.addEventListener(
+    'touchstart',
+    (e) => {
+      if (!isEnabled()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const t = e.changedTouches[0];
+      if (!t) return;
+      activeTouchScrub = { id: t.identifier, onEnd: () => { cachedRect = null; } };
+      measure();
+      emit(t.clientX);
+    },
+    { passive: false }
+  );
+  el.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!activeTouchScrub) return;
+      e.preventDefault();
+      e.stopPropagation();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === activeTouchScrub.id) {
+          emit(e.changedTouches[i].clientX);
+          break;
+        }
+      }
+    },
+    { passive: false }
+  );
+}
+
+export function appendTimelineMarks(track: HTMLElement): void {
+  const pct = (sec: number) => `${((sec / TIMELINE_WINDOWS.durationSec) * 100).toFixed(3)}%`;
+  const specs: readonly (readonly [string, number, number?, string?])[] = [
+    ['tl-seg tl-comet', TIMELINE_WINDOWS.cometMeltStartSec, TIMELINE_WINDOWS.cometMeltEndSec - TIMELINE_WINDOWS.cometMeltStartSec, '1:05–2:05 冰彗星近星融冰窗口'],
+    ['tl-seg tl-danger', TIMELINE_WINDOWS.redGiantStartSec, TIMELINE_WINDOWS.durationSec - TIMELINE_WINDOWS.redGiantStartSec, '3:00–3:30 红巨星警戒区'],
+    ['tl-mark tl-hg-mid', TIMELINE_WINDOWS.hourglassMidSec, undefined, '0:55 沙漏星中窗 · 沙坡可登高'],
+    ['tl-mark tl-hg-late', TIMELINE_WINDOWS.hourglassLateSec, undefined, '1:55 沙漏星晚窗 · 漏斗塔显露'],
+    ['tl-mark tl-hollow', TIMELINE_WINDOWS.hollowBridgeCollapseSec, undefined, '1:45 碎空星悬桥崩塌 · 圣殿裂隙敞开'],
+    ['tl-mark tl-debris', TIMELINE_WINDOWS.hollowDebrisOpenSec, undefined, '1:52 外环白洞漂流残骸现身 · 可对接'],
+  ];
+  for (const [cls, start, dur, title] of specs) {
+    const el = mkEl('div', cls, undefined, title);
+    el.style.left = pct(start);
+    if (dur !== undefined) el.style.width = pct(dur);
+    track.append(el);
+  }
 }
 
 export function createHudUI(
@@ -157,9 +276,6 @@ export function createHudUI(
   let lastTimelineStep = -1;
   let lastScrubRounded = -2;
   let scrubEnabled = false;
-  let scrubDraggingMouse = false;
-  let scrubTouchId: number | null = null;
-  let scrubTrackRect: { left: number; width: number } | null = null;
   let lastUnreadLog: boolean | null = null;
   let lastInteractPrompt: string | null | undefined = undefined;
   let lastSecondaryPrompt: string | null | undefined = undefined;
@@ -227,15 +343,15 @@ export function createHudUI(
 
   const badgeStrip = mk('div', 'hud-badge-strip');
   const upgradeBar = mk('div', 'upgrade-bar');
-  for (let i = 0; i < UPGRADE_LIST.length; i++) {
-    const u = UPGRADE_LIST[i];
+  for (let i = 0; i < SEAL_HUD_SLOTS.length; i++) {
+    const u = SEAL_HUD_SLOTS[i];
     const slot = mk('button', `upgrade-slot ${u.cls}`, u.icon, `${u.icon} ${u.name}（${u.origin} · 未解锁）`);
     slot.addEventListener('animationend', () => slot.classList.remove('pop'));
     slot.addEventListener('click', (e) => {
       e.stopPropagation();
       const owned = (lastUpgradeMask & u.bit) !== 0;
       showToast(
-        owned ? `${u.icon} ${u.name}（永久强化）：${u.effect}` : `${u.icon} ${u.name}（未解锁 · 需星核过载破封秘库）`
+        owned ? `${u.icon} ${u.name}（永久解锁）：${u.effect}` : `${u.icon} ${u.name}（未解锁 · ${u.origin}）`
       );
     });
     upgradeSlots.push(slot);
@@ -262,46 +378,17 @@ export function createHudUI(
   const timerEl = mk('div', 'hud-timer');
   const timerMain = mk('div', 'timer-main prelude');
 
-  const pct = (sec: number) => `${((sec / TIMELINE_WINDOWS.durationSec) * 100).toFixed(3)}%`;
   const timelineEl = mk('div', 'hud-timeline');
   timelineEl.setAttribute('aria-label', '210秒天体时间轴');
   const timelineTrack = mk('div', 'tl-track');
   const timelineFill = mk('div', 'tl-fill gpu-fill');
-
-  const tlComet = mk('div', 'tl-seg tl-comet', undefined, '1:05–2:05 冰彗星近星融冰窗口');
-  tlComet.style.left = pct(TIMELINE_WINDOWS.cometMeltStartSec);
-  tlComet.style.width = pct(TIMELINE_WINDOWS.cometMeltEndSec - TIMELINE_WINDOWS.cometMeltStartSec);
-
-  const tlDanger = mk('div', 'tl-seg tl-danger', undefined, '3:00–3:30 红巨星警戒区');
-  tlDanger.style.left = pct(TIMELINE_WINDOWS.redGiantStartSec);
-  tlDanger.style.width = pct(TIMELINE_WINDOWS.durationSec - TIMELINE_WINDOWS.redGiantStartSec);
-
-  const tlHgMid = mk('div', 'tl-mark tl-hg-mid', undefined, '0:55 沙漏星中窗 · 沙坡可登高');
-  tlHgMid.style.left = pct(TIMELINE_WINDOWS.hourglassMidSec);
-  const tlHgLate = mk('div', 'tl-mark tl-hg-late', undefined, '1:55 沙漏星晚窗 · 漏斗塔显露');
-  tlHgLate.style.left = pct(TIMELINE_WINDOWS.hourglassLateSec);
-  const tlHollow = mk('div', 'tl-mark tl-hollow', undefined, '1:45 碎空星悬桥崩塌 · 圣殿裂隙敞开');
-  tlHollow.style.left = pct(TIMELINE_WINDOWS.hollowBridgeCollapseSec);
-  const tlDebris = mk('div', 'tl-mark tl-debris', undefined, '1:52 外环白洞漂流残骸现身 · 可对接');
-  tlDebris.style.left = pct(TIMELINE_WINDOWS.hollowDebrisOpenSec);
-
   const timelineNeedleRail = mk('div', 'tl-needle-rail');
-  const timelineNeedle = mk('div', 'tl-needle');
-  timelineNeedleRail.append(timelineNeedle);
+  timelineNeedleRail.append(mk('div', 'tl-needle'));
   const timelineScrubRail = mk('div', 'tl-scrub-rail');
-  const timelineScrubNeedle = mk('div', 'tl-scrub-needle');
-  timelineScrubRail.append(timelineScrubNeedle);
-  timelineTrack.append(
-    timelineFill,
-    tlComet,
-    tlDanger,
-    tlHgMid,
-    tlHgLate,
-    tlHollow,
-    tlDebris,
-    timelineNeedleRail,
-    timelineScrubRail
-  );
+  timelineScrubRail.append(mk('div', 'tl-scrub-needle'));
+  timelineTrack.append(timelineFill);
+  appendTimelineMarks(timelineTrack);
+  timelineTrack.append(timelineNeedleRail, timelineScrubRail);
   timelineEl.append(mk('span', 'tl-end', '0:00'), timelineTrack, mk('span', 'tl-end', '3:30'));
 
   const scrubPill = mk('button', 'tl-scrub-pill', undefined, '点击退出星象推演，恢复实时循环时刻');
@@ -424,7 +511,6 @@ export function createHudUI(
     vpTopCss = topCss;
     vpBottomCss = botCss;
     lastMicroPos = '';
-    scrubTrackRect = null;
 
     if (lastPortraitLayout === portrait) return;
     lastPortraitLayout = portrait;
@@ -684,7 +770,8 @@ export function createHudUI(
       }
     }
 
-    const showUpgrades = data.upgradeMask > 0;
+    const sealMask = data.coreSealMask;
+    const showUpgrades = sealMask > 0;
     if (showUpgrades !== lastUpgradeVisible) {
       lastUpgradeVisible = showUpgrades;
       upgradeBar.classList.toggle('visible', showUpgrades);
@@ -693,12 +780,12 @@ export function createHudUI(
       lastGoldenResonance = data.goldenResonance;
       upgradeBar.classList.toggle('golden-resonant', data.goldenResonance);
     }
-    if (data.upgradeMask !== lastUpgradeMask) {
+    if (sealMask !== lastUpgradeMask) {
       const prevMask = lastUpgradeMask;
-      lastUpgradeMask = data.upgradeMask;
-      for (let i = 0; i < UPGRADE_LIST.length; i++) {
-        const u = UPGRADE_LIST[i];
-        const owned = (data.upgradeMask & u.bit) !== 0;
+      lastUpgradeMask = sealMask;
+      for (let i = 0; i < SEAL_HUD_SLOTS.length; i++) {
+        const u = SEAL_HUD_SLOTS[i];
+        const owned = (sealMask & u.bit) !== 0;
         const slot = upgradeSlots[i];
         slot.classList.toggle('owned', owned);
         if (prevMask >= 0 && owned && (prevMask & u.bit) === 0) {
@@ -706,14 +793,14 @@ export function createHudUI(
           void slot.offsetWidth;
           slot.classList.add('pop');
         }
-        slot.title = owned ? `${u.icon} ${u.name}（永久强化 · ${u.effect}）` : `${u.icon} ${u.name}（未解锁）`;
+        slot.title = owned ? `${u.icon} ${u.name}（永久解锁 · ${u.effect}）` : `${u.icon} ${u.name}（未解锁 · ${u.origin}）`;
       }
     }
-    const activeUpMask = data.upgradeActiveMask & data.upgradeMask;
+    const activeUpMask = data.upgradeActiveMask & sealMask;
     if (activeUpMask !== lastUpgradeActiveMask) {
       lastUpgradeActiveMask = activeUpMask;
-      for (let i = 0; i < UPGRADE_LIST.length; i++) {
-        upgradeSlots[i].classList.toggle('firing', (activeUpMask & UPGRADE_LIST[i].bit) !== 0);
+      for (let i = 0; i < SEAL_HUD_SLOTS.length; i++) {
+        upgradeSlots[i].classList.toggle('firing', (activeUpMask & SEAL_HUD_SLOTS[i].bit) !== 0);
       }
     }
 
@@ -999,16 +1086,8 @@ export function createHudUI(
       const frag = document.createDocumentFragment();
       for (let i = 0; i < choices.length; i++) {
         const ch = choices[i];
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `dialogue-choice-btn${ch.tone && ch.tone !== 'default' ? ` tone-${ch.tone}` : ''}`;
-        const keyBadge = document.createElement('span');
-        keyBadge.className = 'dialogue-choice-key';
-        keyBadge.textContent = i < 4 ? String(i + 1) : 'Esc';
-        const lbl = document.createElement('span');
-        lbl.className = 'dialogue-choice-label';
-        lbl.textContent = ch.label;
-        btn.append(keyBadge, lbl);
+        const btn = mk('button', `dialogue-choice-btn${ch.tone && ch.tone !== 'default' ? ` tone-${ch.tone}` : ''}`);
+        btn.append(mk('span', 'dialogue-choice-key', i < 4 ? String(i + 1) : 'Esc'), mk('span', 'dialogue-choice-label', ch.label));
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           selectDialogueChoice(i);
@@ -1066,95 +1145,10 @@ export function createHudUI(
   }
 
   function bindTimelineScrub(onScrub: (sec: number | null) => void): void {
-    const measureTrack = () => {
-      const r = timelineTrack.getBoundingClientRect();
-      scrubTrackRect = r.width > 1 ? { left: r.left, width: r.width } : null;
-    };
-    const scrubAtClientX = (clientX: number) => {
-      if (!scrubTrackRect) measureTrack();
-      const rect = scrubTrackRect;
-      if (!rect || rect.width <= 1) return;
+    bindScrubControl(timelineEl, timelineTrack, () => scrubEnabled, (clientX, rect) => {
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       onScrub(Math.round(ratio * TIMELINE_WINDOWS.durationSec));
-    };
-
-    timelineEl.addEventListener('pointerdown', (e) => {
-      if (!scrubEnabled) return;
-      e.stopPropagation();
     });
-    timelineEl.addEventListener('pointermove', (e) => {
-      if (!scrubEnabled) return;
-      if (scrubDraggingMouse || scrubTouchId !== null) e.stopPropagation();
-    });
-
-    timelineEl.addEventListener('mousedown', (e) => {
-      if (!scrubEnabled || e.button !== 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      scrubDraggingMouse = true;
-      measureTrack();
-      scrubAtClientX(e.clientX);
-    });
-    window.addEventListener('mousemove', (e) => {
-      if (!scrubDraggingMouse) return;
-      if (!scrubEnabled) {
-        scrubDraggingMouse = false;
-        scrubTrackRect = null;
-        return;
-      }
-      e.preventDefault();
-      scrubAtClientX(e.clientX);
-    });
-    window.addEventListener('mouseup', () => {
-      scrubDraggingMouse = false;
-      scrubTrackRect = null;
-    });
-
-    timelineEl.addEventListener(
-      'touchstart',
-      (e) => {
-        if (!scrubEnabled) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const t = e.changedTouches[0];
-        if (!t) return;
-        scrubTouchId = t.identifier;
-        measureTrack();
-        scrubAtClientX(t.clientX);
-      },
-      { passive: false }
-    );
-    timelineEl.addEventListener(
-      'touchmove',
-      (e) => {
-        if (scrubTouchId === null) return;
-        e.preventDefault();
-        e.stopPropagation();
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier === scrubTouchId) {
-            scrubAtClientX(t.clientX);
-            break;
-          }
-        }
-      },
-      { passive: false }
-    );
-    const endScrubTouch = (e: TouchEvent) => {
-      if (scrubTouchId === null) return;
-      for (let i = 0; i < e.changedTouches.length; i++) {
-        if (e.changedTouches[i].identifier === scrubTouchId) {
-          scrubTouchId = null;
-          scrubTrackRect = null;
-          e.stopPropagation();
-          break;
-        }
-      }
-    };
-    timelineEl.addEventListener('touchend', endScrubTouch, { passive: true });
-    timelineEl.addEventListener('touchcancel', endScrubTouch, { passive: true });
-    window.addEventListener('touchend', endScrubTouch, { passive: true });
-    window.addEventListener('touchcancel', endScrubTouch, { passive: true });
   }
 
   function createGaugeRow(label: string, fillClass: string) {

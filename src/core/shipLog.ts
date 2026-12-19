@@ -1,4 +1,45 @@
 import { ClueDefinition, ClueId, ClueRegion, LAUNCH_CODE, ResonanceCode, UPGRADE_LIST, UpgradeId } from './types';
+import type { GridDoor, PlanetId } from '../planet/planetTypes';
+
+export const CORE_SEAL_BIT_HOLLOW = 8;
+
+export interface CoreSealStatus {
+  planetId: PlanetId;
+  planetName: string;
+  icon: string;
+  name: string;
+  hint: string;
+  cls: string;
+  unlocked: boolean;
+}
+
+export interface WorldPuzzleStatus {
+  id: string;
+  planetId: PlanetId;
+  name: string;
+  hint: string;
+  solved: boolean;
+}
+
+const CORE_LOG_IDS: readonly ClueId[] = ['hw_core_log', 'hg_core_log', 'comet_core_log', 'hollow_core_log'];
+
+const SEAL_META: readonly (readonly [PlanetId, string, string])[] = [
+  ['homeworld', '壁炉星', '沉星盆地'],
+  ['hourglass', '沙漏星', '风蚀前哨'],
+  ['comet', '冰彗星', '暗面星象台'],
+  ['hollow', '碎空星', '外环残桥'],
+];
+
+const PUZZLE_ROWS = [
+  ['hw_deep', '双溪熔岩暗河', '放双溪凝桥下潜', 'hw_antipode_gate'],
+  ['hw_back', '沉星旧钻井沙秤', '沙秤注沙开闸', 'hw_derrick_gate'],
+  ['hg_deep', '双楔沙瀑迷宫', '筑沙堤改道开深渊闸', 'hg_abyss_gate'],
+  ['hg_back', '风蚀双塔水桥', '融冰泄水凝桥开门', 'hg_twin_bridge_gate'],
+  ['comet_deep', '寒渊三岔暗冰道', '探真水冰道开闸', 'comet_abyss_gate'],
+  ['comet_back', '漂流送光冰渠', '投信标漂渠点亮晶皿', 'comet_canal_gate'],
+  ['hollow_deep', '环奇点熔蚀竖桥', '铺沙凝盾护桥潜环', ''],
+  ['hollow_back', '6px 窄缝双联汽室', '隔缝融冰起汽开室', 'hollow_back_shortcut_gate'],
+] as const;
 
 const STORAGE_KEY = 'eldorado_ship_log_v1';
 const SHIP_LOG_VERSION = 7;
@@ -211,8 +252,35 @@ export class ShipLog {
     return this.hasAllUpgrades && this.hollowBackLauncherFlag;
   }
 
+  public get coreSealBitmask(): number {
+    return this.upgradeMaskCache | (this.hollowBackLauncherFlag ? CORE_SEAL_BIT_HOLLOW : 0);
+  }
+
+  public get coreSealCount(): number {
+    return this.upgrades.size + (this.hollowBackLauncherFlag ? 1 : 0);
+  }
+
+  public getCoreSeals(): CoreSealStatus[] {
+    return SEAL_META.map(([planetId, planetName, loc], i) => {
+      const u = UPGRADE_LIST[i];
+      return {
+        planetId,
+        planetName,
+        icon: u ? u.icon : '◎',
+        name: u ? u.name : '背面奇点弹射井',
+        hint: `${planetName}背面 · ${loc}穿心破封`,
+        cls: u ? u.cls : 'u-hollow',
+        unlocked: u ? this.upgrades.has(u.id) : this.hollowBackLauncherFlag,
+      };
+    });
+  }
+
+  public getMissingCoreSealPlanets(): string[] {
+    return this.getCoreSeals().filter((s) => !s.unlocked).map((s) => s.planetName);
+  }
+
   public get hasAnyCoreLog(): boolean {
-    return this.hasAny('hw_core_log', 'hg_core_log', 'comet_core_log', 'hollow_core_log');
+    return this.hasAny(...CORE_LOG_IDS);
   }
 
   private rebuildUpgradeMask(): void {
@@ -540,4 +608,22 @@ export class ShipLog {
       // Ignore storage write failure
     }
   }
+}
+
+export function evaluateWorldPuzzleProgress(
+  getDoors: (pid: PlanetId) => readonly GridDoor[] | undefined,
+  log: ShipLog
+): { solved: number; total: 8; items: WorldPuzzleStatus[] } {
+  let solved = 0;
+  const items: WorldPuzzleStatus[] = PUZZLE_ROWS.map(([id, name, tip, doorId], idx) => {
+    const pIdx = idx >> 1;
+    const [planetId, pName] = SEAL_META[pIdx];
+    const ok =
+      ((idx & 1) === 0 && log.has(CORE_LOG_IDS[pIdx])) ||
+      (idx === 6 && log.hollowBackLauncherUnlocked) ||
+      (doorId !== '' && Boolean(getDoors(planetId)?.some((d) => d.id === doorId && d.open)));
+    if (ok) solved++;
+    return { id, planetId, name, hint: `${pName} · ${tip}`, solved: ok };
+  });
+  return { solved, total: 8, items };
 }
