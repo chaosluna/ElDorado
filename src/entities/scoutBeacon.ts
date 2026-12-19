@@ -127,14 +127,10 @@ export class ScoutBeacon {
       this.state = 'floating';
       this.bob += dt * 4.5;
       // Gentle meltwater-current horizontal drift (carries beacon along flowing channels)
-      let leftW = 0;
-      let rightW = 0;
-      for (let dy = -2; dy <= 1; dy++) {
-        if (grid.get(ix - 4, iy + dy) === Material.WATER) leftW++;
-        if (grid.get(ix + 4, iy + dy) === Material.WATER) rightW++;
-      }
-      if (leftW !== rightW) {
-        this.vx += (leftW > rightW ? 28 : -28) * dt;
+      const leftLvl = this.sampleWaterLevel(grid, ix, iy, -1);
+      const rightLvl = this.sampleWaterLevel(grid, ix, iy, 1);
+      if (leftLvl !== rightLvl) {
+        this.vx += (leftLvl > rightLvl ? 28 : -28) * dt;
       }
       this.vx *= Math.exp(-0.55 * dt);
       if (this.vx > 36) this.vx = 36;
@@ -481,6 +477,28 @@ export class ScoutBeacon {
     o.sand = sand;
     o.water = water;
     return o;
+  }
+
+  private sampleWaterLevel(grid: CellularGrid, ix: number, iy: number, dir: number): number {
+    let lvl = 0;
+    let open = false;
+    for (let dy = 2; dy >= -2; dy--) {
+      const py = iy + dy;
+      let m = grid.get(ix + dir * 2, py);
+      if (!isSolidForActor(m)) {
+        m = grid.get(ix + dir * 3, py);
+        if (!isSolidForActor(m)) m = grid.get(ix + dir * 4, py);
+      }
+      if (m === Material.WATER) {
+        lvl++;
+        open = true;
+      } else if (!open && isSolidForActor(m)) {
+        lvl++;
+      } else {
+        open = true;
+      }
+    }
+    return lvl;
   }
 
   private nearMat(grid: CellularGrid, cx: number, cy: number, target: Material, r: number): boolean {

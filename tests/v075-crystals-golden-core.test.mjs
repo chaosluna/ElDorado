@@ -1009,7 +1009,7 @@ describe('v0.7.5 [4] Core Overcharge toroidal micro-guidance & Comet Drift Canal
     }
 
     // 2. Real ScoutBeacon drift simulation across unobstructed center/east slit drop offsets (1057, 1058)
-    //    (West half dropX=1055..1056 is tracked as known defect #59 in skipped regression test below)
+    //    (West half dropX=1055..1056 is verified by the Issue #59 regression test below)
     for (const dropX of [1057, 1058]) {
       const { def, grid, meta } = getFreshPlanet('comet');
       const beacon = new ScoutBeacon();
@@ -1056,10 +1056,10 @@ describe('v0.7.5 [4] Core Overcharge toroidal micro-guidance & Comet Drift Canal
     }
   });
 
-  // Tracked known defect: https://github.com/chaosluna/ElDorado/issues/59
-  // ScoutBeacon water-gradient drift samples solid west canal wall (x=1043) as leftW=0 < rightW,
-  // trapping beacons dropped in the west half of the slit (x=1055..1056) permanently at x=1044.5.
-  test.skip('Known defect #59: Comet Drift Canal west-half slit drops (x=1055..1056) should drift east and open comet_canal_gate', () => {
+  // Regression test for https://github.com/chaosluna/ElDorado/issues/59
+  // ScoutBeacon water-gradient drift must treat solid canal walls/steps as hydrostatic boundaries
+  // rather than empty low-water cells, preventing west-wall suction at x=1044.5 for dropX=1055..1056.
+  test('Issue #59 regression: Comet Drift Canal west-half slit drops (x=1055..1056) drift east and open comet_canal_gate', () => {
     const { ScoutBeacon, evaluateMechanisms } = src;
     for (const dropX of [1055, 1056]) {
       const { def, grid, meta } = getFreshPlanet('comet');
