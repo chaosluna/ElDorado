@@ -1139,6 +1139,8 @@ export class PlanetLightingSystem {
           }
           break;
         case 'hw_sunwell_stele':
+        case 'hw_deep_stele':
+        case 'hw_derrick_stele':
           this.pushWorldLight(item.x, item.y - 9, 18 + Math.sin(animTick * 0.1) * 1.5, 0.55, 'gold', 0.18, 0.8, true);
           break;
         case 'hw_core_stele':

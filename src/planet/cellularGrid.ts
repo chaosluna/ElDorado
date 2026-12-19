@@ -26,6 +26,17 @@ export interface GridStepViewport {
   viewH: number;
 }
 
+export interface PlanetDepthStrata {
+  l3Y: number;
+  l4Y: number;
+  l5Y: number;
+  l3RGB: readonly [number, number, number];
+  l4RGB: readonly [number, number, number];
+  l4VeinRGB: readonly [number, number, number];
+  l5RGB: readonly [number, number, number];
+  coreRGB: readonly [number, number, number];
+}
+
 export interface PlanetRenderTheme {
   skyTopRGB: [number, number, number];
   skyBotRGB: [number, number, number];
@@ -36,6 +47,7 @@ export interface PlanetRenderTheme {
   horizonY: number;
   starsMaxY: number;
   starTintRGB: [number, number, number];
+  deepStrata?: PlanetDepthStrata;
 }
 
 export const DEFAULT_PLANET_THEME: PlanetRenderTheme = {
@@ -1102,6 +1114,7 @@ export class CellularGrid {
     const caveR = theme.caveWallRGB[0];
     const caveG = theme.caveWallRGB[1];
     const caveB = theme.caveWallRGB[2];
+    const strata = theme.deepStrata;
     const bedColor = packABGR(
       theme.bedrockBackdropRGB[0],
       theme.bedrockBackdropRGB[1],
@@ -1124,6 +1137,56 @@ export class CellularGrid {
         continue;
       }
 
+      // Precompute row cave-wall backdrop & deep-mantle vein color (zero per-frame allocs)
+      let rowCaveColor = skyColor;
+      let rowVeinColor = 0;
+      if (wy > horizonY) {
+        if (!strata) {
+          const depthShade = Math.min(20, (wy - horizonY) >> 2);
+          rowCaveColor = packABGR(
+            Math.max(8, caveR - (depthShade >> 1)),
+            Math.max(8, caveG - (depthShade >> 1)),
+            Math.max(12, caveB - (depthShade >> 1))
+          );
+        } else if (wy < strata.l3Y) {
+          const t = (wy - horizonY) / Math.max(1, strata.l3Y - horizonY);
+          rowCaveColor = packABGR(
+            (caveR + (strata.l3RGB[0] - caveR) * t) | 0,
+            (caveG + (strata.l3RGB[1] - caveG) * t) | 0,
+            (caveB + (strata.l3RGB[2] - caveB) * t) | 0
+          );
+        } else if (wy < strata.l4Y) {
+          const t = (wy - strata.l3Y) / Math.max(1, strata.l4Y - strata.l3Y);
+          rowCaveColor = packABGR(
+            (strata.l3RGB[0] + (strata.l4RGB[0] - strata.l3RGB[0]) * t * 0.45) | 0,
+            (strata.l3RGB[1] + (strata.l4RGB[1] - strata.l3RGB[1]) * t * 0.45) | 0,
+            (strata.l3RGB[2] + (strata.l4RGB[2] - strata.l3RGB[2]) * t * 0.45) | 0
+          );
+        } else if (wy < strata.l5Y) {
+          const t = (wy - strata.l4Y) / Math.max(1, strata.l5Y - strata.l4Y);
+          const rr = (strata.l4RGB[0] + (strata.l5RGB[0] - strata.l4RGB[0]) * t * 0.55) | 0;
+          const rg = (strata.l4RGB[1] + (strata.l5RGB[1] - strata.l4RGB[1]) * t * 0.55) | 0;
+          const rb = (strata.l4RGB[2] + (strata.l5RGB[2] - strata.l4RGB[2]) * t * 0.55) | 0;
+          rowCaveColor = packABGR(rr, rg, rb);
+          rowVeinColor = packABGR(
+            Math.min(255, rr + strata.l4VeinRGB[0]),
+            Math.min(255, rg + strata.l4VeinRGB[1]),
+            Math.min(255, rb + strata.l4VeinRGB[2])
+          );
+        } else {
+          const t = Math.min(1, (wy - strata.l5Y) / Math.max(1, h - 14 - strata.l5Y));
+          const rr = (strata.l5RGB[0] + (strata.coreRGB[0] - strata.l5RGB[0]) * t) | 0;
+          const rg = (strata.l5RGB[1] + (strata.coreRGB[1] - strata.l5RGB[1]) * t) | 0;
+          const rb = (strata.l5RGB[2] + (strata.coreRGB[2] - strata.l5RGB[2]) * t) | 0;
+          rowCaveColor = packABGR(rr, rg, rb);
+          rowVeinColor = packABGR(
+            Math.min(255, rr + 24),
+            Math.min(255, rg + 14),
+            Math.min(255, rb + 6)
+          );
+        }
+      }
+
       const gridRow = wy * w;
       for (let sx = 0; sx < viewW; sx++) {
         let wx = (baseCamX + sx) % w;
@@ -1132,15 +1195,10 @@ export class CellularGrid {
         const mat = this.cells[gIdx] as Material;
 
         if (mat === Material.EMPTY) {
-          if (wy > horizonY) {
-            const depthShade = Math.min(20, (wy - horizonY) >> 2);
-            buf32[rowOut + sx] = packABGR(
-              Math.max(8, caveR - (depthShade >> 1)),
-              Math.max(8, caveG - (depthShade >> 1)),
-              Math.max(12, caveB - (depthShade >> 1))
-            );
+          if (rowVeinColor !== 0 && ((((wx >> 1) + wy) ^ (wy >> 2)) & 15) === 0 && ((wx + (wy >> 1)) & 3) === 0) {
+            buf32[rowOut + sx] = rowVeinColor;
           } else {
-            buf32[rowOut + sx] = skyColor;
+            buf32[rowOut + sx] = rowCaveColor;
           }
         } else {
           buf32[rowOut + sx] = getMaterialColor(

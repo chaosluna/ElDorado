@@ -2828,6 +2828,7 @@ const SENSOR_TOASTS: Record<string, string> = {
   comet_steam_sensor: '✦ 寒核汽压皿稳压达标！',
   hg_hydro_sensor: '✦ 沙下水感皿蓄水达标！沙下秘室光门已开启！',
   hw_sunwell_light: '✦ 日晷光敏晶皿充能满格！地下日晷密室光门已开启！',
+  hw_derrick_sand_sensor: '✦ 钻井架沙秤配重达标！地下补给腔光门已开启！',
   hollow_steam_sensor: '✦ 暗腔汽压皿稳压达标！天文台西下方维护光门已开启！',
 };
 
@@ -2850,6 +2851,8 @@ const STATIC_INTERACT_LABELS: Record<string, readonly [string, string]> = {
   comet_hollow_archive: ['扫描 碎空潮汐档案碑', '扫描'],
   hg_hollow_seal: ['扫描 碎空引力碑文', '扫描'],
   hw_sunwell_stele: ['阅读 星光刻铭碑', '阅读'],
+  hw_deep_stele: ['阅读 双溪暗窟 · 莱拉勘探碑', '阅读'],
+  hw_derrick_stele: ['阅读 旧钻井腔 · 索伦地质图碑', '阅读'],
   hollow_surface_stele: ['扫描 熔核悬桥观测碑', '扫描'],
   hollow_obs_stele: ['扫描 熔核天文台档案碑', '扫描'],
   hollow_freq_stele: ['扫描 碎空频率碑（●-61）', '收录频率'],
@@ -2878,6 +2881,8 @@ const STELE_DIALOGUES: Record<string, readonly [ClueId | null, string, string]> 
   comet_hollow_archive: ['hollow_tidal_archive', '寒核暗室 · 索伦档案', '索伦记：寒核回响只能帮外环多撑片刻。一旦潮汐抵达临界，碎空星那几座熔蚀旧桥会轰然断落——替后来者砸开直抵奇点圣殿的缺口。'],
   hg_hollow_seal: ['hollow_gravity_seal', '沙下秘室 · 莱拉碑文', '莱拉记：我们在碎空星深处测到一股怪力，连落石和尘埃都会往天上飘。我们在调谐台多留了一个圆环空位（●），万一奇点哪天醒了呢？'],
   hw_sunwell_stele: [null, '日井密室 · 莱拉杂记', '莱拉记：白天拨开天窗上的沙，日光自己就能开门；入夜没了太阳，就得拿一颗亮灯的信标替它值班。另外，地热腔东壁薄冰后面那块石碑，黑灯瞎火里什么也看不见。'],
+  hw_deep_stele: [null, '双溪暗窟 · 莱拉勘探碑', '莱拉勘探记：脚下横着一道滚烫的深地熔岩暗河，硬跳绝过不去。甩颗信标照照头顶两侧暗壁——先民在玻璃蓄水囊口只填了松沙，吸开沙栓放双溪浇下去，既能凝出黑石桥，热雾还能直接把人托进东侧深井。'],
+  hw_derrick_stele: [null, '旧钻井腔 · 索伦地质图碑', '索伦地质图碑：四颗星球地心都蓄着高能星核电荷。凡是背面被紫金电弧封死的装备暗库，地表绝无捷径——唯有从正面钻穿星核、趁过载电荷未散冲到门前破封。图注标明四处秘库：壁炉沉星盆地（推力喷口）、沙漏风蚀前哨（地热线圈）、冰彗星暗面台（高频采样核）、碎空残桥废墟（奇点弹射井）。'],
   hollow_surface_stele: ['hollow_surface', '碎空星 · 莱拉警示碑', '莱拉记：头顶滴落的岩浆正在咬穿东边三座旧桥，撑不过 1:45 就会连桥带匣一起塌进深渊。往桥面多铺点松沙隔热，或者用西头的冰水浇出黑石盾，兴许来得及抢进东边天文台。'],
   hollow_obs_stele: ['hollow_observatory', '熔核天文台 · 莱拉遗记', '莱拉记：桥怕是撑不到三分半。我在东角地板留了道人钻不进的小缝——底下暗腔里的冰水若能借热雾顶开西闸，就能早一步下圣殿。至于中跨那口焊死的石匣，落进奇点也未必会毁，或许会吐在外环某个角落。'],
   hollow_freq_stele: ['hollow_freq', '碎空频率碑 · ●-61', '紫金光环在失重微尘里荡开，显出第四道刻纹：碎空 ●-61。莱拉留字：不必害怕脚下这片深黑的奇点——它吞下去的东西，都在更外头的星海等着重逢。'],

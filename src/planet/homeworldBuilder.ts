@@ -1,7 +1,16 @@
-import { CellularGrid, DEFAULT_PLANET_THEME } from './cellularGrid';
+import { UPGRADE_BIT_THRUSTER } from '../core/types';
+import { CellularGrid, DEFAULT_PLANET_THEME, PlanetRenderTheme } from './cellularGrid';
 import { Material } from './materials';
-import { drawHollowStele, drawRadialGlow, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
 import {
+  drawHollowStele,
+  drawRadialGlow,
+  drawUpgradePedestal,
+  fillGridRect as fillRect,
+  lerpZone,
+  syncAllDoorsToGrid,
+} from './mechanisms';
+import {
+  mkCoreSealDoor,
   mkDoor,
   mkInteract,
   mkVent,
@@ -13,7 +22,21 @@ import {
 } from './planetTypes';
 
 export const HOMEWORLD_W = 1440;
-export const HOMEWORLD_H = 480;
+export const HOMEWORLD_H = 768;
+
+const HOMEWORLD_THEME: PlanetRenderTheme = {
+  ...DEFAULT_PLANET_THEME,
+  deepStrata: {
+    l3Y: 241,
+    l4Y: 417,
+    l5Y: 641,
+    l3RGB: [15, 16, 23],
+    l4RGB: [26, 14, 18],
+    l4VeinRGB: [24, 9, 4],
+    l5RGB: [46, 24, 14],
+    coreRGB: [96, 54, 22],
+  },
+};
 
 interface HomeworldExtras {
   sandFissureX: number;
@@ -39,10 +62,10 @@ function computeSurfaceY(w: number): Int16Array {
       y = lerpZone(x, 382, 558, 14, y, 152); // Observatory plateau
     } else if (x >= 594 && x <= 656) {
       y = lerpZone(x, 594, 656, 12, y, 148); // Ruin overlook
-    } else if (x >= 836 && x <= 924) {
-      y = lerpZone(x, 836, 924, 14, y, 152); // Back continent: Ancient Borehole Derrick
-    } else if (x >= 990 && x <= 1156) {
-      y = lerpZone(x, 990, 1156, 16, y, 152); // Back continent: Sunken Star Basin sealed ruin
+    } else if (x >= 824 && x <= 948) {
+      y = lerpZone(x, 824, 948, 14, y, 152); // Back continent: Ancient Borehole Derrick & Sand-Scale Lift
+    } else if (x >= 990 && x <= 1190) {
+      y = lerpZone(x, 990, 1190, 16, y, 152); // Back continent: Sunken Star Basin sealed ruin & Core Seal Vault
     } else if (x >= 1240 && x <= 1330) {
       y = lerpZone(x, 1240, 1330, 14, y, 150); // Back continent: Eastern meadow overlook
     }
@@ -82,7 +105,10 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     mkVent('vent_cavern', 346, 217, 24, '古代补氧晶簇 · 地热腔'),
     mkVent('vent_hydro_vault', 382, 217, 22, '古代补氧晶簇 · 沉沙密室'),
     mkVent('vent_hw_sunwell', 610, 209, 22, '古代补氧晶簇 · 日晷密室'),
-    mkVent('vent_hw_mantle', 360, 320, 24, '古代补氧晶簇 · 深地幔暗窟'),
+    mkVent('vent_hw_l3_fault', 306, 392, 24, '深地补氧晶簇 · 双溪暗窟'),
+    mkVent('vent_hw_l4_abyss', 392, 578, 24, '深地补氧晶簇 · 熔脉深窟'),
+    mkVent('vent_hw_back_shaft', 1048, 468, 24, '深地补氧晶簇 · 升井中段'),
+    mkVent('vent_hw_derrick', 894, 210, 24, '古代补氧晶簇 · 旧钻井补给腔'),
     mkVent('vent_hw_back', 1052, 206, 24, '古代补氧晶簇 · 沉星遗迹'),
   ];
 
@@ -158,13 +184,39 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       active: false,
       lastStepBucket: 0,
     },
+    {
+      id: 'hw_derrick_sand_sensor',
+      x: 860,
+      y: 152,
+      w: 22,
+      h: 6,
+      targetMaterials: [Material.SAND],
+      threshold: 95,
+      releaseThreshold: 80,
+      latch: true,
+      label: '钻井架沙秤感应皿',
+      conduitPoints: [
+        { x: 871, y: 157 },
+        { x: 871, y: 168 },
+        { x: 912, y: 168 },
+        { x: 912, y: 184 },
+      ],
+      gaugeX: 855,
+      gaugeY: 152,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
   ];
 
   const doors = [
     mkDoor('obs_east_gate', 538, 128, 5, 24, [], 'AND', true),
     mkDoor('hw_hydro_gate', 480, 193, 4, 24, ['hw_hydro_sensor']),
     mkDoor('hw_light_gate', 642, 184, 4, 25, ['hw_sunwell_light']),
+    mkDoor('hw_derrick_gate', 910, 184, 4, 26, ['hw_derrick_sand_sensor']),
     mkDoor('hw_antipode_gate', 1030, 128, 4, 24, [], 'AND', true),
+    mkCoreSealDoor('hw_core_seal_door', 1126, 180, 4, 26),
   ];
 
   const interactables = [
@@ -179,7 +231,10 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     mkInteract('ruin_chronicle', 624, 148, 24, '太阳系星图残碑'),
     mkInteract('hw_hollow_tablet', 504, 217, 24, '沉沙密室 · 碎空奇点残碑'),
     mkInteract('hw_sunwell_stele', 626, 209, 22, '日晷密室 · 星光刻铭碑'),
+    mkInteract('hw_deep_stele', 292, 392, 22, '双溪暗窟 · 莱拉勘探碑'),
+    mkInteract('hw_derrick_stele', 868, 210, 24, '旧钻井腔 · 索伦地质图碑'),
     mkInteract('hw_core_stele', 1092, 206, 24, '沉星遗迹 · 莱拉钻心碑'),
+    mkInteract('upgrade_thruster_booster', 1154, 206, 24, '推力增压喷口（永久强化）'),
   ];
 
   const lanterns = [
@@ -190,9 +245,9 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     { x: 564, y: surfaceY[564] },
     { x: 705, y: surfaceY[705] },
     { x: 18, y: surfaceY[18] },
-    { x: 854, y: surfaceY[854] },
+    { x: 828, y: surfaceY[828] },
     { x: 1018, y: surfaceY[1018] },
-    { x: 1138, y: surfaceY[1138] },
+    { x: 1176, y: surfaceY[1176] },
     { x: 1294, y: surfaceY[1294] },
   ];
 
@@ -234,9 +289,15 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     interactables,
     sensors,
     doors,
+    antigravityZones: [
+      { x: 1058, y: 604, w: 27, h: 146, accelY: -260, maxUpVy: -54 },
+      { x: 1058, y: 472, w: 27, h: 122, accelY: -245, maxUpVy: -46 },
+      { x: 1058, y: 340, w: 27, h: 122, accelY: -245, maxUpVy: -44 },
+      { x: 1058, y: 208, w: 27, h: 122, accelY: -245, maxUpVy: -42 },
+    ],
     coreTransitZone: {
-      bandTopY: 403,
-      triggerY: 466,
+      bandTopY: 641,
+      triggerY: 754,
       antipodeShiftX: HOMEWORLD_W * 0.5,
       glowRGB: [255, 184, 88],
     },
@@ -494,54 +555,140 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   fr(694, 168, 7, 2, Material.RUIN_STONE);
   fr(694, 188, 7, 2, Material.RUIN_STONE);
 
-  // 8. v0.6 Front Deep Mantle L3 (95% dark, y = 241..402) & L4 Warm Amber Core Band (y = 403..479)
+  // 8. v0.7 Front Five-Layer Deep Abyss: L3 (241..416) -> L4 (417..640) -> L5 Core Cavity (641..768)
   // Meltable THIN_ICE well hatch on Geothermal Cavern east floor (x = 351..371, y = 217..221 -> 21px >= 18px).
   // Preserves solid RUIN_STONE under geothermal_stele (334, 217), vent_cavern (346, 217), and Hydro Vault lip (372..375)!
   fr(351, 217, 21, 5, Material.THIN_ICE);
-  // Open upper mantle descent throat below hatch (x = 342..371, y = 222..293 -> 30px wide)
+  // Upper L3 descent throat (x = 342..371, y = 222..293 -> 30px wide; 24px clear past 6px climb ledges)
   fr(342, 222, 30, 72, Material.EMPTY);
   fr(339, 232, 3, 12, Material.RUIN_STONE);
   fr(372, 232, 3, 12, Material.RUIN_STONE);
-  fr(342, 250, 6, 2, Material.RUIN_STONE); // Climb ledge 1 (24px clear shaft)
-  fr(366, 272, 6, 2, Material.RUIN_STONE); // Climb ledge 2 (24px clear shaft)
+  fr(342, 250, 6, 2, Material.RUIN_STONE);
+  fr(366, 272, 6, 2, Material.RUIN_STONE);
 
-  // Mid L3 Deep Geothermal Dark Cavern (x = 320..390, y = 294..345)
-  fr(320, 294, 71, 52, Material.EMPTY);
-  // Platform holding deep-mantle oxygen crystal `vent_hw_mantle` (360, 320)
-  fr(346, 320, 28, 5, Material.RUIN_STONE);
-  fr(320, 310, 8, 2, Material.RUIN_STONE);
-  fr(320, 330, 8, 2, Material.RUIN_STONE);
-  // Natural deep-mantle lava pocket (safely curbed west of main drop)
-  fr(322, 341, 15, 5, Material.LAVA);
-  fr(337, 338, 3, 8, Material.RUIN_STONE);
-  // Loose-sand side passage east of platform (x = 374..406, y = 298..345)
-  fr(374, 320, 17, 5, Material.RUIN_STONE);
-  fr(391, 298, 16, 48, Material.EMPTY);
-  fr(376, 300, 13, 20, Material.SAND);
+  // L3 Karst Fault Hall & Puzzle #1: "双溪熔岩暗河" Twin-Stream Water Cisterns (x = 277..442, y = 294..416)
+  fr(282, 294, 156, 126, Material.EMPTY);
+  // Central observation balcony between the two waterfall lanes (x = 348..371 -> 22px+ side drops!)
+  fr(348, 336, 24, 4, Material.RUIN_STONE);
+  // West Water Cistern (sealed by GLASS view window + 45°-settled SAND plug; water drops straight at x=326..332)
+  fr(277, 298, 36, 28, Material.RUIN_STONE);
+  fr(281, 302, 30, 20, Material.WATER);
+  fr(311, 304, 2, 10, Material.GLASS);
+  fr(311, 316, 2, 6, Material.EMPTY);
+  fr(311, 322, 15, 4, Material.RUIN_STONE);
+  for (let dy = 0; dy < 6; dy++) fr(311, 316 + dy, 9 + dy, 1, Material.SAND);
+  for (let dy = 0; dy < 3; dy++) fr(313, 313 + dy, 4 + dy, 1, Material.SAND);
+  // East Water Cistern (mirror; water drops straight at x=388..393)
+  fr(407, 298, 36, 28, Material.RUIN_STONE);
+  fr(409, 302, 30, 20, Material.WATER);
+  fr(407, 304, 2, 10, Material.GLASS);
+  fr(407, 316, 2, 6, Material.EMPTY);
+  fr(394, 322, 15, 4, Material.RUIN_STONE);
+  for (let dy = 0; dy < 6; dy++) fr(400 - dy, 316 + dy, 9 + dy, 1, Material.SAND);
+  for (let dy = 0; dy < 3; dy++) fr(403 - dy, 313 + dy, 4 + dy, 1, Material.SAND);
 
-  // Lower L3 descent shaft + L4 Warm Amber Core Cavity (x = 338..364, y = 346..479 -> 27px wide >= 24px!)
-  // Maps cleanly via +720 antipode shift into back rising well x = 1058..1084 (zero solid-rock overlap!)
-  fr(338, 346, 27, 134, Material.EMPTY);
-  fr(338, 366, 4, 2, Material.RUIN_STONE);
-  fr(361, 386, 4, 2, Material.RUIN_STONE);
+  // L3 Stepping Stones & L3/L4 Junction Terraces (strictly outside waterfall lanes 326..332 & 388..393!)
+  fr(290, 358, 24, 3, Material.RUIN_STONE);
+  fr(404, 358, 24, 3, Material.RUIN_STONE);
+  fr(282, 392, 38, 5, Material.RUIN_STONE); // Holds hw_deep_stele (292,392) & vent_hw_l3_fault (306,392)
+  fr(400, 392, 38, 5, Material.RUIN_STONE);
 
-  // 9. v0.6 Back Continent "沉星盆地" (x = 720..1439) — Ancient Borehole Derrick & Sealed Antipode Ruin
-  // Ancient Borehole Derrick stone pad (x = 880, y = 152)
-  fr(868, 152, 25, 5, Material.RUIN_STONE);
-  fr(877, 152, 7, 3, Material.WOOD);
+  // L4 High-Pressure Phase-Change Cavern: 68px Deep Lava Underground River (x = 326..393, y = 488..499)
+  fr(282, 420, 118, 86, Material.EMPTY);
+  fr(284, 438, 20, 3, Material.RUIN_STONE); // Mid descent ledge (46px below L3 junction)
+  fr(284, 464, 16, 2, Material.RUIN_STONE); // Lower climb step (22px above West Bank)
+  fr(282, 486, 44, 19, Material.RUIN_STONE); // West Bank (floor y = 486)
+  fr(324, 500, 72, 6, Material.RUIN_STONE); // Indestructible riverbed beneath 68px lava river
+  fr(326, 488, 68, 12, Material.LAVA); // 68px-wide Deep Lava River (water freezes top into BASALT + endless STEAM!)
+  // East Bank Steam-Lift Weir & Roofed Thermal Descent Shaft (blocks L3 drop bypass; requires crossing river + steam lift)
+  fr(400, 420, 38, 12, Material.EMPTY); // Open bay above glass skylight below L3 East Junction Ledge
+  fr(400, 432, 38, 4, Material.RUIN_STONE);
+  fr(406, 432, 22, 4, Material.GLASS); // Translucent skylight hinting at the descent shaft below
+  fr(394, 464, 8, 42, Material.RUIN_STONE); // 22px weir step above basalt bridge; 28px doorway y=436..463 above!
+  fr(394, 436, 35, 28, Material.EMPTY); // Steam-lifted doorway & shaft vestibule (28px headroom >= 20px)
+  fr(402, 464, 27, 114, Material.EMPTY); // East Thermal Descent Shaft (27px wide >= 24px!)
+  fr(422, 492, 7, 2, Material.RUIN_STONE); // 20px clear shaft
+  fr(402, 520, 7, 2, Material.RUIN_STONE); // 20px clear shaft
+  fr(422, 548, 7, 2, Material.RUIN_STONE); // 20px clear shaft
 
-  // Back Antipodal Rising Shaft (x = 1058..1084, y = 206..479 -> 27px wide >= 24px; exact antipode of 338..364!)
-  fr(1058, 206, 27, 274, Material.EMPTY);
-  // Slightly widened climb pockets in L3 section (y = 218..391) with alternating 5px ledges -> 25px clear center!
-  fr(1054, 218, 35, 174, Material.EMPTY);
-  for (let ly = 384, side = 0; ly >= 220; ly -= 24, side ^= 1) {
+  // Lower L4 Magma-Vein Grotto & O2 Crystal #2 (x = 338..428, y = 552..594)
+  fr(338, 552, 91, 26, Material.EMPTY); // 26px headroom >= 20px, floor y = 578
+  fr(365, 578, 64, 16, Material.RUIN_STONE); // Holds vent_hw_l4_abyss (392, 578)
+  fr(374, 582, 40, 8, Material.LAVA); // Glowing magma vein viewing trough beneath glass floor
+  fr(374, 578, 40, 4, Material.GLASS);
+
+  // L5 Core Entry Funnel, Antechamber & Glowing Core Cavity (x = 338..364, y = 578..767 -> 27px wide >= 24px!)
+  // Maps cleanly via +720 antipode shift into back rising shaft x = 1058..1084 (zero solid-rock overlap!)
+  fr(338, 578, 27, 190, Material.EMPTY);
+  fr(324, 632, 55, 42, Material.EMPTY); // L5 Core Antechamber
+  fr(324, 656, 8, 2, Material.RUIN_STONE); // West safety ledge (39px clear center)
+  fr(370, 656, 8, 2, Material.RUIN_STONE); // East safety ledge
+  // Decorative molten LAVA veins behind indestructible GLASS windows framing L5 Core Antechamber & Core Throat
+  fr(318, 636, 4, 32, Material.LAVA);
+  fr(322, 636, 2, 32, Material.GLASS);
+  fr(381, 636, 4, 32, Material.LAVA);
+  fr(379, 636, 2, 32, Material.GLASS);
+  fr(328, 708, 7, 54, Material.LAVA);
+  fr(335, 708, 3, 54, Material.GLASS);
+  fr(368, 708, 7, 54, Material.LAVA);
+  fr(365, 708, 3, 54, Material.GLASS);
+
+  // 9. v0.7 Back Continent "沉星盆地" (x = 720..1439) — Borehole Derrick Sand-Scale Lift, Rising Shaft & Core Seal Vault
+  // 9.1 Puzzle #2: "沉星旧钻井架 · 沙秤吊梯" (x = 830..942, y = 138..216)
+  fr(854, 152, 60, 8, Material.RUIN_STONE); // Derrick, sand-scale & skylight masonry pad
+  fr(939, 152, 4, 8, Material.RUIN_STONE); // East lift shaft surface curb
+  fr(846, 160, 97, 57, Material.RUIN_STONE); // Protective vault shell (y = 160..216)
+  // Recessed sand-scale dish (hw_derrick_sand_sensor: x = 860..881, y = 152..157, 3px auto-step ledges)
+  fr(860, 152, 22, 6, Material.EMPTY);
+  fr(860, 155, 3, 3, Material.RUIN_STONE);
+  fr(879, 155, 3, 3, Material.RUIN_STONE);
+  // Local golden sand pile just west of scale (~240 grains at x = 833..851, safely clear of sensor dish!)
+  for (let y = 138; y < 152; y++) {
+    const p = (y - 138) / 14;
+    const hw = Math.round(2 + p * 7);
+    for (let x = 842 - hw; x <= 842 + hw; x++) {
+      if (x >= 833 && x <= 851 && grid.get(x, y) === Material.EMPTY) {
+        grid.set(x, y, Material.SAND);
+      }
+    }
+  }
+  // Transparent GLASS viewing skylight & Underground Supply Vault (x = 852..909, y = 176..209 -> 34px headroom!)
+  fr(852, 176, 58, 34, Material.EMPTY); // Floor y = 210 holds hw_derrick_stele (868,210) & vent_hw_derrick (894,210)
+  fr(884, 156, 25, 20, Material.EMPTY); // Skylight atrium
+  fr(884, 152, 25, 4, Material.GLASS); // Surface glass viewing floor
+  // East Lift Shaft (x = 914..938 -> 25px wide; 6px ledges leave 19px clear >= 18px!) & Sand-Scale Gate (910..913)
+  fr(910, 184, 4, 26, Material.EMPTY); // Doorway for `hw_derrick_gate` (26px tall >= 20px)
+  fr(910, 176, 4, 8, Material.GLASS); // Transom window peering into supply vault
+  fr(914, 150, 25, 60, Material.EMPTY); // Lift shaft
+  fr(933, 172, 6, 2, Material.RUIN_STONE);
+  fr(933, 192, 6, 2, Material.RUIN_STONE);
+
+  // 9.2 Back Antipodal Rising Shaft (x = 1058..1084, y = 206..767 -> 27px wide >= 24px; exact antipode of 338..364!)
+  fr(1058, 206, 27, 562, Material.EMPTY);
+  // Widened L3/L4 shaft pockets with alternating 5px safety ledges -> 25px clear center
+  fr(1054, 218, 35, 488, Material.EMPTY);
+  for (let ly = 696, side = 0; ly >= 224; ly -= 36, side ^= 1) {
     fr(side === 0 ? 1054 : 1084, ly, 5, 2, Material.RUIN_STONE);
   }
+  // Geological chambers every ~130px along rising shaft (eliminates monotony + mid-shaft O2 checkpoint)
+  fr(1046, 590, 51, 36, Material.EMPTY); // L4/L5 Lower Thermal Chamber
+  fr(1046, 612, 8, 2, Material.RUIN_STONE);
+  fr(1089, 612, 8, 2, Material.RUIN_STONE);
+  fr(1040, 446, 59, 38, Material.EMPTY); // L4 Mid-Shaft O2 Chamber
+  fr(1040, 468, 16, 4, Material.RUIN_STONE); // Safe O2 platform outside updraft (vent_hw_back_shaft at 1048, 468)
+  fr(1046, 314, 51, 38, Material.EMPTY); // L3 Resonance Chamber
+  fr(1046, 336, 8, 2, Material.RUIN_STONE);
+  fr(1089, 336, 8, 2, Material.RUIN_STONE);
+  // Glowing glass-encased core magma veins flanking Back L5 Core Launch Chamber
+  fr(1048, 708, 7, 54, Material.LAVA);
+  fr(1055, 708, 3, 54, Material.GLASS);
+  fr(1088, 708, 7, 54, Material.LAVA);
+  fr(1085, 708, 3, 54, Material.GLASS);
 
-  // Sealed Deep-Well Ruin ("沉星盆地封门遗迹", x = 1028..1120, y = 124..214)
-  // Surface is completely sealed by indestructible RUIN_STONE + transparent GLASS floor window (x = 1054..1090, y = 152..155)
-  // and outer-locked one-way gate `hw_antipode_gate` (x = 1030..1033, y = 128..151).
-  fr(1028, 152, 92, 62, Material.RUIN_STONE);
+  // 9.3 Sealed Deep-Well Ruin & Back Core Seal Vault ("沉星盆地封门遗迹 + 星核秘库", x = 1028..1183, y = 124..214)
+  // Surface is completely sealed by indestructible RUIN_STONE + transparent GLASS peek windows
+  // and outer-locked one-way gate `hw_antipode_gate` (1030..1033, y = 128..151).
+  fr(1028, 152, 156, 62, Material.RUIN_STONE);
   fr(1058, 206, 27, 12, Material.EMPTY); // Keep antipodal shaft throat open into ruin floor
   // Lower sealed ruin hall (x = 1034..1116, y = 176..205, floor y = 206 holds vent_hw_back & hw_core_stele)
   fr(1034, 176, 83, 30, Material.EMPTY);
@@ -558,7 +705,13 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   fr(1054, 190, 7, 2, Material.RUIN_STONE);
   fr(1054, 176, 7, 2, Material.RUIN_STONE);
 
-  // Create metadata and sync closed GridDoors (obs_east_gate, hw_antipode_gate) before settling
+  // East Core Seal Vault (x = 1126..1178, y = 176..212) — unlocked ONLY with active Core Overcharge!
+  fr(1117, 180, 13, 26, Material.EMPTY); // Corridor + doorway for `hw_core_seal_door` (1126..1129, y = 180..205)
+  fr(1130, 176, 49, 30, Material.EMPTY); // Core Vault interior (floor y = 206 holds upgrade_thruster_booster at 1154,206)
+  fr(1140, 156, 29, 20, Material.EMPTY); // Skylight atrium teasing thruster_booster from the surface!
+  fr(1140, 152, 29, 4, Material.GLASS);
+
+  // Create metadata and sync closed GridDoors before settling
   const meta = createHomeworldMeta();
   syncAllDoorsToGrid(grid, meta.doors);
 
@@ -568,12 +721,20 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
     grid.step();
   }
 
-  // Re-ensure west entrance is firmly sealed by sand after settling
+  // Re-ensure west Observatory entrance & Twin-Cistern sluice sand plugs stay firmly sealed after settling
   for (let y = 124; y < 152; y++) {
     for (let x = 399; x <= 407; x++) {
       if (grid.get(x, y) === Material.EMPTY) {
         grid.set(x, y, Material.SAND);
       }
+    }
+  }
+  for (let y = 316; y <= 321; y++) {
+    for (let x = 311; x <= 320; x++) {
+      if (grid.get(x, y) === Material.EMPTY) grid.set(x, y, Material.SAND);
+    }
+    for (let x = 399; x <= 408; x++) {
+      if (grid.get(x, y) === Material.EMPTY) grid.set(x, y, Material.SAND);
     }
   }
 
@@ -608,6 +769,13 @@ function updateHomeworldDynamic(
     if (grid.get(extras.springX, extras.springY + 2) === Material.EMPTY) {
       grid.set(extras.springX, extras.springY, Material.WATER);
     }
+    // L3 Twin-Stream subterranean cistern springs (dormant until player vacuums the sand plugs!)
+    if (grid.get(290, 308) === Material.EMPTY && grid.get(290, 311) === Material.EMPTY) {
+      grid.set(290, 308, Material.WATER);
+    }
+    if (grid.get(430, 308) === Material.EMPTY && grid.get(430, 311) === Material.EMPTY) {
+      grid.set(430, 308, Material.WATER);
+    }
   }
 
   // Subtle time-linked trickle near observatory during active loop
@@ -618,16 +786,20 @@ function updateHomeworldDynamic(
     }
   }
 
-  // Gentle geothermal steam updraft in back antipodal rising shaft (x = 1069..1073)
-  // Smoothly carries players from core-transit boost ceiling (~y=350) straight up into Sunken Star Basin ruin (y=206)
+  // Segmented geothermal steam updrafts in 768px back antipodal rising shaft (x = 1069..1073)
+  // Paired with segmented AntigravityZones so Core Overcharge ascent from y=754 -> y=206 takes ~14-18s!
   if ((animTick & 1) === 0) {
-    const sx = 1069 + ((animTick >> 1) % 5);
-    if (grid.get(sx, 376) === Material.EMPTY) {
-      grid.set(sx, 376, Material.STEAM, undefined, 118);
+    const off = (animTick >> 1) % 5;
+    const sx = 1069 + off;
+    const sx2 = 1073 - off;
+    if (grid.get(sx, 586) === Material.EMPTY) {
+      grid.set(sx, 586, Material.STEAM, undefined, 118);
     }
-    const sx2 = 1073 - ((animTick >> 1) % 5);
-    if (grid.get(sx2, 298) === Material.EMPTY) {
-      grid.set(sx2, 298, Material.STEAM, undefined, 112);
+    if (grid.get(sx2, 454) === Material.EMPTY) {
+      grid.set(sx2, 454, Material.STEAM, undefined, 118);
+    }
+    if (grid.get(sx, 322) === Material.EMPTY) {
+      grid.set(sx, 322, Material.STEAM, undefined, 114);
     }
   }
 }
@@ -884,11 +1056,18 @@ function renderHomeworldProps(
     ctx.fillRect(sx - 1, sy - 4, 3, 1);
   }
 
-  // v0.6 Back Continent Landmark: Ancient Borehole Derrick at Sunken Star Basin west ridge (880, 152)
+  // v0.6/v0.7 Back Continent Landmark: Ancient Borehole Derrick & Sand-Scale Counterweight Hoist (880, 152)
   const derrick = worldToScreen(880, 152);
   if (derrick.visible) {
     const dx = Math.round(derrick.sx);
     const dy = Math.round(derrick.sy);
+    let hoistActive = false;
+    for (let i = 0; i < meta.sensors.length; i++) {
+      if (meta.sensors[i].id === 'hw_derrick_sand_sensor') {
+        hoistActive = meta.sensors[i].active;
+        break;
+      }
+    }
     // Timber A-frame derrick tower & cross-braces
     ctx.fillStyle = '#6c4932';
     ctx.fillRect(dx - 8, dy - 10, 2, 10);
@@ -901,14 +1080,81 @@ function renderHomeworldProps(
     ctx.fillRect(dx - 6, dy - 12, 12, 2);
     ctx.fillRect(dx - 4, dy - 21, 8, 2);
     ctx.fillRect(dx - 5, dy - 29, 10, 2);
-    // Pulley wheel & plumb cable descending into sealed test bore
+    // Horizontal hoist boom extending east toward lift shaft + counterweight cable
+    ctx.fillStyle = '#8b6142';
+    ctx.fillRect(dx + 3, dy - 26, 36, 2);
     ctx.fillStyle = '#9aa8ba';
     ctx.fillRect(dx - 1, dy - 27, 2, 2);
+    ctx.fillRect(dx + 37, dy - 26, 2, 2);
+    ctx.fillStyle = '#cfd9e8';
+    const counterDrop = hoistActive ? 16 : 6;
+    ctx.fillRect(dx - 9, dy - 26, 1, counterDrop);
+    ctx.fillStyle = hoistActive ? '#7efcff' : '#c9934c';
+    ctx.fillRect(dx - 11, dy - 26 + counterDrop, 5, 4);
     ctx.fillStyle = '#cfd9e8';
     ctx.fillRect(dx, dy - 25, 1, 23);
-    // Warm amber survey beacon atop derrick
-    ctx.fillStyle = (animTick & 31) < 16 ? '#ffd87a' : '#d68f3c';
+    // Warm amber / unlocked cyan survey beacon atop derrick
+    ctx.fillStyle = hoistActive
+      ? (animTick & 15) < 8
+        ? '#9cfcff'
+        : '#50d8e8'
+      : (animTick & 31) < 16
+        ? '#ffd87a'
+        : '#d68f3c';
     ctx.fillRect(dx - 1, dy - 31, 2, 2);
+  }
+
+  // v0.7 L3 Deep Exploration Stele in Twin-Cistern Karst Hall (292, 392)
+  const deepStele = worldToScreen(292, 392);
+  if (deepStele.visible) {
+    const sx = Math.round(deepStele.sx);
+    const sy = Math.round(deepStele.sy);
+    ctx.fillStyle = '#4c526e';
+    ctx.fillRect(sx - 4, sy - 14, 8, 14);
+    ctx.fillStyle = '#7b82a3';
+    ctx.fillRect(sx - 3, sy - 16, 6, 2);
+    ctx.fillStyle = (animTick & 15) < 8 ? '#8efcff' : '#ffd878';
+    ctx.fillRect(sx - 2, sy - 11, 4, 1);
+    ctx.fillRect(sx - 1, sy - 8, 3, 1);
+    ctx.fillRect(sx - 2, sy - 5, 4, 1);
+  }
+
+  // v0.7 Soren Geological Vault Map Stele inside Back Derrick Supply Vault (868, 210)
+  const derrickStele = worldToScreen(868, 210);
+  if (derrickStele.visible) {
+    const sx = Math.round(derrickStele.sx);
+    const sy = Math.round(derrickStele.sy);
+    drawRadialGlow(ctx, sx, sy - 9, 1, 14 + Math.sin(animTick * 0.1) * 2, 'rgba(210, 152, 255, 0.3)', 'rgba(130, 88, 220, 0)');
+    ctx.fillStyle = '#4b4466';
+    ctx.fillRect(sx - 5, sy - 15, 10, 15);
+    ctx.fillStyle = '#7e70a3';
+    ctx.fillRect(sx - 4, sy - 17, 8, 2);
+    // 4-planet backside Core Vault diagram dots
+    ctx.fillStyle = '#ff9854';
+    ctx.fillRect(sx - 3, sy - 12, 2, 2);
+    ctx.fillStyle = '#ffd86b';
+    ctx.fillRect(sx + 1, sy - 12, 2, 2);
+    ctx.fillStyle = '#6ef2ff';
+    ctx.fillRect(sx - 3, sy - 8, 2, 2);
+    ctx.fillStyle = '#c898ff';
+    ctx.fillRect(sx + 1, sy - 8, 2, 2);
+    ctx.fillStyle = '#ffe598';
+    ctx.fillRect(sx - 2, sy - 4, 5, 1);
+  }
+
+  // v0.7 Subtle animated core-resonance updraft ribbons in Back Antipodal Rising Shaft (x = 1071)
+  const shaftMid = worldToScreen(1071, 480);
+  if (shaftMid.sx >= -32 && shaftMid.sx <= ctx.canvas.width + 32) {
+    const sx = Math.round(shaftMid.sx);
+    const phase = (animTick * 1.4) % 44;
+    ctx.fillStyle = 'rgba(255, 214, 128, 0.28)';
+    for (let wy = 736; wy >= 224; wy -= 44) {
+      const p = worldToScreen(1071, wy - phase);
+      if (!p.visible) continue;
+      const py = Math.round(p.sy);
+      ctx.fillRect(sx - 6, py, 1, 7);
+      ctx.fillRect(sx + 5, py + 5, 1, 7);
+    }
   }
 
   // v0.6 Sunken Star Basin Core-Drilling Stele inside sealed ruin (1092, 206)
@@ -933,6 +1179,19 @@ function renderHomeworldProps(
     ctx.fillRect(cx - 2, cy - 6, 5, 1);
     ctx.fillRect(cx - 1, cy - 4, 3, 1);
   }
+
+  // v0.7 Permanent Upgrade Pedestal inside Back Core Seal Vault: thruster_booster (1154, 206)
+  const boostPed = worldToScreen(1154, 206);
+  if (boostPed.visible) {
+    drawUpgradePedestal(
+      ctx,
+      Math.round(boostPed.sx),
+      Math.round(boostPed.sy),
+      animTick,
+      (state.upgradeMask & UPGRADE_BIT_THRUSTER) !== 0,
+      'thruster_booster'
+    );
+  }
 }
 
 export const HOMEWORLD_DEF: PlanetDefinition = {
@@ -945,7 +1204,7 @@ export const HOMEWORLD_DEF: PlanetDefinition = {
   mantleStartY: 241,
   hasAtmosphere: true,
   surfaceAtmoMaxY: 164,
-  theme: DEFAULT_PLANET_THEME,
+  theme: HOMEWORLD_THEME,
   build: buildHomeworld,
   createMeta: createHomeworldMeta,
   updateDynamic: updateHomeworldDynamic,
