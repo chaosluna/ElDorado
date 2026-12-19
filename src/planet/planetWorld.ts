@@ -30,6 +30,7 @@ import {
   PlanetInstanceMeta,
   PlanetInteractable,
   PlanetRenderState,
+  ThermalCrystal,
 } from './planetTypes';
 
 export const VIEW_W = 320;
@@ -95,6 +96,9 @@ const PARKED_SHIP_CMDS = [
   '#6ef2ff', -4, -21, 5, 3,
 ];
 const OXYGEN_VENT_CMDS = ['#475976', -4, -3, 8, 3, '#36d6cc', -3, -6, 2, 4, 1, -5, 2, 3, '#9cfcff', -1, -8, 2, 5];
+const THERMAL_BASE_CMDS = ['#3d2e33', -3, -2, 6, 2, '#5c4549', -2, -2, 4, 1];
+const THERMAL_OUTER_RECTS = [-3, -5, 7, 3, -2, -7, 5, 5, -1, -9, 3, 2];
+const THERMAL_INNER_RECTS = [-1, -8, 3, 5, -2, -6, 5, 2, '#fff6cc', 0, -7, 1, 3, -1, -6, 3, 1];
 
 export class PlanetWorld {
   public readonly manager: PlanetManager;
@@ -203,6 +207,28 @@ export class PlanetWorld {
       const dy = py - vent.y;
       if (dx * dx + dy * dy <= vent.radius * vent.radius) {
         return vent;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Zero-GC pickup check for uncollected ThermalCrystals (astronaut torso (astroX, astroY - 7) within radius <= 14px).
+   */
+  public collectThermalCrystal(astroX: number, astroY: number, radius = 14): ThermalCrystal | null {
+    const crystals = this.meta.thermalCrystals;
+    if (!crystals || crystals.length === 0) return null;
+    const grid = this.grid;
+    const r2 = radius * radius;
+    const torsoY = astroY - 7;
+    for (let i = 0; i < crystals.length; i++) {
+      const c = crystals[i];
+      if (c.collected) continue;
+      const dx = grid.shortestDeltaX(astroX, c.x);
+      const dy = torsoY - (c.y - 4);
+      if (dx * dx + dy * dy <= r2) {
+        c.collected = true;
+        return c;
       }
     }
     return null;
@@ -543,6 +569,18 @@ export class PlanetWorld {
         tone: 'core-seal',
       };
     }
+    const crystals = this.meta.thermalCrystals;
+    if (crystals) {
+      for (let i = 0; i < crystals.length; i++) {
+        const c = crystals[i];
+        if (c.collected) continue;
+        const dx = this.grid.shortestDeltaX(wx, c.x);
+        const dy = wy - (c.y - 4);
+        if (dx * dx + dy * dy <= 100) {
+          return { text: '🔥 地热增压晶簇 · 触碰瞬满燃料 + 15s 增压', tone: 'sensor-light' };
+        }
+      }
+    }
     const sensor = this.findNearestSensor(wx, wy, 16);
     if (sensor) {
       const displayCount = Math.min(sensor.count, sensor.threshold);
@@ -667,6 +705,9 @@ export class PlanetWorld {
     }
     this.drawParkedShip(this.offCtx, meta.shipX, meta.shipY, shipUnlocked, w2off);
     this.drawOxygenVents(this.offCtx, meta.oxygenVents, w2off);
+    if (meta.thermalCrystals) {
+      this.drawThermalCrystals(this.offCtx, meta.thermalCrystals, w2off);
+    }
     renderMechanisms(this.offCtx, meta.sensors, meta.doors, w2off, this.animTick, grid.width);
 
     // 3. Planet-specific props (trees, steles, statues, lamps, temple glyphs)
@@ -879,6 +920,36 @@ export class PlanetWorld {
         ctx.fillStyle = phase < 10 ? '#b4ffff' : 'rgba(130, 248, 255, 0.55)';
         ctx.fillRect(bx, by, 1, 1);
       }
+    }
+  }
+
+  private drawThermalCrystals(
+    ctx: CanvasRenderingContext2D,
+    crystals: ThermalCrystal[],
+    w2s: (wx: number, wy: number) => { sx: number; sy: number; visible: boolean }
+  ): void {
+    for (let i = 0; i < crystals.length; i++) {
+      const c = crystals[i];
+      const p = w2s(c.x, c.y);
+      if (!p.visible) continue;
+      const cx = Math.round(p.sx);
+      const cy = Math.round(p.sy);
+      if (c.collected) {
+        drawRects(ctx, cx, cy, THERMAL_BASE_CMDS);
+        continue;
+      }
+      const blink = ((this.animTick + c.x) & 15) < 8;
+      ctx.fillStyle = '#5c3024';
+      ctx.fillRect(cx - 3, cy - 2, 6, 2);
+      ctx.fillStyle = blink ? '#ff7a38' : '#f26528';
+      drawRects(ctx, cx, cy, THERMAL_OUTER_RECTS);
+      ctx.fillStyle = blink ? '#ffd266' : '#ffaa44';
+      drawRects(ctx, cx, cy, THERMAL_INNER_RECTS);
+      const phase = (this.animTick * 0.26 + c.x * 0.37) % 11;
+      const ex = cx + Math.round(Math.sin(phase * 0.7 + c.x) * 1.8);
+      const ey = cy - 9 - (phase | 0);
+      ctx.fillStyle = phase < 6 ? '#ffe58c' : '#ff8c3a';
+      ctx.fillRect(ex, ey, 1, 1);
     }
   }
 

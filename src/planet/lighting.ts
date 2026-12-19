@@ -44,6 +44,7 @@ export interface DynamicLightContext {
   astroJetpacking: boolean;
   astroCoreOvercharge: boolean;
   astroOverchargeTimer: number;
+  astroGoldenResonance: boolean;
   beaconActive: boolean;
   beaconOnPlanet: boolean;
   beaconX: number;
@@ -897,6 +898,8 @@ export function createPlanetLightingSystem(initOffW: number, initOffH: number, i
       const ay = dyn.astroY - 8;
       pushWorldLight(ax, ay, baseR + flicker, 0.95, 'violet', 0.24, 0.92, true);
       pushWorldLight(ax, ay, baseR * 0.53 + flicker * 0.4, 0.88, 'gold', 0.18, 0.78, true);
+    } else if (dyn.astroGoldenResonance) {
+      pushWorldLight(dyn.astroX + dyn.astroFacing * 1.2, dyn.astroY - 8, 18, 0.72, 'gold', 0.14, 0.76);
     } else {
       pushWorldLight(dyn.astroX + dyn.astroFacing * 1.2, dyn.astroY - 8, 15, 0.68, 'white', 0.1, 0.68);
     }
@@ -950,6 +953,17 @@ export function createPlanetLightingSystem(initOffW: number, initOffH: number, i
     for (let i = 0; i < vents.length; i++) {
       const vent = vents[i];
       pushWorldLight(vent.x, vent.y - 5, 22 + Math.sin(animTick * 0.09 + vent.x * 0.13) * 1.2, 0.78, 'cyan', 0.18, 0.8, true);
+    }
+
+    // 8.5 Uncollected Thermal Boost Crystals (r=16 warm-gold glow, zero GC)
+    const crystals = meta.thermalCrystals;
+    if (crystals) {
+      for (let i = 0; i < crystals.length; i++) {
+        const c = crystals[i];
+        if (!c.collected) {
+          pushWorldLight(c.x, c.y - 5, 16 + Math.sin(animTick * 0.14 + c.x) * 1.2, 0.68, 'gold', 0.22, 0.84, true);
+        }
+      }
     }
 
     // 9. Key Ancient Interactables

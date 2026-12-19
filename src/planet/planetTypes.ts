@@ -93,6 +93,20 @@ export const mkVent = (
   canDoze = true
 ): OxygenVent => ({ id, x, y, radius, label, canDoze });
 
+export interface ThermalCrystal {
+  id: string;
+  x: number;
+  y: number;
+  collected: boolean;
+}
+
+export const mkThermalCrystal = (id: string, x: number, y: number): ThermalCrystal => ({
+  id,
+  x,
+  y,
+  collected: false,
+});
+
 export type SensorMediumKind = 'sand' | 'water' | 'steam' | 'light';
 
 export interface PixelSensorRegion {
@@ -260,6 +274,7 @@ export interface PlanetInstanceMeta {
   campfireX?: number;
   campfireY?: number;
   oxygenVents: OxygenVent[];
+  thermalCrystals?: ThermalCrystal[];
   interactables: PlanetInteractable[];
   sensors: PixelSensorRegion[];
   doors: GridDoor[];
