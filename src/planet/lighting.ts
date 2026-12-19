@@ -1143,8 +1143,25 @@ export class PlanetLightingSystem {
         case 'hw_derrick_stele':
         case 'hg_deep_stele':
         case 'hg_twin_stele':
-          this.pushWorldLight(item.x, item.y - 9, 18 + Math.sin(animTick * 0.1) * 1.5, 0.55, 'gold', 0.18, 0.8, true);
+        case 'comet_deep_stele':
+        case 'comet_canal_stele':
+        case 'comet_starchart_stele':
+        case 'hollow_deep_stele':
+        case 'hollow_launcher_stele':
+        case 'hollow_station_stele':
+        case 'hollow_station_archive': {
+          const steleTint: LightTintKind =
+            item.kind === 'comet_deep_stele' || item.kind === 'comet_canal_stele' || item.kind === 'comet_starchart_stele'
+              ? 'cyan'
+              : item.kind === 'hollow_deep_stele' ||
+                  item.kind === 'hollow_launcher_stele' ||
+                  item.kind === 'hollow_station_stele' ||
+                  item.kind === 'hollow_station_archive'
+                ? 'violet'
+                : 'gold';
+          this.pushWorldLight(item.x, item.y - 9, 18 + Math.sin(animTick * 0.1) * 1.5, 0.55, steleTint, 0.18, 0.8, true);
           break;
+        }
         case 'hw_core_stele':
         case 'hg_core_stele':
         case 'comet_core_stele':
@@ -1190,6 +1207,29 @@ export class PlanetLightingSystem {
     } else if (meta.planetId === 'hollow') {
       this.pushWorldLight(320, 230, 44 + Math.sin(animTick * 0.1) * 3, 0.84, 'violet', 0.28, 0.92, true);
       this.pushWorldLight(320, 192, 34, 0.62, 'violet', 0.18, 0.85, true);
+      const bsz = meta.backSingularityZone;
+      if (bsz) {
+        let bOpen = !bsz.requiresDoorId;
+        if (!bOpen) {
+          const doors = meta.doors;
+          for (let i = 0; i < doors.length; i++) {
+            if (doors[i].id === bsz.requiresDoorId && doors[i].open) {
+              bOpen = true;
+              break;
+            }
+          }
+        }
+        this.pushWorldLight(
+          (bsz.x0 + bsz.x1) * 0.5,
+          bsz.y + 2,
+          (bOpen ? 30 : 18) + Math.sin(animTick * 0.13) * 2.5,
+          bOpen ? 0.84 : 0.48,
+          'violet',
+          bOpen ? 0.26 : 0.16,
+          0.88,
+          true
+        );
+      }
     }
 
     // 11. Activated / charging Ancient Sensors, Energy Conduits & Light Gates

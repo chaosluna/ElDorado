@@ -227,7 +227,7 @@ export class ScoutBeacon {
     }
 
     if (meta.planetId === 'comet') {
-      if (iy >= 373) return out('地心微重带');
+      if (iy >= 589) return out('地心微重带');
       if (iy >= 233) return out('深冰暗窟在线');
       if (ix >= 640) return out('暗面星象台在线');
       if (meta.extras.fissureMelted) return out('北裂隙已融通');
@@ -236,7 +236,7 @@ export class ScoutBeacon {
     }
 
     if (meta.planetId === 'hollow') {
-      if (iy >= 373) return out('地心微重带');
+      if (iy >= 589) return out('地心微重带');
       if (iy >= 239) return out('深地幔暗环在线');
       if (ix >= 640) return out('外环残桥在线');
       const onBridgeZone = ix >= 190 && ix <= 450 && iy <= 145;
@@ -335,7 +335,7 @@ export class ScoutBeacon {
     }
 
     if (meta.planetId === 'comet') {
-      if (iy >= 373) return out('地心微重带');
+      if (iy >= 589) return out('地心微重带');
       if (iy >= 233) return out('深冰暗窟在线');
       if (ix >= 640) return out('暗面星象台在线');
       if (meta.extras.fissureMelted || elapsed >= 79.3) return out('北裂隙已融通');
@@ -344,7 +344,7 @@ export class ScoutBeacon {
     }
 
     if (meta.planetId === 'hollow') {
-      if (iy >= 373) return out('地心微重带');
+      if (iy >= 589) return out('地心微重带');
       if (iy >= 239) return out('深地幔暗环在线');
       if (ix >= 640) return out('外环残桥在线');
       const onBridgeZone = ix >= 190 && ix <= 450 && iy <= 145;

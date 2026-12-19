@@ -900,6 +900,9 @@ class ElDoradoGame {
           `✦ 已着陆冰彗星 0.35G（${cometLabel}）· 低重力无大气，飞船与晶簇可补氧`
         );
       } else if (destId === 'hollow') {
+        if (this.log.hollowBackLauncherUnlocked) {
+          this.planet.openDoorById('hollow_core_seal_door');
+        }
         this.hud.showToast(
           `✦ 已着陆碎空星 0.62G（${this.getHollowWindowLabel()}）· 轻重力无大气，喷沙可护桥隔热`
         );
@@ -1176,8 +1179,33 @@ class ElDoradoGame {
       this.astronaut.x >= sz.x0 &&
       this.astronaut.x <= sz.x1
     ) {
-      this.handleSingularityContact();
+      this.handleSingularityContact(sz.spaceOverclockSec ?? 0);
       return;
+    }
+
+    // Backside Singularity Launcher Well (unlocked permanently after breaking Hollow's CoreSealDoor -> 20s Space Overclock!)
+    const bsz = meta.backSingularityZone;
+    if (
+      bsz &&
+      this.astronaut.y >= bsz.y &&
+      this.astronaut.y <= (bsz.maxY ?? bsz.y + 18) &&
+      this.astronaut.x >= bsz.x0 &&
+      this.astronaut.x <= bsz.x1
+    ) {
+      let bOpen = !bsz.requiresDoorId;
+      if (!bOpen) {
+        const doors = meta.doors;
+        for (let i = 0; i < doors.length; i++) {
+          if (doors[i].id === bsz.requiresDoorId && doors[i].open) {
+            bOpen = true;
+            break;
+          }
+        }
+      }
+      if (bOpen) {
+        this.handleSingularityContact(bsz.spaceOverclockSec ?? 20);
+        return;
+      }
     }
 
     // Generic L4 CoreTransitZone antipodal core traversal (0.45s flash-free flip -> (x + W/2) % W, vy=-78, 1.4s escort, 1.8s cooldown)
@@ -1354,7 +1382,15 @@ class ElDoradoGame {
         if (this.planet.openDoorById(nearSealDoor.id)) {
           this.sound.playCoreSealBreak();
           this.cameraShakeTimer = 0.35;
-          this.hud.showToast('⚡ 星核过载电荷注入！星核共鸣锁已破封！');
+          if (nearSealDoor.id === 'hollow_core_seal_door') {
+            this.log.markHollowBackLauncherUnlocked();
+            this.sound.playUpgradeUnlock();
+            this.hud.showToast(
+              '⚡ 星核共鸣锁已破封！永久解锁「背面奇点弹射井」（直出太空 + 20s 超频推进 · 跨循环保留）'
+            );
+          } else {
+            this.hud.showToast('⚡ 星核过载电荷注入！星核共鸣锁已破封！');
+          }
         }
       } else if (this.coreSealHintCooldown <= 0) {
         this.coreSealHintCooldown = 5;
@@ -1926,7 +1962,7 @@ class ElDoradoGame {
     }
   }
 
-  private handleSingularityContact(): void {
+  private handleSingularityContact(spaceOverclockSec = 0): void {
     this.hud.clearOxygenWarningToast();
     this.resetInputAndTouches();
     this.sound.setSteamUpdraftActive(false);
@@ -1934,7 +1970,15 @@ class ElDoradoGame {
     this.planet.capturePrevCamera();
     this.planet.syncRenderCameraToCurrent();
     this.astronaut.syncPrev();
-    this.state.beginTransition('SPACE', '✦ 奇点白洞跃迁 — 正在抛射至外环残骸带...', undefined, true);
+    this.state.beginTransition(
+      'SPACE',
+      spaceOverclockSec > 0
+        ? `⚡ 背面奇点弹射 — 正在超频抛射至外环太空（+${Math.round(spaceOverclockSec)}s 超频）...`
+        : '✦ 奇点白洞跃迁 — 正在抛射至外环残骸带...',
+      undefined,
+      true,
+      spaceOverclockSec
+    );
   }
 
   private handleCoreTransitTrigger(zone: CoreTransitZone): void {
@@ -2826,12 +2870,16 @@ const SENSOR_TOASTS: Record<string, string> = {
   hw_hydro_sensor: '✦ 沉沙水感皿蓄水达标！深层隐藏密室光门已开启！',
   comet_hydro_sensor: '✦ 寒核水感皿蓄水达标！再激活汽压皿即可开启双联光门',
   comet_steam_sensor: '✦ 寒核汽压皿稳压达标！',
+  comet_abyss_hydro_sensor: '✦ 寒渊水感皿蓄水达标！深冰闸门已开启，直通极寒晶窟与星核！',
+  comet_canal_light_sensor: '✦ 星图磷光晶皿已点亮！暗面冰渠秘室光门已开启！',
   hg_hydro_sensor: '✦ 沙下水感皿蓄水达标！沙下秘室光门已开启！',
   hg_abyss_sand_sensor: '✦ 双楔压重皿蓄沙达标！深渊闸门已开启，直通高压深窟与星核！',
   hg_bridge_hydro_sensor: '✦ 深谷水感皿蓄水达标！风蚀东塔古桥光门已开启！',
   hw_sunwell_light: '✦ 日晷光敏晶皿充能满格！地下日晷密室光门已开启！',
   hw_derrick_sand_sensor: '✦ 钻井架沙秤配重达标！地下补给腔光门已开启！',
   hollow_steam_sensor: '✦ 暗腔汽压皿稳压达标！天文台西下方维护光门已开启！',
+  hollow_back_steam_a: '✦ 双联汽压皿·甲稳压达标！再引燃乙室蒸汽即可解锁蓄能秘室',
+  hollow_back_steam_b: '✦ 双联汽压皿·乙稳压达标！',
 };
 
 const STATIC_INTERACT_LABELS: Record<string, readonly [string, string]> = {
@@ -2857,6 +2905,13 @@ const STATIC_INTERACT_LABELS: Record<string, readonly [string, string]> = {
   hw_derrick_stele: ['阅读 旧钻井腔 · 索伦地质图碑', '阅读'],
   hg_deep_stele: ['阅读 双楔暗窟 · 莱拉勘探碑', '阅读'],
   hg_twin_stele: ['阅读 风蚀双塔 · 索伦勘测碑', '阅读'],
+  comet_deep_stele: ['阅读 寒渊三岔 · 莱拉勘探碑', '阅读'],
+  comet_canal_stele: ['阅读 暗面星渠 · 索伦勘测碑', '阅读'],
+  comet_starchart_stele: ['阅读 冰渠秘室 · 磷光星图碑', '阅读'],
+  hollow_deep_stele: ['阅读 环奇点深环 · 莱拉勘探碑', '阅读'],
+  hollow_launcher_stele: ['阅读 奇点弹射井 · 莱拉终极铭文', '阅读'],
+  hollow_station_stele: ['阅读 残桥蓄能站 · 索伦勘测碑', '阅读'],
+  hollow_station_archive: ['阅读 蓄能站秘室 · 莱拉双联汽室录', '阅读'],
   hollow_surface_stele: ['扫描 熔核悬桥观测碑', '扫描'],
   hollow_obs_stele: ['扫描 熔核天文台档案碑', '扫描'],
   hollow_freq_stele: ['扫描 碎空频率碑（●-61）', '收录频率'],
@@ -2896,6 +2951,13 @@ const STELE_DIALOGUES: Record<string, readonly [ClueId | null, string, string]> 
   hg_core_stele: ['hg_core_log', '钻探前哨 · 索伦钻心记', '索伦钻心记：沙漏星压得人喘不过气，可一头扎进地心，那股死沉竟散得干干净净。高崖挡得住地面上的腿，挡不住从星核钻过来的人。'],
   comet_core_stele: ['comet_core_log', '永夜暗面星象台 · 索伦暗面记', '索伦暗面记：彗星背光这面冷得连回声都冻住了，脚尖一点就能飘出老远。从冰壳肚子里钻透星核，抬头是全星系最清澈的一片星空。'],
   hollow_core_stele: ['hollow_core_log', '外环残桥废墟 · 莱拉残壁记', '莱拉残壁记：奇点吞下去的东西飞去了外环，可顺着岩壳边缘往最深处钻，竟还能绕到碎空星的另一面。这颗空心石头，比我们想的更耐折腾。'],
+  comet_deep_stele: [null, '寒渊三岔 · 莱拉勘探碑', '莱拉记：三条暗冰道藏着冻沙与熔岩陷阱，仅最底一条封着真融水。平射信标探清玻璃后方，只融真水路灌满水感皿即可开闸。'],
+  comet_canal_stele: [null, '暗面星渠 · 索伦勘测碑', '索伦记：窄口下是漆黑融水暗渠。投入信标随水漂至渠底照亮磷光星图，即可充能光敏晶皿并开启东侧斜道秘室。'],
+  comet_starchart_stele: [null, '冰渠秘室 · 磷光星图碑', '磷光星图铭：东侧 0.35G 浮阶可凌空滑翔绕回北裂隙着陆台；携星核过载电荷破开西侧共鸣锁，可取高频采样核心。'],
+  hollow_deep_stele: [null, '环奇点深环 · 莱拉勘探碑', '莱拉记：下方三座脆蚀悬桥正遭岩浆滴蚀。先抛信标探路，再吸沙铺桥隔热或融开左上冰囊凝黑石；东壁微弱升流可托底。'],
+  hollow_launcher_stele: [null, '外环残桥 · 莱拉终极钻心铭文', '莱拉终极铭文：这口奇点弹射井已永久解封——今后每轮纵身跃入，白洞都将带 20 秒超频推进把黄金乡号直抛外环太空。'],
+  hollow_station_stele: [null, '残桥蓄能站 · 索伦勘测碑', '索伦记：地下暗室仅留 6×8px 窄缝。下井射入信标隔玻璃看清甲乙冰栓与熔岩池，隔缝依次融冰起汽即可开启西侧秘室。'],
+  hollow_station_archive: [null, '蓄能站秘室 · 莱拉双联汽室录', '莱拉录：残桥双联汽闸原为外环奇点稳压。东侧碎桥浮阶可借 0.62G 跃行无缝绕回西着陆区。'],
 };
 
 new ElDoradoGame();
