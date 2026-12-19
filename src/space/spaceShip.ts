@@ -13,6 +13,9 @@ const MAX_SPARKS = 40;
 const PREDICT_STEPS = 12;
 const PREDICT_STEP_DT = 0.25;
 const PREDICT_INTERVAL_SEC = 0.05; // 20Hz trajectory recompute when cruising
+const BASE_THRUST_ACCEL = 168;
+const MAX_CRUISE_SPEED = 240;
+const CRUISE_TAPER_START = 185;
 export const SOI_INNER_MULT = 1.45;
 export const SOI_OUTER_MULT = 2.6;
 export const SOI_SPEED_FULL = 22;
@@ -148,9 +151,9 @@ export class SpaceShip {
     this.y = planet.y + outY * (planet.radius + 18);
     this.prevX = this.x;
     this.prevY = this.y;
-    // Inherit planet orbital velocity + gentle launch boost away from surface
-    this.vx = planet.vx + outX * 26;
-    this.vy = planet.vy + outY * 26;
+    // Inherit planet orbital velocity + crisp launch boost away from surface
+    this.vx = planet.vx + outX * 34;
+    this.vy = planet.vy + outY * 34;
     this.angle = Math.atan2(outY, outX);
     this.prevAngle = this.angle;
     this.fuel = 100;
@@ -223,7 +226,8 @@ export class SpaceShip {
     this.prevX = this.x;
     this.prevY = this.y;
     this.prevAngle = this.angle;
-    const thrustMag = Math.min(1, Math.sqrt(input.thrustX * input.thrustX + input.thrustY * input.thrustY));
+    const rawThrustMag = Math.sqrt(input.thrustX * input.thrustX + input.thrustY * input.thrustY);
+    const thrustMag = Math.min(1, rawThrustMag);
     this.isThrusting = false;
     this.isMatchingVelocity = false;
 
@@ -233,19 +237,33 @@ export class SpaceShip {
       return '飞船维生氧气耗尽 — 记忆回溯至篝火';
     }
 
-    // 1. Directional inertial thrusters
+    // 1. Directional inertial thrusters (snappy startup & counter-thrust response, soft cruise ceiling, zero coasting drag)
     if (thrustMag > 0.12 && this.fuel > 0) {
       this.isThrusting = true;
       this.autoMatchActive = false;
-      const targetAngle = Math.atan2(input.thrustY, input.thrustX);
+      const invMag = 1 / rawThrustMag;
+      const tx = input.thrustX * invMag;
+      const ty = input.thrustY * invMag;
+      const targetAngle = Math.atan2(ty, tx);
       let diff = targetAngle - this.angle;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.angle += diff * Math.min(1, dt * 11);
+      this.angle += diff * (1 - Math.exp(-20 * dt));
 
-      const accel = 96;
-      this.vx += (input.thrustX / thrustMag) * thrustMag * accel * dt;
-      this.vy += (input.thrustY / thrustMag) * thrustMag * accel * dt;
+      const refBody = lockedPlanet ?? this.nearestPlanet;
+      const relVx = this.vx - (refBody ? refBody.vx : 0);
+      const relVy = this.vy - (refBody ? refBody.vy : 0);
+      const alongRel = relVx * tx + relVy * ty;
+      const responseMult =
+        alongRel < 0 ? 1.38 : alongRel < 44 ? 1 + (1 - alongRel / 44) * 0.28 : 1;
+      const speedAlong = this.vx * tx + this.vy * ty;
+      const cruiseScale =
+        speedAlong > CRUISE_TAPER_START
+          ? Math.max(0, 1 - (speedAlong - CRUISE_TAPER_START) / (MAX_CRUISE_SPEED - CRUISE_TAPER_START))
+          : 1;
+      const accel = BASE_THRUST_ACCEL * responseMult * cruiseScale;
+      this.vx += tx * thrustMag * accel * dt;
+      this.vy += ty * thrustMag * accel * dt;
       this.fuel = Math.max(0, this.fuel - 3.2 * dt);
 
       // Thruster exhaust (pooled -> zero GC!)
@@ -278,7 +296,7 @@ export class SpaceShip {
       const dMag = Math.sqrt(dvx * dvx + dvy * dvy);
       if (dMag > 0.6) {
         this.isMatchingVelocity = true;
-        const decel = Math.min(dMag, 165 * dt);
+        const decel = Math.min(dMag, (310 + dMag * 2.2) * dt);
         this.vx += (dvx / dMag) * decel;
         this.vy += (dvy / dMag) * decel;
 
@@ -480,15 +498,14 @@ export class SpaceShip {
     // 2. 3.0s future intercept prediction (12 steps x 0.25s, pre-allocated buffers + throttled cache, zero setLineDash!)
     if (lockedPlanet && solar) {
       const activeManeuver = this.isThrusting || this.isMatchingVelocity;
-      const minInterval = activeManeuver ? 0.033 : PREDICT_INTERVAL_SEC;
+      const minInterval = activeManeuver ? 0.016 : PREDICT_INTERVAL_SEC;
       const elapsedSincePred = Math.abs(orbitT - this.predOrbitT);
       const needRecompute =
         !this.predValid ||
         this.predTargetId !== lockedPlanet.id ||
         elapsedSincePred >= minInterval ||
-        (!activeManeuver &&
-          (Math.abs(this.vx - this.predShipVx) > 2.0 ||
-            Math.abs(this.vy - this.predShipVy) > 2.0));
+        Math.abs(this.vx - this.predShipVx) > 2.0 ||
+        Math.abs(this.vy - this.predShipVy) > 2.0;
 
       if (needRecompute) {
         this.predValid = true;

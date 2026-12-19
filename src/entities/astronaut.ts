@@ -178,12 +178,24 @@ export class Astronaut {
       this.facing = Math.cos(input.aimAngle) >= 0 ? 1 : -1;
     }
 
-    // Horizontal acceleration & crisp control
+    // Horizontal acceleration & crisp control (2-3 frame ground takeoff, decisive turnaround & stop)
     const maxWalkSpeed = deepWater ? 38 : shallowWater ? 46 : 52;
-    const accel = this.grounded ? 420 : 250;
+    const jetHorizontalBoost = !this.grounded && input.jetpackHeld && this.fuel > 0.5;
     const targetVx = input.moveX * maxWalkSpeed;
 
     if (Math.abs(input.moveX) > 0.08) {
+      const reversing = this.vx * targetVx < -1;
+      const accel = this.grounded
+        ? reversing
+          ? 1680
+          : 1180
+        : jetHorizontalBoost
+          ? reversing
+            ? 860
+            : 620
+          : reversing
+            ? 680
+            : 460;
       if (this.vx < targetVx) {
         this.vx = Math.min(targetVx, this.vx + accel * dt);
       } else {
@@ -193,7 +205,7 @@ export class Astronaut {
         this.walkAnim += dt * 11 * Math.abs(input.moveX);
       }
     } else {
-      const friction = this.grounded ? 460 : 95;
+      const friction = this.grounded ? 1150 : 175;
       if (Math.abs(this.vx) <= friction * dt) {
         this.vx = 0;
       } else {
@@ -228,28 +240,33 @@ export class Astronaut {
     this.inSteamUpdraft = this.steamDensity >= 8;
 
     // Jetpack safety envelope across 0.35G..1.38G:
-    // - jetAccel = max(320, gravity + 64) guarantees +64 net lift on 1.38G (climbs 16px temple stairs reliably)
-    // - 1.00G climbs ~42px (<48px niche); 1.38G climbs ~28px (<46px cliff); 0.62G ~48-54px; 0.35G ~58-66px (<100px chimney)
+    // - Snappy fall-braking when vy > 0 (gravity + 540 + 3.5*vy) & instant upward thrust (gravity + 260)
+    // - Fuel drain calibrated so full-tank climb stays strictly within v0.6 anti-cheese envelope:
+    //   1.38G ~25px pure / ~33px jump+jet (>16px stairs, <46px cliff); 1.00G ~38px / ~46px (<48px niche);
+    //   0.62G ~43px / ~50px; 0.35G ~52px / ~57px (<<100px steam chimney)
     const wantsJet =
-      input.jetpackHeld && (!this.grounded || input.moveX === 0 || this.vy < -10 || this.fuel > 6);
+      input.jetpackHeld && (!this.grounded || input.moveX === 0 || this.vy < -10 || this.fuel > 3);
     this.jetpacking = false;
 
     if (wantsJet && this.fuel > 0.5) {
       const jetMaxUpVy =
         gScale >= 1
-          ? Math.max(38, 50 - (gScale - 1) * 26.3)
-          : 50 + Math.min(6, (1 - gScale) * 9.2);
+          ? Math.max(38, 49 - (gScale - 1) * 24)
+          : 49 + Math.min(6, (1 - gScale) * 9.2);
       const jetFuelDrain =
         gScale >= 1
-          ? 122 + (gScale - 1) * 26
-          : 122 + Math.min(18, (1 - gScale) * 26);
+          ? 135 + (gScale - 1) * 28
+          : 135 + Math.min(20, (1 - gScale) * 28);
 
       if (this.grounded) {
-        this.vy = -Math.min(44, jetMaxUpVy - 4);
+        this.vy = -Math.min(44, jetMaxUpVy - 3);
         this.grounded = false;
       }
       this.jetpacking = true;
-      const jetAccel = deepWater ? Math.max(275, gravity + 55) : Math.max(320, gravity + 64);
+      const jetAccel =
+        this.vy > 0
+          ? gravity + (deepWater ? 320 : 540 + this.vy * 3.5)
+          : gravity + (deepWater ? 185 : 260);
       if (this.vy > -jetMaxUpVy) {
         this.vy = Math.max(-jetMaxUpVy, this.vy - jetAccel * dt);
       }
@@ -268,9 +285,6 @@ export class Astronaut {
           color: Math.random() < 0.45 ? '#fff3a8' : '#ff8c3a',
         });
       }
-    } else if (this.grounded || env.nearFuelSource || env.nearOxygenVent) {
-      const recharge = env.nearFuelSource ? 68 : env.nearOxygenVent ? 56 : 32;
-      this.fuel = Math.min(100, this.fuel + recharge * dt);
     }
 
     // Apply gravity (terminal fall speed scales smoothly with effective gravity)
@@ -357,6 +371,12 @@ export class Astronaut {
 
     // Move vertically with pixel micro-stepping (and subtle ceiling-lip corner slide)
     this.moveVertical(this.vy * dt, grid, input.moveX);
+
+    // Zero-delay fuel recharge starting on the exact touchdown frame
+    if (!this.jetpacking && (this.grounded || env.nearFuelSource || env.nearOxygenVent)) {
+      const recharge = env.nearFuelSource ? 96 : env.nearOxygenVent ? 78 : 56;
+      this.fuel = Math.min(100, this.fuel + recharge * dt);
+    }
 
     // Oxygen management across atmospheric & airless planets
     if (submerged && !env.nearOxygenVent) {
