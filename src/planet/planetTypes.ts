@@ -29,6 +29,13 @@ export type InteractableKind =
   | 'hw_derrick_stele'
   | 'hg_deep_stele'
   | 'hg_twin_stele'
+  | 'comet_deep_stele'
+  | 'comet_canal_stele'
+  | 'comet_starchart_stele'
+  | 'hollow_deep_stele'
+  | 'hollow_launcher_stele'
+  | 'hollow_station_stele'
+  | 'hollow_station_archive'
   | 'hollow_surface_stele'
   | 'hollow_obs_stele'
   | 'hollow_freq_stele'
@@ -184,6 +191,10 @@ export interface SingularityZone {
   y: number;
   /** Optional lower vertical bound so deep-mantle L3/L4 tunnels underneath never misfire white-hole warp */
   maxY?: number;
+  /** Optional space overclock duration (seconds) granted on white-hole launch */
+  spaceOverclockSec?: number;
+  /** Optional door ID that must be open before this launcher activates */
+  requiresDoorId?: string;
 }
 
 export interface CoreTransitZone {
@@ -209,6 +220,7 @@ export interface PlanetInstanceMeta {
   doors: GridDoor[];
   antigravityZones?: AntigravityZone[];
   singularityZone?: SingularityZone;
+  backSingularityZone?: SingularityZone;
   coreTransitZone?: CoreTransitZone;
   /** Planet-specific auxiliary data (trees, lanterns, fissure coords, etc.) */
   extras: Record<string, unknown>;

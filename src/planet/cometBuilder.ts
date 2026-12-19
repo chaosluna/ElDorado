@@ -1,8 +1,17 @@
-import { LOOP_DURATION_SECONDS } from '../core/types';
+import { LOOP_DURATION_SECONDS, UPGRADE_BIT_NOZZLE } from '../core/types';
 import { CellularGrid, PlanetRenderTheme } from './cellularGrid';
 import { Material } from './materials';
-import { drawHollowStele, drawRadialGlow, fillGridRect as fillRect, lerpZone, syncAllDoorsToGrid } from './mechanisms';
 import {
+  drawHollowStele,
+  drawRadialGlow,
+  drawUpgradePedestal,
+  evaluateMechanisms,
+  fillGridRect as fillRect,
+  lerpZone,
+  syncAllDoorsToGrid,
+} from './mechanisms';
+import {
+  mkCoreSealDoor,
   mkDoor,
   mkInteract,
   mkVent,
@@ -14,7 +23,7 @@ import {
 } from './planetTypes';
 
 export const COMET_W = 1280;
-export const COMET_H = 448;
+export const COMET_H = 704;
 
 export const COMET_THEME: PlanetRenderTheme = {
   skyTopRGB: [6, 12, 28],
@@ -26,6 +35,16 @@ export const COMET_THEME: PlanetRenderTheme = {
   horizonY: 98,
   starsMaxY: 94,
   starTintRGB: [-10, 15, 32],
+  deepStrata: {
+    l3Y: 233,
+    l4Y: 385,
+    l5Y: 589,
+    l3RGB: [12, 22, 38],
+    l4RGB: [10, 28, 48],
+    l4VeinRGB: [8, 34, 46],
+    l5RGB: [16, 48, 76],
+    coreRGB: [52, 148, 198],
+  },
 };
 
 function computeCometSurfaceY(w: number): Int16Array {
@@ -38,10 +57,8 @@ function computeCometSurfaceY(w: number): Int16Array {
       y = lerpZone(x, 46, 296, 14, y, 96); // Landing pad, observatory & North Fissure plateau
     } else if (x >= 488 && x <= 540) {
       y = lerpZone(x, 488, 540, 10, y, 96); // East sanctuary return terrace
-    } else if (x >= 816 && x <= 994) {
-      y = lerpZone(x, 816, 994, 16, y, 96); // Back continent: Eternal-Night Dark-Side Star Observatory
-    } else if (x >= 1010 && x <= 1220) {
-      y = lerpZone(x, 1010, 1220, 14, y, 96); // Back continent: 0.35G floating-ice glide return plain
+    } else if (x >= 816 && x <= 1228) {
+      y = lerpZone(x, 816, 1228, 16, y, 96); // Back continent: Observatory, Core Seal Vault, Drift Canal & glide plain
     }
     sy[x] = Math.round(y);
   }
@@ -54,8 +71,11 @@ function createCometMeta(): PlanetInstanceMeta {
     mkVent('vent_comet_mid', 230, 166, 26, '古代补氧晶簇 · 中层冰道'),
     mkVent('vent_comet_sanctuary', 394, 104, 26, '古代补氧晶簇 · 寒核圣殿'),
     mkVent('vent_comet_secret', 90, 204, 24, '古代补氧晶簇 · 水汽密室'),
-    mkVent('vent_comet_mantle', 228, 304, 24, '古代补氧晶簇 · 极寒深冰渊'),
+    mkVent('vent_comet_mantle', 188, 304, 24, '深地补氧晶簇 · 寒渊三岔口'),
+    mkVent('vent_comet_l4_abyss', 258, 582, 24, '深地补氧晶簇 · 极寒晶窟'),
+    mkVent('vent_comet_back_shaft', 840, 420, 24, '深地补氧晶簇 · 冰升井中段'),
     mkVent('vent_comet_back', 896, 96, 24, '古代补氧晶簇 · 暗面星象台'),
+    mkVent('vent_comet_canal', 1180, 140, 24, '古代补氧晶簇 · 冰渠秘室'),
   ];
 
   const sensors: PixelSensorRegion[] = [
@@ -107,11 +127,64 @@ function createCometMeta(): PlanetInstanceMeta {
       lastStepBucket: 0,
       holdTimer: 0,
     },
+    {
+      id: 'comet_abyss_hydro_sensor',
+      x: 210,
+      y: 434,
+      w: 39,
+      h: 8,
+      targetMaterials: [Material.WATER],
+      threshold: 140,
+      releaseThreshold: 95,
+      latch: true,
+      label: '寒渊水感皿',
+      conduitPoints: [
+        { x: 249, y: 436 },
+        { x: 268, y: 436 },
+        { x: 268, y: 426 },
+      ],
+      gaugeX: 254,
+      gaugeY: 436,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
+    {
+      id: 'comet_canal_light_sensor',
+      x: 1116,
+      y: 114,
+      w: 23,
+      h: 13,
+      targetMaterials: [],
+      sensorKind: 'light',
+      threshold: 100,
+      releaseThreshold: 60,
+      chargeSeconds: 0.45,
+      dischargeSeconds: 0.7,
+      latch: true,
+      label: '星图磷光晶皿',
+      conduitPoints: [
+        { x: 1139, y: 120 },
+        { x: 1152, y: 120 },
+        { x: 1194, y: 120 },
+        { x: 1194, y: 116 },
+      ],
+      gaugeX: 1142,
+      gaugeY: 126,
+      count: 0,
+      ratio: 0,
+      active: false,
+      lastStepBucket: 0,
+    },
   ];
 
   const doors = [
     mkDoor('comet_sanctuary_exit', 482, 80, 4, 24, [], 'AND', true),
     mkDoor('comet_hydro_steam_gate', 100, 176, 4, 28, ['comet_hydro_sensor', 'comet_steam_sensor']),
+    mkDoor('comet_abyss_gate', 266, 414, 4, 24, ['comet_abyss_hydro_sensor']),
+    mkCoreSealDoor('comet_core_seal_door', 948, 72, 4, 24),
+    mkDoor('comet_canal_gate', 1192, 116, 4, 24, ['comet_canal_light_sensor']),
   ];
 
   const interactables = [
@@ -120,7 +193,11 @@ function createCometMeta(): PlanetInstanceMeta {
     mkInteract('comet_freq_stele', 418, 104, 24, '霜轨频率碑（✦-82）'),
     mkInteract('echo_core_console', 452, 104, 26, '恒星回响调谐核心'),
     mkInteract('comet_hollow_archive', 72, 204, 24, '寒核密室 · 碎空潮汐档案碑'),
+    mkInteract('comet_deep_stele', 206, 304, 22, '寒渊三岔 · 莱拉勘探碑'),
     mkInteract('comet_core_stele', 936, 96, 24, '永夜暗面星象台 · 索伦暗面碑'),
+    mkInteract('upgrade_resonant_nozzle', 976, 96, 24, '高频采样核心（永久强化）'),
+    mkInteract('comet_canal_stele', 1026, 96, 22, '暗面星渠 · 索伦勘测碑'),
+    mkInteract('comet_starchart_stele', 1166, 140, 22, '冰渠秘室 · 磷光星图碑'),
   ];
 
   return {
@@ -135,9 +212,15 @@ function createCometMeta(): PlanetInstanceMeta {
     interactables,
     sensors,
     doors,
+    antigravityZones: [
+      { x: 856, y: 540, w: 27, h: 150, accelY: -220, maxUpVy: -62 },
+      { x: 856, y: 390, w: 27, h: 142, accelY: -235, maxUpVy: -58 },
+      { x: 856, y: 240, w: 27, h: 142, accelY: -245, maxUpVy: -56 },
+      { x: 856, y: 92, w: 27, h: 140, accelY: -255, maxUpVy: -54 },
+    ],
     coreTransitZone: {
-      bandTopY: 373,
-      triggerY: 434,
+      bandTopY: 589,
+      triggerY: 690,
       antipodeShiftX: COMET_W * 0.5,
       glowRGB: [110, 224, 255],
     },
@@ -150,10 +233,10 @@ function createCometMeta(): PlanetInstanceMeta {
 }
 
 /**
- * Builds Ice Comet ("冰彗星 · 寒核裂隙", 1280 x 448, 0.35G) at t = 0s (aphelion, frozen sealed).
- * Front hemisphere [0, 560) x [0, 232] is 100% zero-displacement; L3 deep ice abyss (y=233..372)
- * connects through L4 ice-blue core band (y=373..434) to back continent "永夜暗面星象台".
- * Strictly obeys geometry redlines: horizontal headroom >= 20px, vertical shafts >= 18px, sloped/antipode >= 24px.
+ * Builds Ice Comet ("冰彗星 · 寒核裂隙", 1280 x 704, 0.35G) at t = 0s (aphelion, frozen sealed).
+ * Front hemisphere [0, 560) x [0, 232] is 100% zero-displacement; five-layer abyss (L3 233..384, L4 385..588, L5 589..704)
+ * connects through the 3-branch dark ice conduit puzzle and L5 ice-blue core to back continent "永夜暗面星象台",
+ * resonant_nozzle Core Seal Vault, and drifting-beacon meltwater canal.
  */
 export function buildComet(grid: CellularGrid): PlanetInstanceMeta {
   const fr = (x: number, y: number, rw: number, rh: number, m: Material) => fillRect(grid, x, y, rw, rh, m);
@@ -356,53 +439,160 @@ export function buildComet(grid: CellularGrid): PlanetInstanceMeta {
   // Inner Secret Vault (x = 56..99, y = 176..203 -> 44px wide x 28px tall, floor y = 204)
   fr(56, 176, 44, 28, Material.EMPTY);
 
-  // 12. v0.6 Front Deep Ice Well & L3 Extreme-Cold Ice Abyss (95% dark, y = 233..372) + L4 Ice-Blue Core (y = 373..447)
+  // 12. v0.7 Front Deep Ice Abyss (L3 233..384, L4 385..588, L5 589..704)
   // Meltable THIN_ICE hatch flush in Core West Safe Ledge floor (x = 216..240, y = 204..208 -> 25px wide; 18px stone barrier from Lava Sea x=259!)
   fr(216, 204, 25, 5, Material.THIN_ICE);
   // Protective indestructible lining flanking the upper ice well throat (insulates from Lava Sea)
   fr(212, 209, 4, 28, Material.RUIN_STONE);
   fr(241, 209, 4, 28, Material.RUIN_STONE);
-  // Open upper deep-ice shaft (x = 216..240, y = 209..279 -> 25px wide >= 18px!)
-  fr(216, 209, 25, 71, Material.EMPTY);
+  // Open upper deep-ice shaft (x = 216..240, y = 209..271 -> 25px wide >= 18px!)
+  fr(216, 209, 25, 63, Material.EMPTY);
   fr(216, 236, 5, 2, Material.RUIN_STONE); // Climb ledge 1 (20px clear shaft)
-  fr(236, 260, 5, 2, Material.RUIN_STONE); // Climb ledge 2 (20px clear shaft)
+  fr(236, 256, 5, 2, Material.RUIN_STONE); // Climb ledge 2 (20px clear shaft)
 
-  // Mid L3 Deep Ice Abyss cavern (x = 196..266, y = 280..332; 95% pitch-dark)
-  fr(196, 280, 71, 53, Material.EMPTY);
-  // Safe platform holding `vent_comet_mantle` (228, 304) with 24px headroom above & below, 25px open drop east!
-  fr(214, 304, 28, 4, Material.RUIN_STONE);
-  // Shallow recessed frost-melt catch pan on west floor so melted hatch water stays <= 2px deep
-  fr(198, 333, 16, 3, Material.EMPTY);
+  // 12.1 v0.7 Puzzle #1: "寒渊三岔暗冰道" (x = 166..298, y = 272..441)
+  // Three stacked pitch-dark horizontal conduits off the east descent shaft (x=270..298):
+  // Branch 1 = Decoy Frozen SAND trap; Branch 2 = Sealed LAVA hazard alcove; Branch 3 = True Meltwater Conduit feeding `comet_abyss_hydro_sensor`!
+  fr(164, 268, 138, 178, Material.RUIN_STONE); // Protective chamber shell
+  fr(216, 264, 25, 10, Material.EMPTY); // Re-open upper shaft throat
+  // L3 Entry Hall (x = 170..298, y = 272..303 -> 32px headroom, floor y = 304 holds `vent_comet_mantle` & `comet_deep_stele`)
+  fr(170, 272, 129, 32, Material.EMPTY);
+  // Shallow catch pan on west edge so hatch meltwater never puddles deep
+  fr(170, 304, 10, 3, Material.EMPTY);
+  // East vertical descent shaft serving all 3 branches + L4 Abyssal Gate Hall (x = 270..298, y = 304..437 -> 29px wide >= 24px!)
+  fr(270, 304, 29, 134, Material.EMPTY);
+  fr(293, 332, 6, 2, Material.RUIN_STONE);
+  fr(293, 364, 6, 2, Material.RUIN_STONE);
+  fr(293, 396, 6, 2, Material.RUIN_STONE);
+  fr(293, 422, 6, 2, Material.RUIN_STONE);
 
-  // Lower L3 descent shaft + L4 Ice-Blue Microgravity Core Cavity (x = 216..242, y = 332..447 -> 27px wide >= 24px!)
-  // Maps cleanly via +640 antipode shift directly into back rising ice well x = 856..882 (zero solid-rock overlap!)
-  fr(216, 332, 27, 116, Material.EMPTY);
-  fr(216, 356, 4, 2, Material.RUIN_STONE);
-  fr(239, 380, 4, 2, Material.RUIN_STONE);
+  // Branch 1 (Top, y = 310..335, 26px headroom): Decoy Frozen SAND Trap
+  fr(208, 310, 62, 26, Material.EMPTY);
+  fr(170, 312, 35, 24, Material.SAND);
+  fr(205, 312, 3, 12, Material.GLASS); // Beacon-lit glass viewport revealing golden sand
+  fr(205, 324, 3, 12, Material.THIN_ICE); // Decoy meltable plug
 
-  // 13. v0.6 Back Continent "永夜暗面星象台" (x = 640..1279) & Antipodal Rising Ice Well (x = 856..882)
-  // L4 open antipodal receiver (x = 856..882, y = 360..447 -> 27px wide, 100% open air, exact antipode of 216..242!)
-  fr(856, 360, 27, 88, Material.EMPTY);
-  // Widened L3/L2 climbable rising ice well (x = 852..886, y = 96..360) with alternating 5px ledges every 28px -> 25px clear center!
-  fr(852, 96, 35, 265, Material.EMPTY);
-  for (let ly = 352, side = 0; ly >= 120; ly -= 28, side ^= 1) {
-    fr(side === 0 ? 852 : 882, ly, 5, 2, Material.RUIN_STONE);
+  // Branch 2 (Middle, y = 342..367, 26px headroom): Sealed LAVA Hazard Decoy (8px air gap keeps LAVA clear of THIN_ICE at t=0!)
+  fr(208, 342, 62, 26, Material.EMPTY);
+  fr(208, 342, 3, 26, Material.THIN_ICE); // Frost curtain hiding inner lava pit
+  fr(200, 342, 8, 26, Material.EMPTY);
+  fr(170, 342, 30, 12, Material.EMPTY);
+  fr(170, 354, 28, 14, Material.LAVA);
+  fr(198, 354, 2, 14, Material.RUIN_STONE); // 2px curb retaining lava safely inside decoy alcove
+
+  // Branch 3 (Bottom, y = 374..401, 28px headroom): True Glacial Meltwater Reservoir (~910 WATER cells!)
+  fr(208, 374, 62, 28, Material.EMPTY);
+  fr(170, 376, 35, 26, Material.WATER);
+  fr(205, 376, 3, 14, Material.GLASS); // Beacon-lit glass viewport revealing cyan meltwater
+  fr(205, 390, 3, 12, Material.THIN_ICE); // Correct meltable plug -> floods grated drain into `comet_abyss_hydro_sensor`!
+  // Five 3px-wide grated drain chutes (x = 213..239, y = 402..409): 7px astronaut walks over cleanly while water pours straight down!
+  for (let gx = 213; gx <= 237; gx += 6) {
+    fr(gx, 402, 3, 8, Material.EMPTY);
   }
+
+  // L4 Abyssal Gate Hall (x = 180..298, y = 410..437 -> 28px headroom, floor y = 438)
+  fr(180, 410, 119, 28, Material.EMPTY);
+  fr(266, 410, 4, 4, Material.RUIN_STONE); // Gate lintel above `comet_abyss_gate` (266..269, y = 414..437)
+  // Recessed Hydro Sensor Basin (`comet_abyss_hydro_sensor`: x = 210..248, y = 434..441) with smooth <=3px walk lips
+  fr(210, 434, 39, 8, Material.EMPTY);
+  fr(210, 439, 3, 3, Material.RUIN_STONE);
+  fr(246, 439, 3, 3, Material.RUIN_STONE);
+
+  // 12.2 L4 West Descent Shaft & High-Pressure Glacial Phase Gallery (y = 438..588)
+  fr(180, 438, 27, 102, Material.EMPTY); // 27px wide >= 24px
+  fr(180, 460, 5, 2, Material.RUIN_STONE);
+  fr(202, 482, 5, 2, Material.RUIN_STONE);
+  // Mid L4 Phase Gallery (x = 180..268, y = 486..517 -> 32px headroom) with meltable frost veil & glass-sealed magma vein
+  fr(180, 486, 89, 32, Material.EMPTY);
+  fr(222, 486, 3, 32, Material.THIN_ICE);
+  fr(252, 492, 12, 22, Material.LAVA);
+  fr(250, 490, 2, 26, Material.GLASS);
+  // Lower L4 Deep O2 Sanctuary (x = 180..274, y = 540..581; floor y = 582 holds `vent_comet_l4_abyss` at 258, 582)
+  fr(180, 540, 95, 42, Material.EMPTY);
+  fr(180, 582, 36, 6, Material.RUIN_STONE);
+  fr(243, 582, 32, 6, Material.RUIN_STONE);
+
+  // 12.3 L5 High-Pressure Ice-Blue Core Antechamber & Cavity (x = 216..242, y = 582..703 -> 27px wide >= 24px!)
+  // Maps cleanly via +640 antipode shift directly into back rising ice well x = 856..882!
+  fr(216, 582, 27, 122, Material.EMPTY);
+  fr(198, 622, 63, 38, Material.EMPTY); // L5 Core Antechamber
+  fr(198, 642, 12, 2, Material.RUIN_STONE);
+  fr(249, 642, 12, 2, Material.RUIN_STONE);
+  // Flanking glass-encased deep geothermal veins framing core entry
+  fr(192, 626, 4, 30, Material.LAVA);
+  fr(196, 626, 2, 30, Material.GLASS);
+  fr(263, 626, 4, 30, Material.LAVA);
+  fr(261, 626, 2, 30, Material.GLASS);
+
+  // 13. v0.7 Back Continent "永夜暗面星象台" (x = 640..1279) — Antipodal Rising Well, resonant_nozzle Vault & Drift Canal
+  // 13.1 L5–L2 Antipodal Rising Ice Well (x = 856..882 exact antipode of 216..242; 29px clear center!)
+  fr(856, 620, 27, 84, Material.EMPTY);
+  fr(850, 96, 39, 525, Material.EMPTY);
+  for (let ly = 608, side = 0; ly >= 124; ly -= 34, side ^= 1) {
+    fr(side === 0 ? 850 : 884, ly, 5, 2, Material.RUIN_STONE);
+  }
+  // 3 Geological Milestone Chambers along 600px ascent (eliminates vertical monotony + mid-shaft O2)
+  fr(840, 540, 59, 36, Material.EMPTY);
+  fr(840, 562, 8, 2, Material.RUIN_STONE);
+  fr(891, 562, 8, 2, Material.RUIN_STONE);
+  fr(830, 398, 69, 36, Material.EMPTY); // L4 Mid-Shaft O2 Chamber
+  fr(830, 420, 20, 4, Material.RUIN_STONE); // Safe O2 platform holding `vent_comet_back_shaft` (840, 420)
+  fr(840, 228, 59, 36, Material.EMPTY);
+  fr(840, 250, 8, 2, Material.RUIN_STONE);
+  fr(891, 250, 8, 2, Material.RUIN_STONE);
   // Keep well mouth crisp & open at surface y = 96 (x = 856..882)
   fr(856, 94, 27, 8, Material.EMPTY);
 
   // Eternal-Night Dark-Side Star Observatory terraces flanking well mouth (y = 96)
   fr(832, 96, 24, 6, Material.RUIN_STONE); // West terrace pad
   fr(828, 98, 4, 4, Material.RUIN_STONE);
-  fr(883, 96, 95, 6, Material.RUIN_STONE); // East observatory pad holding vent_comet_back (896,96) & comet_core_stele (936,96)
-  fr(978, 98, 4, 4, Material.RUIN_STONE);
+  fr(883, 96, 130, 6, Material.RUIN_STONE); // East observatory pad holding vent_comet_back, comet_core_stele & Core Seal Vault
 
-  // Scenic 0.35G floating ice stepping terraces east of observatory (all >= 23px headroom above y=96 surface -> smooth glide OR ground walk to x=1280->0!)
+  // 13.2 Back Core Seal Vault (x = 948..1000, y = 64..96) — unlocked ONLY with active Core Overcharge!
+  fr(883, 64, 140, 32, Material.EMPTY); // Clean surface approach
+  fr(948, 64, 53, 32, Material.RUIN_STONE);
+  fr(952, 68, 45, 28, Material.EMPTY); // Vault interior (floor y = 96 holds `upgrade_resonant_nozzle` at 976, 96)
+  fr(948, 72, 4, 24, Material.EMPTY); // Doorway for `comet_core_seal_door` (24px tall)
+  fr(964, 64, 24, 4, Material.GLASS); // Viewing skylight teasing `resonant_nozzle` inside!
+  fr(1001, 80, 8, 16, Material.RUIN_STONE); // Smooth east step-down toward Drift Canal
+
+  // 13.3 v0.7 Puzzle #2: "暗面星象台 · 漂流送光冰渠" (x = 1018..1234, y = 96..152)
+  // 6x10px surface intake slit admits floating Scout Beacon (blocks 7x14px astronaut); stepped meltwater current carries
+  // the beacon eastward into the pitch-dark phosphorescent star-chart sump to charge `comet_canal_light_sensor`!
+  fr(1010, 96, 224, 6, Material.RUIN_STONE);
+  fr(1036, 96, 168, 56, Material.RUIN_STONE); // Subterranean canal & secret vault shell
+  fr(1054, 96, 6, 10, Material.EMPTY); // 6x10px narrow beacon intake slit (zero skylight reaches east sump!)
+  // Stepped subterranean meltwater canal (x = 1044..1105) sloping gently east into sump
+  fr(1044, 106, 62, 16, Material.EMPTY);
+  fr(1044, 117, 25, 5, Material.RUIN_STONE);
+  fr(1069, 119, 19, 3, Material.RUIN_STONE);
+  fr(1088, 121, 18, 1, Material.RUIN_STONE);
+  fr(1044, 111, 25, 6, Material.WATER);
+  fr(1069, 113, 19, 6, Material.WATER);
+  fr(1088, 115, 18, 6, Material.WATER);
+  // Pitch-dark East Phosphorescent Star-Chart Sump (x = 1106..1148, y = 108..140; houses `comet_canal_light_sensor`)
+  fr(1106, 108, 43, 33, Material.EMPTY);
+  fr(1106, 128, 43, 13, Material.WATER);
+  fr(1149, 108, 2, 33, Material.GLASS); // Watertight viewing wall into secret vault
+  // Secret Star-Chart Vault (x = 1151..1191, y = 112..139 -> 28px headroom, floor y = 140)
+  fr(1151, 112, 41, 28, Material.EMPTY);
+  fr(1192, 116, 4, 24, Material.EMPTY); // Doorway for `comet_canal_gate` (24px tall)
+  // East diagonal entry ramp (x = 1196..1234, y = 140 -> 96, 26px vertical clearance >= 24px!)
+  for (let x = 1196; x <= 1234; x++) {
+    const t = (x - 1196) / 38;
+    const floorY = Math.round(140 - t * 44);
+    fr(x, floorY - 26, 1, 26, Material.EMPTY);
+    fr(x, floorY, 1, 5, Material.RUIN_STONE);
+  }
+  // Ensure canal roof above vault & gate lintel stay solid
+  fr(1192, 112, 4, 4, Material.RUIN_STONE);
+
+  // Scenic 0.35G floating ice stepping terraces east of vault (all >= 23px headroom above y=96 surface -> smooth glide OR ground walk to x=1280->0!)
   const floatSteps: readonly [number, number, number][] = [
-    [1008, 72, 24],
-    [1062, 66, 28],
-    [1120, 68, 28],
-    [1178, 73, 24],
+    [1044, 72, 24],
+    [1096, 66, 28],
+    [1150, 68, 28],
+    [1204, 73, 24],
   ];
   for (const [fx, fy, fw] of floatSteps) {
     fr(fx, fy, fw, 3, Material.RUIN_STONE);
@@ -414,20 +604,21 @@ export function buildComet(grid: CellularGrid): PlanetInstanceMeta {
     const sy = surfaceY[x];
     if ((x & 3) !== 0) grid.set(x, sy - 1, Material.THIN_ICE);
   }
-  for (let x = 1228; x < 1274; x++) {
+  for (let x = 1242; x < 1274; x++) {
     const sy = surfaceY[x];
     if ((x & 3) !== 0) grid.set(x, sy - 1, Material.THIN_ICE);
   }
 
-  // Create metadata & seal the Sanctuary East Exit Gate (opens once player reaches Sanctuary inside!)
+  // Create metadata & seal doors
   const meta = createCometMeta();
   syncAllDoorsToGrid(grid, meta.doors);
 
-  // Brief settle (16 frames at 0.35G) so lava pool settles smoothly before snapshot caching
+  // Brief settle (16 frames at 0.35G) so lava & canal pools settle smoothly before snapshot caching
   grid.wakeAllChunks();
   for (let i = 0; i < 16; i++) {
     grid.step(0, 0.35);
   }
+  evaluateMechanisms(grid, meta.sensors, meta.doors, false);
 
   return meta;
 }
@@ -495,7 +686,7 @@ export function injectCometTimeSlice(
       meta.extras.fissureMelted = true;
     }
 
-    // Silent 14-tick settle at 0.35G so injected meltwater levels naturally inside the reservoir (< 8ms on 1280x448)
+    // Silent 14-tick settle at 0.35G so injected meltwater levels naturally inside the reservoir (< 8ms on 1280x704)
     grid.wakeRect(230, 84, 125, 100);
     for (let i = 0; i < 14; i++) {
       grid.step(0, 0.35);
@@ -524,6 +715,39 @@ function updateCometDynamic(
       meta.extras.fissureMelted = true;
     }
   }
+
+  // Gentle west-to-east meltwater trickle in Back Continent Drift Canal (carries floating beacon smoothly to star-chart sump)
+  if (animTick % 20 === 0) {
+    if (grid.get(1046, 112) === Material.EMPTY && grid.get(1046, 108) === Material.EMPTY) {
+      grid.set(1046, 108, Material.WATER);
+    }
+    if (grid.get(1144, 128) === Material.WATER && grid.get(1144, 139) === Material.WATER) {
+      grid.set(1144, 139, Material.EMPTY);
+    }
+  }
+}
+
+function drawCometMiniStele(
+  ctx: CanvasRenderingContext2D,
+  worldToScreen: WorldToScreenFn,
+  animTick: number,
+  wx: number,
+  wy: number,
+  glow: boolean
+): void {
+  const p = worldToScreen(wx, wy);
+  if (!p.visible) return;
+  const sx = Math.round(p.sx);
+  const sy = Math.round(p.sy);
+  if (glow) drawRadialGlow(ctx, sx, sy - 9, 1, 14, 'rgba(110, 242, 255, 0.38)', 'rgba(60, 160, 240, 0)');
+  ctx.fillStyle = '#3f5478';
+  ctx.fillRect(sx - 4, sy - 14, 8, 14);
+  ctx.fillStyle = '#7395c7';
+  ctx.fillRect(sx - 3, sy - 16, 6, 2);
+  ctx.fillStyle = (animTick & 15) < 8 ? '#a8f6ff' : '#ffd87a';
+  ctx.fillRect(sx - 2, sy - 11, 4, 1);
+  ctx.fillRect(sx - 1, sy - 8, 3, 1);
+  ctx.fillRect(sx - 2, sy - 5, 4, 1);
 }
 
 function renderCometProps(
@@ -717,6 +941,67 @@ function renderCometProps(
     ctx.fillStyle = '#ffd87a';
     ctx.fillRect(cx - 2, cy - 7, 5, 1);
     ctx.fillRect(cx - 1, cy - 5, 3, 1);
+  }
+
+  // 10. v0.7 L3 Stele (206, 304), Back Drift Canal Stele (1026, 96) & Secret Star-Chart Stele (1166, 140)
+  drawCometMiniStele(ctx, worldToScreen, animTick, 206, 304, false);
+  drawCometMiniStele(ctx, worldToScreen, animTick, 1026, 96, false);
+  drawCometMiniStele(ctx, worldToScreen, animTick, 1166, 140, true);
+
+  // 11. v0.7 Subtle animated cyan core-resonance updraft ribbons in Back Antipodal Rising Ice Well (x = 869)
+  const shaftMid = worldToScreen(869, 390);
+  if (shaftMid.sx >= -32 && shaftMid.sx <= ctx.canvas.width + 32) {
+    const sx = Math.round(shaftMid.sx);
+    const phase = (animTick * 1.45) % 44;
+    ctx.fillStyle = 'rgba(110, 232, 255, 0.28)';
+    for (let wy = 674; wy >= 112; wy -= 44) {
+      const p = worldToScreen(869, wy - phase);
+      if (!p.visible) continue;
+      const py = Math.round(p.sy);
+      ctx.fillRect(sx - 6, py, 1, 7);
+      ctx.fillRect(sx + 5, py + 5, 1, 7);
+    }
+  }
+
+  // 12. v0.7 Back Core Seal Vault Upgrade Pedestal: resonant_nozzle (976, 96)
+  const nozzlePed = worldToScreen(976, 96);
+  if (nozzlePed.visible) {
+    drawUpgradePedestal(
+      ctx,
+      Math.round(nozzlePed.sx),
+      Math.round(nozzlePed.sy),
+      animTick,
+      (state.upgradeMask & UPGRADE_BIT_NOZZLE) !== 0,
+      'resonant_nozzle'
+    );
+  }
+
+  // 13. v0.7 Back Drift Canal Intake Trim (1057, 96) & Phosphorescent Star Map (1127, 120)
+  const intakeTrim = worldToScreen(1057, 96);
+  if (intakeTrim.visible) {
+    const ix = Math.round(intakeTrim.sx);
+    const iy = Math.round(intakeTrim.sy);
+    ctx.fillStyle = '#7ea4d4';
+    ctx.fillRect(ix - 5, iy - 2, 2, 2);
+    ctx.fillRect(ix + 4, iy - 2, 2, 2);
+    ctx.fillStyle = (animTick & 31) < 16 ? '#7efcff' : '#4fa8d6';
+    ctx.fillRect(ix - 5, iy - 3, 2, 1);
+    ctx.fillRect(ix + 4, iy - 3, 2, 1);
+  }
+  const starMap = worldToScreen(1127, 120);
+  if (starMap.visible && state.isStrongLit(1127, 120)) {
+    const mx = Math.round(starMap.sx);
+    const my = Math.round(starMap.sy);
+    ctx.fillStyle = (animTick & 15) < 8 ? '#c4ffff' : '#6ef2ff';
+    ctx.fillRect(mx - 8, my - 3, 2, 2);
+    ctx.fillRect(mx, my - 5, 2, 2);
+    ctx.fillRect(mx + 7, my - 2, 2, 2);
+    ctx.fillRect(mx - 4, my + 2, 2, 2);
+    ctx.fillRect(mx + 4, my + 3, 2, 2);
+    ctx.fillStyle = 'rgba(126, 252, 255, 0.45)';
+    ctx.fillRect(mx - 6, my - 3, 6, 1);
+    ctx.fillRect(mx + 2, my - 4, 5, 1);
+    ctx.fillRect(mx - 2, my + 2, 6, 1);
   }
 }
 

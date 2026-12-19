@@ -129,6 +129,7 @@ interface PersistedShipLog {
   loopCount: number;
   campIntroDismissed?: boolean;
   upgrades?: string[];
+  hollowBackLauncherUnlocked?: boolean;
 }
 
 export class ShipLog {
@@ -138,6 +139,7 @@ export class ShipLog {
   private hasLinkedStatueFlag = false;
   private shipUnlockedFlag = false;
   private campIntroDismissedFlag = false;
+  private hollowBackLauncherFlag = false;
   private loopCounter = 1;
   private unread = false;
   private listeners = new Set<(newClue?: ClueDefinition) => void>();
@@ -233,6 +235,19 @@ export class ShipLog {
 
   public get campIntroDismissed(): boolean {
     return this.campIntroDismissedFlag;
+  }
+
+  public get hollowBackLauncherUnlocked(): boolean {
+    return this.hollowBackLauncherFlag;
+  }
+
+  public markHollowBackLauncherUnlocked(): boolean {
+    if (this.hollowBackLauncherFlag) return false;
+    this.hollowBackLauncherFlag = true;
+    this.unread = true;
+    this.save();
+    this.emit();
+    return true;
   }
 
   public markCampIntroDismissed(): void {
@@ -440,6 +455,7 @@ export class ShipLog {
     this.hasLinkedStatueFlag = false;
     this.shipUnlockedFlag = false;
     this.campIntroDismissedFlag = false;
+    this.hollowBackLauncherFlag = false;
     this.loopCounter = 1;
     this.unread = false;
     this.save();
@@ -479,6 +495,9 @@ export class ShipLog {
       if (typeof parsed.campIntroDismissed === 'boolean') {
         this.campIntroDismissedFlag = parsed.campIntroDismissed;
       }
+      if (typeof parsed.hollowBackLauncherUnlocked === 'boolean') {
+        this.hollowBackLauncherFlag = parsed.hollowBackLauncherUnlocked;
+      }
       if (typeof parsed.loopCount === 'number' && Number.isFinite(parsed.loopCount) && parsed.loopCount >= 1) {
         this.loopCounter = Math.floor(parsed.loopCount);
       }
@@ -510,6 +529,7 @@ export class ShipLog {
         loopCount: this.loopCounter,
         campIntroDismissed: this.campIntroDismissedFlag,
         upgrades: Array.from(this.upgrades),
+        hollowBackLauncherUnlocked: this.hollowBackLauncherFlag,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
