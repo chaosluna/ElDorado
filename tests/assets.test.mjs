@@ -13,6 +13,7 @@ export const ASSET_BUDGETS = Object.freeze({
   ART_MAX_BYTES: 200 * 1024,            // 200 KiB per WebP artwork
   VOICE_MAX_BYTES: 80 * 1024,           // 80 KiB per MP3 voice line
   MUSIC_MAX_BYTES: 700 * 1024,          // 700 KiB per MP3 OST track
+  SFX_MAX_BYTES: 40 * 1024,             // 40 KiB per MP3 Foley SFX track
   SPRITE_SHEET_MAX_BYTES: 2 * 1024 * 1024, // 2 MiB per sprite atlas sheet
   SPRITE_TOTAL_BYTES: 8 * 1024 * 1024,     // 8 MiB total sprites budget
   PROP_ICON_MAX_BYTES: 200 * 1024,         // 200 KiB per 3D UI prop icon
@@ -460,7 +461,7 @@ export function validatePropsManifest(propsData, {
 // 1. Release-Grade Multimedia Asset Contract (public/assets/manifest.json)
 // ============================================================================
 describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.json)', () => {
-  test('manifest.json exists, has complete schema, exact 6 art / 12 voice / 4 music counts, and zero duplicate IDs or paths', () => {
+  test('manifest.json exists, has complete schema, exact 11 art / 12 voice / 4 music / 8 sfx counts, and zero duplicate IDs or paths', () => {
     assert.equal(fs.existsSync(manifestPath), true, 'public/assets/manifest.json must exist');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
@@ -468,22 +469,34 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
     assert.ok(manifest.art && typeof manifest.art === 'object', 'manifest.art must be an object');
     assert.ok(manifest.voice && typeof manifest.voice === 'object', 'manifest.voice must be an object');
     assert.ok(manifest.music && typeof manifest.music === 'object', 'manifest.music must be an object');
+    assert.ok(manifest.sfx && typeof manifest.sfx === 'object', 'manifest.sfx must be an object');
 
     const artEntries = Object.entries(manifest.art);
     const voiceEntries = Object.entries(manifest.voice);
     const musicEntries = Object.entries(manifest.music);
+    const sfxEntries = Object.entries(manifest.sfx);
+    const spriteEntries = manifest.sprites && typeof manifest.sprites === 'object'
+      ? Object.entries(manifest.sprites)
+      : [];
 
-    assert.equal(artEntries.length, 6, `Expected 6 art assets, found ${artEntries.length}`);
+    assert.equal(artEntries.length, 11, `Expected 11 art assets, found ${artEntries.length}`);
     assert.equal(voiceEntries.length, 12, `Expected 12 voice assets, found ${voiceEntries.length}`);
     assert.equal(musicEntries.length, 4, `Expected 4 music OST assets, found ${musicEntries.length}`);
+    assert.equal(sfxEntries.length, 8, `Expected 8 Foley SFX assets, found ${sfxEntries.length}`);
 
     if (manifest.summary) {
       assert.equal(manifest.summary.art_count, artEntries.length);
       assert.equal(manifest.summary.voice_count, voiceEntries.length);
       assert.equal(manifest.summary.music_count, musicEntries.length);
+      if (manifest.summary.sfx_count !== undefined) {
+        assert.equal(manifest.summary.sfx_count, sfxEntries.length);
+      }
+      if (manifest.summary.sprite_count !== undefined) {
+        assert.equal(manifest.summary.sprite_count, spriteEntries.length);
+      }
       assert.equal(
         manifest.summary.total_media_files,
-        artEntries.length + voiceEntries.length + musicEntries.length
+        artEntries.length + voiceEntries.length + musicEntries.length + sfxEntries.length + spriteEntries.length
       );
     }
 
@@ -493,6 +506,8 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
       ['art', artEntries],
       ['voice', voiceEntries],
       ['music', musicEntries],
+      ['sfx', sfxEntries],
+      ['sprites', spriteEntries],
     ]) {
       for (const [id, entry] of entries) {
         assert.ok(id.trim().length > 0, `${group}: empty asset ID`);
@@ -505,14 +520,18 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
         assert.equal(seenPaths.has(normKey), false, `Duplicate asset path in manifest: ${entry.path}`);
         seenPaths.add(normKey);
         assert.equal(fs.existsSync(fullPath), true, `Broken manifest link (${group}.${id}): ${entry.path}`);
+        if (entry.atlas) {
+          const atlasPath = resolveAssetPath(entry.atlas);
+          assert.equal(fs.existsSync(atlasPath), true, `Broken sprite atlas link (${group}.${id}): ${entry.atlas}`);
+        }
       }
     }
   });
 
-  test('art assets (6 WebP): non-empty, valid RIFF+WEBP magic & dimensions, each <= 200 KiB', () => {
+  test('art assets (11 WebP): non-empty, valid RIFF+WEBP magic & dimensions, each <= 200 KiB', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const artEntries = Object.entries(manifest.art);
-    assert.equal(artEntries.length, 6);
+    assert.equal(artEntries.length, 11);
 
     for (const [id, entry] of artEntries) {
       const fullPath = resolveAssetPath(entry.path);
@@ -607,10 +626,39 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
     }
   });
 
+  test('sfx assets (8 MP3): non-empty, valid ID3/MPEG frame sync magic, each <= 40 KiB', () => {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const sfxEntries = Object.entries(manifest.sfx);
+    assert.equal(sfxEntries.length, 8);
+
+    for (const [id, entry] of sfxEntries) {
+      const fullPath = resolveAssetPath(entry.path);
+      assert.equal(fs.existsSync(fullPath), true, `Missing sfx file: ${entry.path}`);
+      const buf = fs.readFileSync(fullPath);
+
+      assert.ok(buf.length > 0, `Empty sfx file: ${id}`);
+      assert.equal(entry.format, 'mp3', `sfx.${id} format should be 'mp3'`);
+      assert.equal(
+        isValidMP3(buf),
+        true,
+        `sfx.${id} (${entry.path}) failed ID3/MPEG sync magic check`
+      );
+      if (Number.isInteger(entry.size_bytes)) {
+        assert.equal(buf.length, entry.size_bytes, `sfx.${id}: disk size mismatch vs manifest.size_bytes`);
+      }
+
+      assert.ok(
+        buf.length <= ASSET_BUDGETS.SFX_MAX_BYTES,
+        `sfx.${id} (${buf.length} B / ${(buf.length / 1024).toFixed(2)} KiB) exceeds 40 KiB budget`
+      );
+    }
+  });
+
   test('total static asset package size <= 15 MiB and matches manifest summary byte total', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     let declaredMediaBytes = 0;
-    for (const group of ['art', 'voice', 'music']) {
+    for (const group of ['art', 'voice', 'music', 'sfx', 'sprites']) {
+      if (!manifest[group] || typeof manifest[group] !== 'object') continue;
       for (const entry of Object.values(manifest[group])) {
         declaredMediaBytes += fs.statSync(resolveAssetPath(entry.path)).size;
       }
@@ -644,11 +692,14 @@ describe('v2.0 Adaptive extension hooks for Blender sprites & 3D UI props', () =
     const spritesDir = path.join(publicAssetsDir, 'sprites');
 
     const atlasDescriptors = [];
+    const standaloneSprites = [];
     if (manifest.sprites && typeof manifest.sprites === 'object') {
       for (const [id, entry] of Object.entries(manifest.sprites)) {
         const atlasRef = typeof entry === 'string' ? entry : (entry.atlas || entry.path);
         if (atlasRef && atlasRef.endsWith('.json')) {
           atlasDescriptors.push({ id, atlasPath: resolveAssetPath(atlasRef) });
+        } else if (entry && typeof entry === 'object' && typeof entry.path === 'string') {
+          standaloneSprites.push({ id, entry });
         }
       }
     }
@@ -689,6 +740,25 @@ describe('v2.0 Adaptive extension hooks for Blender sprites & 3D UI props', () =
         requiredAnimations: isAstronautAtlas ? ['walk_into_z', 'walk_out_z'] : [],
       });
       assert.equal(result.ok, true, `Sprite atlas validation failed:\n${result.errors.join('\n')}`);
+    }
+
+    for (const { id, entry } of standaloneSprites) {
+      const imgPath = resolveAssetPath(entry.path);
+      assert.equal(fs.existsSync(imgPath), true, `Missing standalone sprite ${entry.path} for ${id}`);
+      const imgBuf = fs.readFileSync(imgPath);
+      assert.equal(
+        isValidImageBuffer(imgBuf, entry.path),
+        true,
+        `Standalone sprite ${id} (${entry.path}) failed PNG/WebP magic validation`
+      );
+      if (Number.isInteger(entry.size_bytes)) {
+        assert.equal(imgBuf.length, entry.size_bytes, `sprites.${id}: disk size mismatch vs manifest.size_bytes`);
+      }
+      assert.ok(
+        imgBuf.length <= ASSET_BUDGETS.SPRITE_SHEET_MAX_BYTES,
+        `sprites.${id} (${imgBuf.length} B) exceeds single sprite budget`
+      );
+      totalSpriteBytes += imgBuf.length;
     }
 
     assert.ok(
