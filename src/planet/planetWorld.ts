@@ -120,7 +120,7 @@ export class PlanetWorld {
   private readonly lighting: PlanetLightingSystem;
   private readonly renderState: PlanetRenderState;
   private readonly stepViewport: GridStepViewport = { camX: 0, camY: 0, viewW: VIEW_W, viewH: VIEW_H };
-  private readonly guideOut: OverchargeGuideTarget = { active: false, x: 0, y: 0, kind: 0 };
+  private readonly guideTargetOut: OverchargeGuideTarget = { active: false, x: 0, y: 0, kind: 0 };
   private offW = OFF_W; private offH = OFF_H;
 
   constructor(manager?: PlanetManager) {
@@ -205,7 +205,7 @@ export class PlanetWorld {
   }
 
   public resolveOverchargeGuideTarget(astroX: number, astroY: number): OverchargeGuideTarget {
-    const out = this.guideOut; out.active = false; out.kind = 0;
+    const out = this.guideTargetOut ?? { active: false, x: 0, y: 0, kind: 0 }; out.active = false; out.kind = 0;
     const g = this.grid;
     for (const d of this.meta.doors) {
       if (d.requiresCoreOvercharge && !d.open) {
