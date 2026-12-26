@@ -13,6 +13,7 @@ export const ASSET_BUDGETS = Object.freeze({
   ART_MAX_BYTES: 200 * 1024,            // 200 KiB per WebP artwork
   VOICE_MAX_BYTES: 80 * 1024,           // 80 KiB per MP3 voice line
   MUSIC_MAX_BYTES: 700 * 1024,          // 700 KiB per MP3 OST track
+  AMBIENT_MAX_BYTES: 220 * 1024,        // 220 KiB per MP3 seamless ambient bed
   SFX_MAX_BYTES: 40 * 1024,             // 40 KiB per MP3 Foley SFX track
   SPRITE_SHEET_MAX_BYTES: 2 * 1024 * 1024, // 2 MiB per sprite atlas sheet
   SPRITE_TOTAL_BYTES: 8 * 1024 * 1024,     // 8 MiB total sprites budget
@@ -461,7 +462,7 @@ export function validatePropsManifest(propsData, {
 // 1. Release-Grade Multimedia Asset Contract (public/assets/manifest.json)
 // ============================================================================
 describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.json)', () => {
-  test('manifest.json exists, has complete schema, exact 11 art / 12 voice / 4 music / 8 sfx counts, and zero duplicate IDs or paths', () => {
+  test('manifest.json exists, has complete schema, exact 11 art / 18 voice / 4 music / 4 ambient / 8 sfx counts, and zero duplicate IDs or paths', () => {
     assert.equal(fs.existsSync(manifestPath), true, 'public/assets/manifest.json must exist');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
@@ -469,25 +470,31 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
     assert.ok(manifest.art && typeof manifest.art === 'object', 'manifest.art must be an object');
     assert.ok(manifest.voice && typeof manifest.voice === 'object', 'manifest.voice must be an object');
     assert.ok(manifest.music && typeof manifest.music === 'object', 'manifest.music must be an object');
+    assert.ok(manifest.ambient && typeof manifest.ambient === 'object', 'manifest.ambient must be an object');
     assert.ok(manifest.sfx && typeof manifest.sfx === 'object', 'manifest.sfx must be an object');
 
     const artEntries = Object.entries(manifest.art);
     const voiceEntries = Object.entries(manifest.voice);
     const musicEntries = Object.entries(manifest.music);
+    const ambientEntries = Object.entries(manifest.ambient);
     const sfxEntries = Object.entries(manifest.sfx);
     const spriteEntries = manifest.sprites && typeof manifest.sprites === 'object'
       ? Object.entries(manifest.sprites)
       : [];
 
     assert.equal(artEntries.length, 11, `Expected 11 art assets, found ${artEntries.length}`);
-    assert.equal(voiceEntries.length, 12, `Expected 12 voice assets, found ${voiceEntries.length}`);
+    assert.equal(voiceEntries.length, 18, `Expected 18 voice assets, found ${voiceEntries.length}`);
     assert.equal(musicEntries.length, 4, `Expected 4 music OST assets, found ${musicEntries.length}`);
+    assert.equal(ambientEntries.length, 4, `Expected 4 ambient bed assets, found ${ambientEntries.length}`);
     assert.equal(sfxEntries.length, 8, `Expected 8 Foley SFX assets, found ${sfxEntries.length}`);
 
     if (manifest.summary) {
       assert.equal(manifest.summary.art_count, artEntries.length);
       assert.equal(manifest.summary.voice_count, voiceEntries.length);
       assert.equal(manifest.summary.music_count, musicEntries.length);
+      if (manifest.summary.ambient_count !== undefined) {
+        assert.equal(manifest.summary.ambient_count, ambientEntries.length);
+      }
       if (manifest.summary.sfx_count !== undefined) {
         assert.equal(manifest.summary.sfx_count, sfxEntries.length);
       }
@@ -496,7 +503,7 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
       }
       assert.equal(
         manifest.summary.total_media_files,
-        artEntries.length + voiceEntries.length + musicEntries.length + sfxEntries.length + spriteEntries.length
+        artEntries.length + voiceEntries.length + musicEntries.length + ambientEntries.length + sfxEntries.length + spriteEntries.length
       );
     }
 
@@ -506,6 +513,7 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
       ['art', artEntries],
       ['voice', voiceEntries],
       ['music', musicEntries],
+      ['ambient', ambientEntries],
       ['sfx', sfxEntries],
       ['sprites', spriteEntries],
     ]) {
@@ -565,10 +573,10 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
     }
   });
 
-  test('voice assets (12 MP3): non-empty, valid ID3/MPEG frame sync magic, each <= 80 KiB', () => {
+  test('voice assets (18 MP3): non-empty, valid ID3/MPEG frame sync magic, each <= 80 KiB', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const voiceEntries = Object.entries(manifest.voice);
-    assert.equal(voiceEntries.length, 12);
+    assert.equal(voiceEntries.length, 18);
 
     for (const [id, entry] of voiceEntries) {
       const fullPath = resolveAssetPath(entry.path);
@@ -626,6 +634,36 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
     }
   });
 
+  test('ambient bed assets (4 MP3): non-empty, valid ID3/MPEG frame sync magic, loop: true, each <= 220 KiB', () => {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const ambientEntries = Object.entries(manifest.ambient);
+    assert.equal(ambientEntries.length, 4);
+
+    for (const [id, entry] of ambientEntries) {
+      const fullPath = resolveAssetPath(entry.path);
+      assert.equal(fs.existsSync(fullPath), true, `Missing ambient file: ${entry.path}`);
+      const buf = fs.readFileSync(fullPath);
+
+      assert.ok(buf.length > 0, `Empty ambient file: ${id}`);
+      assert.equal(entry.format, 'mp3', `ambient.${id} format should be 'mp3'`);
+      assert.equal(
+        isValidMP3(buf),
+        true,
+        `ambient.${id} (${entry.path}) failed ID3/MPEG sync magic check`
+      );
+      assert.equal(entry.loop, true, `ambient.${id} must be marked loop: true`);
+      assert.equal(entry.seamless, true, `ambient.${id} must be marked seamless: true`);
+      if (Number.isInteger(entry.size_bytes)) {
+        assert.equal(buf.length, entry.size_bytes, `ambient.${id}: disk size mismatch vs manifest.size_bytes`);
+      }
+
+      assert.ok(
+        buf.length <= ASSET_BUDGETS.AMBIENT_MAX_BYTES,
+        `ambient.${id} (${buf.length} B / ${(buf.length / 1024).toFixed(2)} KiB) exceeds 220 KiB budget`
+      );
+    }
+  });
+
   test('sfx assets (8 MP3): non-empty, valid ID3/MPEG frame sync magic, each <= 40 KiB', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const sfxEntries = Object.entries(manifest.sfx);
@@ -657,7 +695,7 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
   test('total static asset package size <= 15 MiB and matches manifest summary byte total', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     let declaredMediaBytes = 0;
-    for (const group of ['art', 'voice', 'music', 'sfx', 'sprites']) {
+    for (const group of ['art', 'voice', 'music', 'ambient', 'sfx', 'sprites']) {
       if (!manifest[group] || typeof manifest[group] !== 'object') continue;
       for (const entry of Object.values(manifest[group])) {
         declaredMediaBytes += fs.statSync(resolveAssetPath(entry.path)).size;
