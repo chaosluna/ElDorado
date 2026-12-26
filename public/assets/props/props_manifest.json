@@ -1,0 +1,240 @@
+{
+  "version": "2.0.0",
+  "generator": "tools/blender/gen_ui_props.py",
+  "blenderVersion": "5.2.0 LTS",
+  "props": {
+    "planet_homeworld": {
+      "id": "planet_homeworld",
+      "category": "planet",
+      "path": "/assets/props/planet_homeworld.webp",
+      "repoPath": "public/assets/props/planet_homeworld.webp",
+      "webPath": "assets/props/planet_homeworld.webp",
+      "usage": "星图 HUD、标题页与切星导航 — 壁炉星微缩 3D 球体",
+      "width": 256,
+      "height": 256,
+      "bytes": 21662
+    },
+    "planet_hourglass": {
+      "id": "planet_hourglass",
+      "category": "planet",
+      "path": "/assets/props/planet_hourglass.webp",
+      "repoPath": "public/assets/props/planet_hourglass.webp",
+      "webPath": "assets/props/planet_hourglass.webp",
+      "usage": "星图 HUD、标题页与切星导航 — 沙漏星微缩 3D 球体",
+      "width": 256,
+      "height": 256,
+      "bytes": 22892
+    },
+    "planet_comet": {
+      "id": "planet_comet",
+      "category": "planet",
+      "path": "/assets/props/planet_comet.webp",
+      "repoPath": "public/assets/props/planet_comet.webp",
+      "webPath": "assets/props/planet_comet.webp",
+      "usage": "星图 HUD、标题页与切星导航 — 冰彗星微缩 3D 球体",
+      "width": 256,
+      "height": 256,
+      "bytes": 18886
+    },
+    "planet_hollow": {
+      "id": "planet_hollow",
+      "category": "planet",
+      "path": "/assets/props/planet_hollow.webp",
+      "repoPath": "public/assets/props/planet_hollow.webp",
+      "webPath": "assets/props/planet_hollow.webp",
+      "usage": "星图 HUD、标题页与切星导航 — 碎空星微缩 3D 球体",
+      "width": 256,
+      "height": 256,
+      "bytes": 19674
+    },
+    "seal_hearth": {
+      "id": "seal_hearth",
+      "category": "seal",
+      "path": "/assets/props/seal_hearth.webp",
+      "repoPath": "public/assets/props/seal_hearth.webp",
+      "webPath": "assets/props/seal_hearth.webp",
+      "usage": "HUD 圣印进度槽 — 壁炉琥珀火炬黄铜徽章",
+      "width": 128,
+      "height": 128,
+      "bytes": 6526
+    },
+    "seal_hourglass": {
+      "id": "seal_hourglass",
+      "category": "seal",
+      "path": "/assets/props/seal_hourglass.webp",
+      "repoPath": "public/assets/props/seal_hourglass.webp",
+      "webPath": "assets/props/seal_hourglass.webp",
+      "usage": "HUD 圣印进度槽 — 黄金双锥沙漏黄铜徽章",
+      "width": 128,
+      "height": 128,
+      "bytes": 6692
+    },
+    "seal_comet": {
+      "id": "seal_comet",
+      "category": "seal",
+      "path": "/assets/props/seal_comet.webp",
+      "repoPath": "public/assets/props/seal_comet.webp",
+      "webPath": "assets/props/seal_comet.webp",
+      "usage": "HUD 圣印进度槽 — 青蓝六角冰晶黄铜徽章",
+      "width": 128,
+      "height": 128,
+      "bytes": 6776
+    },
+    "seal_hollow": {
+      "id": "seal_hollow",
+      "category": "seal",
+      "path": "/assets/props/seal_hollow.webp",
+      "repoPath": "public/assets/props/seal_hollow.webp",
+      "webPath": "assets/props/seal_hollow.webp",
+      "usage": "HUD 圣印进度槽 — 紫金奇点星环黑曜石徽章",
+      "width": 128,
+      "height": 128,
+      "bytes": 6928
+    },
+    "item_thruster": {
+      "id": "item_thruster",
+      "category": "item",
+      "path": "/assets/props/item_thruster.webp",
+      "repoPath": "public/assets/props/item_thruster.webp",
+      "webPath": "assets/props/item_thruster.webp",
+      "usage": "单循环道具栏 — 黄铜喷气推进核心",
+      "width": 128,
+      "height": 128,
+      "bytes": 6634
+    },
+    "item_fuel_cell": {
+      "id": "item_fuel_cell",
+      "category": "item",
+      "path": "/assets/props/item_fuel_cell.webp",
+      "repoPath": "public/assets/props/item_fuel_cell.webp",
+      "webPath": "assets/props/item_fuel_cell.webp",
+      "usage": "单循环道具栏 — 发光琥珀燃料晶瓶",
+      "width": 128,
+      "height": 128,
+      "bytes": 5464
+    },
+    "item_echo_key": {
+      "id": "item_echo_key",
+      "category": "item",
+      "path": "/assets/props/item_echo_key.webp",
+      "repoPath": "public/assets/props/item_echo_key.webp",
+      "webPath": "assets/props/item_echo_key.webp",
+      "usage": "单循环道具栏 — 古星族共鸣音叉密钥",
+      "width": 128,
+      "height": 128,
+      "bytes": 5030
+    }
+  },
+  "assets": [
+    {
+      "id": "planet_homeworld",
+      "category": "planet",
+      "path": "public/assets/props/planet_homeworld.webp",
+      "webPath": "assets/props/planet_homeworld.webp",
+      "usage": "星图 HUD、标题页与切星导航 — 壁炉星微缩 3D 球体",
+      "width": 256,
+      "height": 256,
+      "bytes": 21662
+    },
+    {
+      "id": "planet_hourglass",
+      "category": "planet",
+      "path": "public/assets/props/planet_hourglass.webp",
+      "webPath": "assets/props/planet_hourglass.webp",
+      "usage": "星图 HUD、标题页与切星导航 — 沙漏星微缩 3D 球体",
+      "width": 256,
+      "height": 256,
+      "bytes": 22892
+    },
+    {
+      "id": "planet_comet",
+      "category": "planet",
+      "path": "public/assets/props/planet_comet.webp",
+      "webPath": "assets/props/planet_comet.webp",
+      "usage": "星图 HUD、标题页与切星导航 — 冰彗星微缩 3D 球体",
+      "width": 256,
+      "height": 256,
+      "bytes": 18886
+    },
+    {
+      "id": "planet_hollow",
+      "category": "planet",
+      "path": "public/assets/props/planet_hollow.webp",
+      "webPath": "assets/props/planet_hollow.webp",
+      "usage": "星图 HUD、标题页与切星导航 — 碎空星微缩 3D 球体",
+      "width": 256,
+      "height": 256,
+      "bytes": 19674
+    },
+    {
+      "id": "seal_hearth",
+      "category": "seal",
+      "path": "public/assets/props/seal_hearth.webp",
+      "webPath": "assets/props/seal_hearth.webp",
+      "usage": "HUD 圣印进度槽 — 壁炉琥珀火炬黄铜徽章",
+      "width": 128,
+      "height": 128,
+      "bytes": 6526
+    },
+    {
+      "id": "seal_hourglass",
+      "category": "seal",
+      "path": "public/assets/props/seal_hourglass.webp",
+      "webPath": "assets/props/seal_hourglass.webp",
+      "usage": "HUD 圣印进度槽 — 黄金双锥沙漏黄铜徽章",
+      "width": 128,
+      "height": 128,
+      "bytes": 6692
+    },
+    {
+      "id": "seal_comet",
+      "category": "seal",
+      "path": "public/assets/props/seal_comet.webp",
+      "webPath": "assets/props/seal_comet.webp",
+      "usage": "HUD 圣印进度槽 — 青蓝六角冰晶黄铜徽章",
+      "width": 128,
+      "height": 128,
+      "bytes": 6776
+    },
+    {
+      "id": "seal_hollow",
+      "category": "seal",
+      "path": "public/assets/props/seal_hollow.webp",
+      "webPath": "assets/props/seal_hollow.webp",
+      "usage": "HUD 圣印进度槽 — 紫金奇点星环黑曜石徽章",
+      "width": 128,
+      "height": 128,
+      "bytes": 6928
+    },
+    {
+      "id": "item_thruster",
+      "category": "item",
+      "path": "public/assets/props/item_thruster.webp",
+      "webPath": "assets/props/item_thruster.webp",
+      "usage": "单循环道具栏 — 黄铜喷气推进核心",
+      "width": 128,
+      "height": 128,
+      "bytes": 6634
+    },
+    {
+      "id": "item_fuel_cell",
+      "category": "item",
+      "path": "public/assets/props/item_fuel_cell.webp",
+      "webPath": "assets/props/item_fuel_cell.webp",
+      "usage": "单循环道具栏 — 发光琥珀燃料晶瓶",
+      "width": 128,
+      "height": 128,
+      "bytes": 5464
+    },
+    {
+      "id": "item_echo_key",
+      "category": "item",
+      "path": "public/assets/props/item_echo_key.webp",
+      "webPath": "assets/props/item_echo_key.webp",
+      "usage": "单循环道具栏 — 古星族共鸣音叉密钥",
+      "width": 128,
+      "height": 128,
+      "bytes": 5030
+    }
+  ]
+}
