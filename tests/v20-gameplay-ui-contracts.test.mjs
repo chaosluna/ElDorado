@@ -1999,3 +1999,1484 @@ describe('v2.0 Contract [5] Static code performance hygiene & asset JSON schema/
     assert.ok(validateNormalizedAssetPath('/assets/assets/art/bg.webp', 'dupPrefix').length > 0);
   });
 });
+
+// ============================================================================
+// 6. First-90s FTUE State Machine Contract Model
+//    Strictly aligned with docs/v2.0-release-polish-spec.md (§1.1 & §1.2)
+// ============================================================================
+export const FTUE_SPEC = Object.freeze({
+  TITLE_FADE_MS: 450,
+  TITLE_FADE_REDUCED_MS: 200,
+  BGM_TITLE_TO_SURFACE_MS: 1500,
+  SWOOP_MS: 1400,
+  SWOOP_REDUCED_MS: 300,
+  SWOOP_INPUT_LOCK_MS: 900,
+  IDLE_HINT_TIMEOUT_MS: 15000,
+  IDLE_MOVE_TOLERANCE_PX: 6,
+  IDLE_DISMISS_MOVE_PX: 8,
+  IDLE_DISMISS_FADE_MS: 200,
+  ELLA_POS: Object.freeze({ x: 126, y: 156 }),
+  ELLA_INTERACT_DIST_PX: 28,
+  PORTRAIT_CROSSFADE_MS: 160,
+  OBS_BYPASS_ZONE: Object.freeze({ id: 'hw_zp_obs_bypass', xMin: 382, xMax: 416, yMin: 124, yMax: 158 }),
+  GEO_SANCTUM_ZONE: Object.freeze({ id: 'hw_zp_geo_sanctum', xMin: 560, xMax: 596, yMin: 220, yMax: 256 }),
+  PORTAL_BUBBLE_FADE_IN_MS: 220,
+  PORTAL_BUBBLE_DISMISS_MS: 180,
+  MIN_Z_CLEARANCE_PX: 18,
+  Z_FOCUS_SHIFT_MS: 140,
+  Z_AHA_PARTICLES: 8,
+  Z_AHA_SHAKE_PX: 0.6,
+  Z_AHA_SHAKE_MS: 120,
+  Z_BLOCKED_SHAKE_PX: 1.2,
+  Z_BLOCKED_SHAKE_MS: 90,
+  Z_BLOCKED_FLASH_MS: 180,
+  Z_BLOCKED_SFX_COOLDOWN_MS: 260,
+  OBS_TERMINAL_POS: Object.freeze({ x: 452, y: 152 }),
+  LAUNCH_CODE: '7319',
+});
+
+export const FTUE_STATES = Object.freeze({
+  TITLE_LAUNCH: 'TITLE_LAUNCH',
+  CAMPFIRE_WAKE: 'CAMPFIRE_WAKE',
+  IDLE_EXPLORE: 'IDLE_EXPLORE',
+  ELLA_WELCOME: 'ELLA_WELCOME',
+  DEPTH_PORTAL_APPROACH: 'DEPTH_PORTAL_APPROACH',
+  DEPTH_AHA: 'DEPTH_AHA',
+  OBSERVATORY_GOAL: 'OBSERVATORY_GOAL',
+  COMPLETE: 'COMPLETE',
+});
+
+export function createFtueStateMachine({
+  shipLog = { loopCount: 1, hasLinkedStatue: false },
+  settings = { ftueZDone: false, ftueWelcomePlayed: false, shakeIntensity: 1 },
+  prefersReducedMotion = false,
+  platform = 'pc',
+} = {}) {
+  const isVeteran = Boolean((shipLog?.loopCount ?? 1) > 1 || shipLog?.hasLinkedStatue);
+  const reducedMotion = Boolean(prefersReducedMotion || settings?.shakeIntensity === 0);
+  const shakeScale = reducedMotion ? 0 : Math.max(0, Math.min(1, Number.isFinite(settings?.shakeIntensity) ? settings.shakeIntensity : 1));
+
+  let phase = FTUE_STATES.TITLE_LAUNCH;
+  let elapsedMs = 0;
+  let phaseElapsedMs = 0;
+  let titleStarted = false;
+  let titleFadeRemainingMs = 0;
+  let swoopRemainingMs = 0;
+  let inputLocked = true;
+  let mode = 'TITLE';
+
+  // Idle 15s move hint tracking
+  let idleElapsedMs = 0;
+  let totalDisplacementPx = 0;
+  let hasEverMovedKey = false;
+  let idleHintVisible = false;
+  let idleHintDismissed = isVeteran; // veteran saves skip 15s move hint
+  let idleHintDismissFadeMs = 0;
+
+  // Ella dialogue & portrait tracking
+  let dialogueOpen = false;
+  let ellaPortrait = 'ella_portrait';
+  let ellaEmotion = 'neutral';
+  let ftueWelcomePlayed = Boolean(settings?.ftueWelcomePlayed);
+  let ellaAutoTriggered = isVeteran || ftueWelcomePlayed;
+
+  // Depth portal & Z-shift tracking
+  let ftueZDone = Boolean(settings?.ftueZDone);
+  let depthGuidePlayed = ftueZDone;
+  let portalBubbleVisible = false;
+  let portalBubbleFadeMs = 0;
+  let activeZ = Z_SLICE_MAIN;
+  let blockedSfxCooldownMs = 0;
+  let lastBlockedFeedback = null;
+
+  // Observatory terminal & completion tracking
+  let launchCodeDiscovered = false;
+  let logUnreadDot = false;
+
+  const events = [];
+  const emittedVoiceCounts = new Map();
+
+  function recordVoice(voiceId) {
+    emittedVoiceCounts.set(voiceId, (emittedVoiceCounts.get(voiceId) ?? 0) + 1);
+    events.push({ type: 'voice', voiceId, atMs: elapsedMs, phase });
+  }
+
+  function startFromTitle({ triggerKey = 'click' } = {}) {
+    if (phase !== FTUE_STATES.TITLE_LAUNCH || titleStarted) {
+      return { accepted: false, reason: 'already_started', phase };
+    }
+    const validTriggers = new Set(['click', 'touch', 'Enter', 'Space']);
+    if (!validTriggers.has(triggerKey)) {
+      return { accepted: false, reason: 'invalid_trigger', phase };
+    }
+    titleStarted = true;
+    titleFadeRemainingMs = reducedMotion ? FTUE_SPEC.TITLE_FADE_REDUCED_MS : FTUE_SPEC.TITLE_FADE_MS;
+    events.push({ type: 'audio_unlock', atMs: elapsedMs });
+    events.push({ type: 'sfx', id: 'sfx_ui_bell', gain: 0.70, atMs: elapsedMs });
+    events.push({ type: 'bgm_crossfade', from: 'bgm_title', to: 'bgm_surface', durationMs: FTUE_SPEC.BGM_TITLE_TO_SURFACE_MS, atMs: elapsedMs });
+    return { accepted: true, fadeMs: titleFadeRemainingMs, phase };
+  }
+
+  function isInsideZone(pos, zone) {
+    if (!pos) return false;
+    return pos.x >= zone.xMin && pos.x <= zone.xMax && pos.y >= zone.yMin && pos.y <= zone.yMax;
+  }
+
+  function step(dtMs, action = {}) {
+    const dt = Math.max(0, Number.isFinite(dtMs) ? dtMs : 0);
+    elapsedMs += dt;
+    phaseElapsedMs += dt;
+    blockedSfxCooldownMs = Math.max(0, blockedSfxCooldownMs - dt);
+
+    // Beat 1: Title fade-out -> Beat 2: Campfire Wake
+    if (phase === FTUE_STATES.TITLE_LAUNCH) {
+      if (titleStarted) {
+        titleFadeRemainingMs = Math.max(0, titleFadeRemainingMs - dt);
+        if (titleFadeRemainingMs === 0) {
+          phase = FTUE_STATES.CAMPFIRE_WAKE;
+          phaseElapsedMs = 0;
+          mode = 'PLANET';
+          swoopRemainingMs = reducedMotion ? FTUE_SPEC.SWOOP_REDUCED_MS : FTUE_SPEC.SWOOP_MS;
+          inputLocked = true;
+          events.push({ type: 'toast', text: '篝火旁醒来 · 往东找艾拉聊聊', fadeInMs: 220, durationMs: 3200, atMs: elapsedMs });
+        }
+      }
+      return getState();
+    }
+
+    // Beat 2: Campfire Wake swoop (first 0.9s locked; directional key can interrupt after lock)
+    if (phase === FTUE_STATES.CAMPFIRE_WAKE) {
+      swoopRemainingMs = Math.max(0, swoopRemainingMs - dt);
+      const lockWindowMs = Math.min(FTUE_SPEC.SWOOP_INPUT_LOCK_MS, reducedMotion ? FTUE_SPEC.SWOOP_REDUCED_MS : FTUE_SPEC.SWOOP_MS);
+      if (phaseElapsedMs >= lockWindowMs) {
+        inputLocked = false;
+      }
+      const wantsEarlyControl = !inputLocked && (Boolean(action.moveX) || Boolean(action.jump) || Boolean(action.jetpack));
+      if (swoopRemainingMs === 0 || wantsEarlyControl) {
+        swoopRemainingMs = 0;
+        inputLocked = false;
+        phase = FTUE_STATES.IDLE_EXPLORE;
+        phaseElapsedMs = 0;
+        events.push({ type: 'control_ready', atMs: elapsedMs });
+      }
+      return getState();
+    }
+
+    // Gameplay actions after control is handed to the player
+    const movedDx = Math.abs(Number.isFinite(action.moveDxPx) ? action.moveDxPx : 0);
+    if (movedDx > 0) totalDisplacementPx += movedDx;
+    if (action.moveX || action.jump || action.jetpack || action.interact || action.zDir || action.sampleGun) {
+      hasEverMovedKey = true;
+    }
+
+    // Beat 2B: 15s idle move hint (non-blocking, suppressed on veteran save or after first movement)
+    if (!idleHintDismissed) {
+      if (!idleHintVisible) {
+        if (totalDisplacementPx < FTUE_SPEC.IDLE_MOVE_TOLERANCE_PX && !hasEverMovedKey) {
+          idleElapsedMs += dt;
+          if (idleElapsedMs >= FTUE_SPEC.IDLE_HINT_TIMEOUT_MS) {
+            idleHintVisible = true;
+            events.push({
+              type: 'idle_move_hint_show',
+              fadeInMs: 260,
+              hintText: platform === 'mobile' ? '拖动左摇杆移动' : '[A / D] 移动 · [Space] 跳跃',
+              atMs: elapsedMs,
+            });
+          }
+        } else if (totalDisplacementPx >= FTUE_SPEC.IDLE_DISMISS_MOVE_PX || hasEverMovedKey) {
+          idleHintDismissed = true;
+        }
+      } else if (totalDisplacementPx >= FTUE_SPEC.IDLE_DISMISS_MOVE_PX) {
+        idleHintVisible = false;
+        idleHintDismissed = true;
+        idleHintDismissFadeMs = FTUE_SPEC.IDLE_DISMISS_FADE_MS;
+        events.push({ type: 'idle_move_hint_dismiss', fadeOutMs: FTUE_SPEC.IDLE_DISMISS_FADE_MS, atMs: elapsedMs });
+      }
+    }
+
+    // Beat 3: Ella welcome dialogue (proximity <= 28px or manual E interact)
+    const pos = action.pos ?? null;
+    if (pos) {
+      const distElla = Math.hypot(pos.x - FTUE_SPEC.ELLA_POS.x, pos.y - FTUE_SPEC.ELLA_POS.y);
+      const nearElla = distElla <= FTUE_SPEC.ELLA_INTERACT_DIST_PX;
+      const shouldOpenAuto = nearElla && !ellaAutoTriggered;
+      const shouldOpenManual = nearElla && Boolean(action.interact) && !dialogueOpen;
+
+      if (shouldOpenAuto || shouldOpenManual) {
+        dialogueOpen = true;
+        ellaAutoTriggered = true;
+        ellaEmotion = 'neutral';
+        ellaPortrait = 'ella_portrait';
+        if (phase === FTUE_STATES.IDLE_EXPLORE) {
+          phase = FTUE_STATES.ELLA_WELCOME;
+          phaseElapsedMs = 0;
+        }
+        if (!ftueWelcomePlayed) {
+          ftueWelcomePlayed = true;
+          recordVoice('ella_welcome');
+        }
+        events.push({ type: 'dialogue_open', emotion: ellaEmotion, portrait: ellaPortrait, crossfadeMs: FTUE_SPEC.PORTRAIT_CROSSFADE_MS, atMs: elapsedMs });
+      }
+    }
+
+    if (dialogueOpen && action.dialogueChoice !== undefined) {
+      const choiceMap = {
+        1: { emotion: 'excited', portrait: 'ella_portrait_happy' },
+        2: { emotion: 'ponder', portrait: 'ella_portrait_ponder' },
+        3: { emotion: 'worried', portrait: 'ella_portrait_worried' },
+      };
+      const picked = choiceMap[action.dialogueChoice];
+      if (picked) {
+        ellaEmotion = picked.emotion;
+        ellaPortrait = picked.portrait;
+        events.push({
+          type: 'dialogue_choice',
+          choice: action.dialogueChoice,
+          emotion: ellaEmotion,
+          portrait: ellaPortrait,
+          crossfadeMs: FTUE_SPEC.PORTRAIT_CROSSFADE_MS,
+          sfx: 'sfx_ui_bell',
+          sfxGain: 0.45,
+          atMs: elapsedMs,
+        });
+      }
+    }
+
+    if (dialogueOpen && action.closeDialogue) {
+      dialogueOpen = false;
+      events.push({ type: 'dialogue_close', atMs: elapsedMs });
+    }
+
+    // Beat 4A: Approach Z-Passage (hw_zp_obs_bypass or any fallback Z-Passage if sand-bypassed)
+    const inPortalZone =
+      Boolean(action.inAnyZPassage) ||
+      isInsideZone(pos, FTUE_SPEC.OBS_BYPASS_ZONE) ||
+      isInsideZone(pos, FTUE_SPEC.GEO_SANCTUM_ZONE);
+
+    if (inPortalZone && !ftueZDone && phase !== FTUE_STATES.COMPLETE) {
+      if (!portalBubbleVisible) {
+        portalBubbleVisible = true;
+        portalBubbleFadeMs = FTUE_SPEC.PORTAL_BUBBLE_FADE_IN_MS;
+        events.push({
+          type: 'portal_bubble_show',
+          fadeInMs: FTUE_SPEC.PORTAL_BUBBLE_FADE_IN_MS,
+          label: platform === 'mobile' ? '▲ 摇杆上推 Z3' : '[W] 走入纵深',
+          atMs: elapsedMs,
+        });
+      }
+      if (!depthGuidePlayed) {
+        depthGuidePlayed = true;
+        ellaEmotion = 'ponder';
+        ellaPortrait = 'ella_portrait_ponder';
+        recordVoice('ella_guide_depth');
+      }
+      if (phase === FTUE_STATES.IDLE_EXPLORE || phase === FTUE_STATES.ELLA_WELCOME) {
+        phase = FTUE_STATES.DEPTH_PORTAL_APPROACH;
+        phaseElapsedMs = 0;
+      }
+    }
+
+    // Beat 4B: First W/S Z-Slice Crossing ("Aha!") & Solid Wall Guard
+    const zDir = action.zDir > 0 ? 1 : action.zDir < 0 ? -1 : 0;
+    if (zDir !== 0) {
+      const clearancePx = Number.isFinite(action.targetClearancePx) ? action.targetClearancePx : FTUE_SPEC.MIN_Z_CLEARANCE_PX;
+      const targetZ = clampSliceZ(activeZ + zDir);
+      if (targetZ !== activeZ) {
+        if (clearancePx < FTUE_SPEC.MIN_Z_CLEARANCE_PX) {
+          // Blocked by solid wall: probe ±0.22 & rebound; NEVER mark ftueZDone!
+          const sfxPlayed = blockedSfxCooldownMs === 0;
+          if (sfxPlayed) blockedSfxCooldownMs = FTUE_SPEC.Z_BLOCKED_SFX_COOLDOWN_MS;
+          lastBlockedFeedback = {
+            probeOffset: zDir * Z_BLOCKED_PROBE_LIMIT,
+            flashMs: FTUE_SPEC.Z_BLOCKED_FLASH_MS,
+            shakePx: FTUE_SPEC.Z_BLOCKED_SHAKE_PX * shakeScale,
+            shakeMs: FTUE_SPEC.Z_BLOCKED_SHAKE_MS,
+            sfxPlayed,
+          };
+          events.push({ type: 'z_shift_blocked', ...lastBlockedFeedback, atMs: elapsedMs });
+        } else {
+          activeZ = targetZ;
+          if (!ftueZDone && phase !== FTUE_STATES.COMPLETE) {
+            ftueZDone = true;
+            if (portalBubbleVisible) {
+              portalBubbleVisible = false;
+              portalBubbleFadeMs = FTUE_SPEC.PORTAL_BUBBLE_DISMISS_MS;
+              events.push({ type: 'portal_bubble_dismiss', fadeOutMs: FTUE_SPEC.PORTAL_BUBBLE_DISMISS_MS, atMs: elapsedMs });
+            }
+            phase = FTUE_STATES.DEPTH_AHA;
+            phaseElapsedMs = 0;
+            events.push({
+              type: 'z_shift_aha',
+              activeZ,
+              sfx: 'sfx_z_shift',
+              sfxGain: 0.78,
+              focusShiftMs: FTUE_SPEC.Z_FOCUS_SHIFT_MS,
+              particles: FTUE_SPEC.Z_AHA_PARTICLES,
+              shakePx: FTUE_SPEC.Z_AHA_SHAKE_PX * shakeScale,
+              shakeMs: FTUE_SPEC.Z_AHA_SHAKE_MS,
+              atMs: elapsedMs,
+            });
+          } else if (phase === FTUE_STATES.DEPTH_AHA && activeZ === Z_SLICE_MAIN) {
+            phase = FTUE_STATES.OBSERVATORY_GOAL;
+            phaseElapsedMs = 0;
+          }
+        }
+      }
+    }
+
+    // Beat 5: Observatory terminal (code 7319) -> COMPLETE
+    if (action.readCodeTerminal && !launchCodeDiscovered) {
+      launchCodeDiscovered = true;
+      logUnreadDot = true;
+      phase = FTUE_STATES.COMPLETE;
+      phaseElapsedMs = 0;
+      events.push({
+        type: 'terminal_code_discovered',
+        code: FTUE_SPEC.LAUNCH_CODE,
+        sfx: 'sfx_ui_bell',
+        atMs: elapsedMs,
+      });
+    }
+
+    return getState();
+  }
+
+  function getState() {
+    return {
+      phase,
+      mode,
+      elapsedMs,
+      phaseElapsedMs,
+      inputLocked,
+      reducedMotion,
+      isVeteran,
+      activeZ,
+      idleHintVisible,
+      idleHintDismissed,
+      idleHintDismissFadeMs,
+      dialogueOpen,
+      ellaEmotion,
+      ellaPortrait,
+      ftueWelcomePlayed,
+      ftueZDone,
+      portalBubbleVisible,
+      portalBubbleFadeMs,
+      launchCodeDiscovered,
+      logUnreadDot,
+      lastBlockedFeedback,
+      emittedVoiceCounts: Object.fromEntries(emittedVoiceCounts),
+      events: [...events],
+    };
+  }
+
+  return { startFromTitle, step, getState };
+}
+
+// ============================================================================
+// 7. `eldorado_settings_v1` Persistence & Auto/High/Eco Quality Contract Model
+//    Strictly aligned with docs/v2.0-release-polish-spec.md (§0.2 & §3.1)
+// ============================================================================
+export const SETTINGS_STORAGE_KEY = 'eldorado_settings_v1';
+export const LEGACY_MUTE_STORAGE_KEY = 'eldorado_audio_muted';
+export const LEGACY_AUDIO_PREFS_V2_KEY = 'eldorado_audio_prefs_v2';
+export const SHIP_LOG_STORAGE_KEY = 'eldorado_ship_log_v1';
+
+export const SETTINGS_ALLOWED_KEYS = Object.freeze([
+  'version',
+  'master',
+  'bgm',
+  'voice',
+  'sfx',
+  'muted',
+  'subtitleEnabled',
+  'subtitleSize',
+  'shakeIntensity',
+  'quality',
+  'ftueZDone',
+  'ftueWelcomePlayed',
+]);
+
+export const QUALITY_LEVELS = Object.freeze(['auto', 'high', 'eco']);
+export const SUBTITLE_SIZES = Object.freeze(['standard', 'large']);
+export const SHAKE_INTENSITIES = Object.freeze([1, 0.5, 0]);
+export const VOLUME_SLIDER_STEP = 0.05;
+
+export function createDefaultSettingsV1({ prefersReducedMotion = false } = {}) {
+  return {
+    version: 1,
+    master: 0.85,
+    bgm: 0.70,
+    voice: 1.00,
+    sfx: 0.85,
+    muted: false,
+    subtitleEnabled: true,
+    subtitleSize: 'standard',
+    shakeIntensity: prefersReducedMotion ? 0 : 1,
+    quality: 'auto',
+    ftueZDone: false,
+    ftueWelcomePlayed: false,
+  };
+}
+
+export function clampVolumeUnit(val, fallback) {
+  if (typeof val !== 'number' || Number.isNaN(val)) return fallback;
+  if (val <= 0) return 0;
+  if (val >= 1) return 1;
+  return val;
+}
+
+export function snapVolumeStep(val, fallback = 0.85, step = VOLUME_SLIDER_STEP) {
+  const clamped = clampVolumeUnit(val, fallback);
+  const snapped = Math.round(clamped / step) * step;
+  return Math.round(Math.max(0, Math.min(1, snapped)) * 100) / 100;
+}
+
+export function sanitizeSettingsV1(raw, { prefersReducedMotion = false } = {}) {
+  const defaults = createDefaultSettingsV1({ prefersReducedMotion });
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...defaults };
+  }
+
+  const pickOwn = (k) => (Object.prototype.hasOwnProperty.call(raw, k) ? raw[k] : undefined);
+  const rawQuality = pickOwn('quality');
+  const rawSubtitleSize = pickOwn('subtitleSize');
+  const rawShake = pickOwn('shakeIntensity');
+
+  // Construct strictly with the exact 12 whitelisted schema keys (zero dirty-field / prototype pollution)
+  return {
+    version: 1,
+    master: clampVolumeUnit(pickOwn('master'), defaults.master),
+    bgm: clampVolumeUnit(pickOwn('bgm'), defaults.bgm),
+    voice: clampVolumeUnit(pickOwn('voice'), defaults.voice),
+    sfx: clampVolumeUnit(pickOwn('sfx'), defaults.sfx),
+    muted: typeof pickOwn('muted') === 'boolean' ? pickOwn('muted') : defaults.muted,
+    subtitleEnabled: typeof pickOwn('subtitleEnabled') === 'boolean' ? pickOwn('subtitleEnabled') : defaults.subtitleEnabled,
+    subtitleSize: SUBTITLE_SIZES.includes(rawSubtitleSize) ? rawSubtitleSize : defaults.subtitleSize,
+    shakeIntensity: SHAKE_INTENSITIES.includes(rawShake) ? rawShake : defaults.shakeIntensity,
+    quality: QUALITY_LEVELS.includes(rawQuality) ? rawQuality : defaults.quality,
+    ftueZDone: typeof pickOwn('ftueZDone') === 'boolean' ? pickOwn('ftueZDone') : defaults.ftueZDone,
+    ftueWelcomePlayed: typeof pickOwn('ftueWelcomePlayed') === 'boolean' ? pickOwn('ftueWelcomePlayed') : defaults.ftueWelcomePlayed,
+  };
+}
+
+export function createSettingsStore(storageMap = new Map(), { prefersReducedMotion = false } = {}) {
+  const readKey = (k) => (storageMap.has(k) ? storageMap.get(k) : null);
+  const writeKey = (k, v) => storageMap.set(k, String(v));
+
+  function load() {
+    const rawV1 = readKey(SETTINGS_STORAGE_KEY);
+    if (typeof rawV1 === 'string') {
+      try {
+        const parsed = JSON.parse(rawV1);
+        const sanitized = sanitizeSettingsV1(parsed, { prefersReducedMotion });
+        // Bidirectional check: if eldorado_audio_muted exists and was externally toggled, keep consistent on explicit sync
+        return sanitized;
+      } catch {
+        return createDefaultSettingsV1({ prefersReducedMotion });
+      }
+    }
+
+    // First boot migration from legacy eldorado_audio_prefs_v2 + eldorado_audio_muted
+    const defaults = createDefaultSettingsV1({ prefersReducedMotion });
+    let migrated = { ...defaults };
+    let didMigrate = false;
+
+    const rawLegacyV2 = readKey(LEGACY_AUDIO_PREFS_V2_KEY);
+    if (typeof rawLegacyV2 === 'string') {
+      try {
+        const legacy = JSON.parse(rawLegacyV2);
+        if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
+          migrated = sanitizeSettingsV1(
+            {
+              ...defaults,
+              master: legacy.master,
+              bgm: legacy.bgm,
+              voice: legacy.voice,
+              sfx: legacy.sfx,
+              quality: QUALITY_LEVELS.includes(legacy.quality) ? legacy.quality : 'auto',
+            },
+            { prefersReducedMotion }
+          );
+          didMigrate = true;
+        }
+      } catch {
+        // Corrupted legacy JSON degrades cleanly to defaults
+      }
+    }
+
+    const legacyMuted = readKey(LEGACY_MUTE_STORAGE_KEY);
+    if (legacyMuted === '1' || legacyMuted === '0') {
+      migrated.muted = legacyMuted === '1';
+      didMigrate = true;
+    }
+
+    if (didMigrate) {
+      save(migrated);
+    }
+    return migrated;
+  }
+
+  function save(settings) {
+    const clean = sanitizeSettingsV1(settings, { prefersReducedMotion });
+    writeKey(SETTINGS_STORAGE_KEY, JSON.stringify(clean));
+    writeKey(LEGACY_MUTE_STORAGE_KEY, clean.muted ? '1' : '0');
+    return clean;
+  }
+
+  let current = load();
+
+  function setField(key, value) {
+    if (!SETTINGS_ALLOWED_KEYS.includes(key) || key === 'version') {
+      return { ...current };
+    }
+    const next = { ...current, [key]: value };
+    current = save(next);
+    return { ...current };
+  }
+
+  function handleKeyM({ inputFocused = false, modalFocused = false } = {}) {
+    if (inputFocused || modalFocused) {
+      return { toggled: false, muted: current.muted };
+    }
+    current = save({ ...current, muted: !current.muted });
+    return { toggled: true, muted: current.muted };
+  }
+
+  function resetNewLoopShipLogOnly() {
+    storageMap.delete(SHIP_LOG_STORAGE_KEY);
+    return {
+      shipLogPresent: storageMap.has(SHIP_LOG_STORAGE_KEY),
+      settingsPreserved: storageMap.has(SETTINGS_STORAGE_KEY),
+      settings: load(),
+    };
+  }
+
+  return {
+    get: () => ({ ...current }),
+    load,
+    save: (s) => {
+      current = save(s);
+      return { ...current };
+    },
+    setField,
+    handleKeyM,
+    resetNewLoopShipLogOnly,
+  };
+}
+
+export const QUALITY_PROFILE_MATRIX = Object.freeze({
+  high: Object.freeze({
+    particleScale: 1.0,
+    envParticlesMax: 32,
+    endingParticlesMax: 190,
+    zSubSimHz: 30,
+    zChuteSimHz: 30,
+    showZPlus2Bg: true,
+    terrainEdgeLut: true,
+    lightingRays: 64,
+    maxDpr: 2.0,
+    shadowBlur: 0,
+  }),
+  eco: Object.freeze({
+    particleScale: 0.45,
+    envParticlesMax: 14,
+    endingParticlesMax: 84,
+    zSubSimHz: 12,
+    zChuteSimHz: 30,
+    showZPlus2Bg: false,
+    terrainEdgeLut: false,
+    lightingRays: 36,
+    maxDpr: 1.25,
+    shadowBlur: 0,
+  }),
+});
+
+export function createAutoQualityController({ mode = 'auto' } = {}) {
+  let qualityMode = QUALITY_LEVELS.includes(mode) ? mode : 'auto';
+  let activeTier = qualityMode === 'eco' ? 'eco' : 'high';
+  let lowFpsAccumSec = 0;
+  let highFpsAccumSec = 0;
+  let ecoLockRemainingSec = 0;
+  let roundTrips = 0;
+  let lockedInEco = false;
+
+  function setMode(nextMode) {
+    qualityMode = QUALITY_LEVELS.includes(nextMode) ? nextMode : 'auto';
+    if (qualityMode === 'high') activeTier = 'high';
+    else if (qualityMode === 'eco') activeTier = 'eco';
+    else activeTier = lockedInEco ? 'eco' : 'high';
+    lowFpsAccumSec = 0;
+    highFpsAccumSec = 0;
+    return getState();
+  }
+
+  function sample(avgFps, dtSec, { paused = false, hidden = false } = {}) {
+    const dt = Math.max(0, Number.isFinite(dtSec) ? dtSec : 0);
+    if (qualityMode !== 'auto' || paused || hidden || !Number.isFinite(avgFps) || dt === 0) {
+      return getState();
+    }
+
+    if (ecoLockRemainingSec > 0) {
+      ecoLockRemainingSec = Math.max(0, ecoLockRemainingSec - dt);
+    }
+
+    if (activeTier === 'high') {
+      if (avgFps < 48) {
+        lowFpsAccumSec += dt;
+        if (lowFpsAccumSec >= 3.0) {
+          activeTier = 'eco';
+          lowFpsAccumSec = 0;
+          highFpsAccumSec = 0;
+          ecoLockRemainingSec = 5.0;
+        }
+      } else {
+        lowFpsAccumSec = 0;
+      }
+    } else if (!lockedInEco) {
+      if (ecoLockRemainingSec === 0 && avgFps > 57) {
+        highFpsAccumSec += dt;
+        if (highFpsAccumSec >= 5.0) {
+          roundTrips += 1;
+          if (roundTrips >= 3) {
+            // Session cap reached (3 round-trips -> lock Eco for smooth framerate)
+            activeTier = 'eco';
+            lockedInEco = true;
+          } else {
+            activeTier = 'high';
+          }
+          highFpsAccumSec = 0;
+          lowFpsAccumSec = 0;
+        }
+      } else {
+        highFpsAccumSec = 0;
+      }
+    }
+
+    return getState();
+  }
+
+  function getState() {
+    return {
+      mode: qualityMode,
+      activeTier,
+      profile: QUALITY_PROFILE_MATRIX[activeTier],
+      ecoLockRemainingSec,
+      roundTrips,
+      lockedInEco,
+    };
+  }
+
+  return { setMode, sample, getState };
+}
+
+// ============================================================================
+// 8. True Ending 3-Act Timeline Pure Logic Contract Model
+//    Strictly aligned with docs/v2.0-release-polish-spec.md (§2.4 & §3.1)
+// ============================================================================
+export const TRUE_ENDING_TIMELINE_SPEC = Object.freeze({
+  TOTAL_SEC: 14.50,
+  ACT1_END_SEC: 2.05,
+  ACT2_END_SEC: 6.20,
+  ACT3_END_SEC: 14.50,
+  LETTERBOX_PCT: 10,
+  LETTERBOX_OPEN_MS: 400,
+  BGM_FADEOUT_MS: 800,
+  SYMPHONY_START_SEC: 0.04,
+  SYMPHONY_PAD_SEC: 2.02,
+  VOICE_START_SEC: 2.45,
+  VOICE_DURATION_SEC: 6.87,
+  VOICE_END_SEC: 9.32,
+  VOICE_DUCK_TARGET: 0.55,
+  SUBTITLE_ACT1_START: 0.15,
+  SUBTITLE_ACT1_END: 2.00,
+  SUBTITLE_ACT2_START: 2.45,
+  SUBTITLE_ACT2_END: 6.05,
+  SUBTITLE_ACT3_START: 6.20,
+  SUBTITLE_ACT3_END: 9.95,
+  SEAL_SFX_SEC: 1.50,
+  WHITEOUT_RAMP_START_SEC: 1.50,
+  WHITEOUT_HOLD_START_SEC: 1.65,
+  WHITEOUT_HOLD_END_SEC: 2.05,
+  WHITEOUT_FADEOUT_END_SEC: 2.65,
+  CG_DAWN_FADEIN_MS: 900,
+  ELLA_HAPPY_SEC: 7.60,
+  PANEL_REVEAL_SEC: 10.20,
+  SKIP_LOCK_SEC: 3.00,
+  SKIP_HOLD_REQUIRED_MS: 1200,
+  SKIP_AUDIO_FADEOUT_MS: 180,
+  EXIT_CAMPFIRE_BGM_FADE_MS: 1400,
+  EXIT_TITLE_BGM_FADE_MS: 1200,
+});
+
+export const TRUE_ENDING_CUES = Object.freeze([
+  { id: 'bgm_fadeout', atSec: 0.00, kind: 'audio', durationMs: 800 },
+  { id: 'letterbox_open', atSec: 0.00, kind: 'ui', pct: 10, durationMs: 400 },
+  { id: 'cg_supernova_enter', atSec: 0.00, kind: 'cg', asset: 'cg_supernova', durationMs: 400 },
+  { id: 'symphony_start', atSec: 0.04, kind: 'audio', track: 'ending_symphony_true' },
+  { id: 'subtitle_act1', atSec: 0.15, kind: 'subtitle', text: '青、金、紫三道核心流光撞进发红的太阳，四段频率扣成了完整的环……', endSec: 2.00 },
+  { id: 'sfx_seal_unlock', atSec: 1.50, kind: 'sfx', asset: 'sfx_seal_unlock', gain: 0.65 },
+  { id: 'symphony_pad_bloom', atSec: 2.02, kind: 'audio', section: 'cmaj9_pad' },
+  { id: 'act2_rebirth_enter', atSec: 2.05, kind: 'stage', act: 2 },
+  { id: 'cg_supernova_unload', atSec: 2.05, kind: 'cg', asset: 'cg_supernova', action: 'unload' },
+  { id: 'voice_ending_true_start', atSec: 2.45, kind: 'voice', asset: 'ending_true', priority: 'P0', duckTarget: 0.55 },
+  { id: 'subtitle_act2', atSec: 2.45, kind: 'subtitle', text: '循环终于落幕了。屏息后的纯白散开——新的星海正在点亮。', endSec: 6.05 },
+  { id: 'act3_dawn_enter', atSec: 6.20, kind: 'stage', act: 3 },
+  { id: 'cg_ending_true_enter', atSec: 6.20, kind: 'cg', asset: 'cg_ending_true', durationMs: 900 },
+  { id: 'subtitle_act3', atSec: 6.20, kind: 'subtitle', text: '看啊，这簇篝火永远不会熄灭——明天真的来了。', endSec: 9.95 },
+  { id: 'portrait_ella_happy_enter', atSec: 7.60, kind: 'portrait', asset: 'ella_portrait_happy', durationMs: 450 },
+  { id: 'voice_ending_true_end', atSec: 9.32, kind: 'voice', asset: 'ending_true', action: 'end', releaseMs: 900 },
+  { id: 'subtitle_fadeout', atSec: 9.95, kind: 'fadeout', target: 'subtitle', durationMs: 400 },
+  { id: 'ending_panel_reveal', atSec: 10.20, kind: 'ui', panel: 'true-ending', durationMs: 500 },
+  { id: 'timeline_complete', atSec: 14.50, kind: 'stage', action: 'complete' },
+]);
+
+export function computeTrueEndingVisualAt(elapsedSec, { reducedMotion = false } = {}) {
+  const t = Math.max(0, Math.min(TRUE_ENDING_TIMELINE_SPEC.TOTAL_SEC, Number.isFinite(elapsedSec) ? elapsedSec : 0));
+
+  let act = 1;
+  let actName = 'ACT1_CRITICAL';
+  let actProgress = 0;
+  if (t < TRUE_ENDING_TIMELINE_SPEC.ACT1_END_SEC) {
+    act = 1;
+    actName = 'ACT1_CRITICAL';
+    actProgress = t / TRUE_ENDING_TIMELINE_SPEC.ACT1_END_SEC;
+  } else if (t < TRUE_ENDING_TIMELINE_SPEC.ACT2_END_SEC) {
+    act = 2;
+    actName = 'ACT2_REBIRTH';
+    actProgress = (t - TRUE_ENDING_TIMELINE_SPEC.ACT1_END_SEC) / (TRUE_ENDING_TIMELINE_SPEC.ACT2_END_SEC - TRUE_ENDING_TIMELINE_SPEC.ACT1_END_SEC);
+  } else {
+    act = 3;
+    actName = 'ACT3_DAWN_FINALE';
+    actProgress = (t - TRUE_ENDING_TIMELINE_SPEC.ACT2_END_SEC) / (TRUE_ENDING_TIMELINE_SPEC.ACT3_END_SEC - TRUE_ENDING_TIMELINE_SPEC.ACT2_END_SEC);
+  }
+
+  // Whiteout flash curve (exact match to EndingScene.ts + reduced-motion warm gold downgrade)
+  let whiteoutAlpha = 0;
+  if (t >= 1.50 && t < 1.65) {
+    whiteoutAlpha = (t - 1.50) / 0.15;
+  } else if (t >= 1.65 && t <= 2.05) {
+    whiteoutAlpha = 1.0;
+  } else if (t > 2.05 && t <= 2.65) {
+    const u = (t - 2.05) / 0.60;
+    whiteoutAlpha = 1 - u * u * (3 - 2 * u);
+  }
+  const flashColor = reducedMotion ? '#ffe4a8' : '#ffffff';
+  const effectiveFlashAlpha = reducedMotion ? Math.min(0.55, whiteoutAlpha * 0.55) : whiteoutAlpha;
+
+  // Ken Burns scales (frozen at 1.00 under reducedMotion)
+  const supernovaScale = reducedMotion ? 1.0 : 1.0 + 0.07 * Math.min(1, t / 1.65);
+  const dawnScale =
+    t < 6.20 || reducedMotion
+      ? 1.0
+      : 1.06 - 0.06 * Math.min(1, (t - 6.20) / 6.0);
+
+  return {
+    elapsedSec: t,
+    progress: t / TRUE_ENDING_TIMELINE_SPEC.TOTAL_SEC,
+    act,
+    actName,
+    actProgress: Math.max(0, Math.min(1, actProgress)),
+    cgSupernovaOpacity: t < 2.05 ? Math.min(0.68, (t / 0.40) * 0.68) : 0,
+    cgEndingTrueOpacity: t >= 6.20 ? Math.min(1.0, (t - 6.20) / 0.90) : 0,
+    flashColor,
+    effectiveFlashAlpha,
+    supernovaScale,
+    dawnScale,
+  };
+}
+
+export function createTrueEndingTimeline({ reducedMotion = false } = {}) {
+  let elapsedSec = 0;
+  let nextCueIdx = 0;
+  let gameplayInputLocked = true;
+  let letterboxPct = TRUE_ENDING_TIMELINE_SPEC.LETTERBOX_PCT;
+  let skipHoldMs = 0;
+  let skipped = false;
+  let completed = false;
+  let panelRevealed = false;
+  let exitOutcome = null;
+
+  const firedCues = [];
+  const firedIds = new Set();
+
+  function emitCue(cue) {
+    if (firedIds.has(cue.id)) return;
+    firedIds.add(cue.id);
+    firedCues.push({ ...cue, triggeredAtSec: elapsedSec });
+    if (cue.id === 'ending_panel_reveal') panelRevealed = true;
+    if (cue.id === 'timeline_complete') completed = true;
+  }
+
+  function flushDueCues() {
+    while (nextCueIdx < TRUE_ENDING_CUES.length && TRUE_ENDING_CUES[nextCueIdx].atSec <= elapsedSec + 1e-9) {
+      emitCue(TRUE_ENDING_CUES[nextCueIdx]);
+      nextCueIdx++;
+    }
+  }
+
+  // Emit t=0 entry cues immediately upon timeline creation
+  flushDueCues();
+
+  function tick(dtSec, { holdSkip = false } = {}) {
+    const dt = Math.max(0, Number.isFinite(dtSec) ? dtSec : 0);
+    if (skipped || completed || exitOutcome !== null) {
+      return getState();
+    }
+
+    elapsedSec = Math.min(TRUE_ENDING_TIMELINE_SPEC.TOTAL_SEC, elapsedSec + dt);
+    flushDueCues();
+
+    // Skip protection: strictly locked before T=3.0s; requires 1200ms continuous hold after T>=3.0s
+    if (elapsedSec < TRUE_ENDING_TIMELINE_SPEC.SKIP_LOCK_SEC) {
+      skipHoldMs = 0;
+    } else if (holdSkip) {
+      skipHoldMs += dt * 1000;
+      if (skipHoldMs >= TRUE_ENDING_TIMELINE_SPEC.SKIP_HOLD_REQUIRED_MS) {
+        skipped = true;
+        completed = true;
+        panelRevealed = true;
+        skipHoldMs = TRUE_ENDING_TIMELINE_SPEC.SKIP_HOLD_REQUIRED_MS;
+        emitCue({
+          id: 'skip_settled',
+          atSec: elapsedSec,
+          kind: 'skip',
+          audioFadeOutMs: TRUE_ENDING_TIMELINE_SPEC.SKIP_AUDIO_FADEOUT_MS,
+          cgSettled: 'cg_ending_true',
+          panelRevealed: true,
+        });
+      }
+    } else {
+      // Smoothly reset hold progress to 0 upon early release
+      skipHoldMs = 0;
+    }
+
+    return getState();
+  }
+
+  function finishExit(action) {
+    if (exitOutcome !== null) {
+      return { accepted: false, reason: 'already_exited', exitOutcome };
+    }
+    if (!panelRevealed && !completed && !skipped) {
+      return { accepted: false, reason: 'panel_not_ready', exitOutcome: null };
+    }
+    if (action !== 'return_campfire' && action !== 'return_title') {
+      return { accepted: false, reason: 'invalid_exit_action', exitOutcome: null };
+    }
+
+    const bgmTarget = action === 'return_campfire' ? 'bgm_surface' : 'bgm_title';
+    const bgmFadeInMs =
+      action === 'return_campfire'
+        ? TRUE_ENDING_TIMELINE_SPEC.EXIT_CAMPFIRE_BGM_FADE_MS
+        : TRUE_ENDING_TIMELINE_SPEC.EXIT_TITLE_BGM_FADE_MS;
+
+    letterboxPct = 0;
+    gameplayInputLocked = false;
+    exitOutcome = {
+      action,
+      sfx: 'sfx_ui_bell',
+      bgmTarget,
+      bgmFadeInMs,
+      letterboxPct: 0,
+      gameplayInputLocked: false,
+    };
+    return { accepted: true, exitOutcome };
+  }
+
+  function getState() {
+    const visual = skipped
+      ? {
+          ...computeTrueEndingVisualAt(TRUE_ENDING_TIMELINE_SPEC.TOTAL_SEC, { reducedMotion }),
+          cgSupernovaOpacity: 0,
+          cgEndingTrueOpacity: 1,
+          dawnScale: 1.0,
+          effectiveFlashAlpha: 0,
+        }
+      : computeTrueEndingVisualAt(elapsedSec, { reducedMotion });
+
+    return {
+      ...visual,
+      gameplayInputLocked,
+      letterboxPct,
+      skipUnlocked: elapsedSec >= TRUE_ENDING_TIMELINE_SPEC.SKIP_LOCK_SEC,
+      skipHoldMs,
+      skipProgress: Math.min(1, skipHoldMs / TRUE_ENDING_TIMELINE_SPEC.SKIP_HOLD_REQUIRED_MS),
+      skipped,
+      completed,
+      panelRevealed,
+      exitOutcome,
+      firedCues: [...firedCues],
+    };
+  }
+
+  return { tick, finishExit, getState };
+}
+
+// ============================================================================
+// NEW TEST SUITES [6], [7], [8] — Aligned with docs/v2.0-release-polish-spec.md
+// ============================================================================
+
+describe('v2.0 Contract [6] First-90s FTUE state machine, idle hint, Z-shift Aha! & veteran/reduced-motion rules', () => {
+  test('walks through full 90s FTUE progression (Title -> Wake -> Ella -> Portal -> Z-Shift Aha! -> Code 7319 Complete)', () => {
+    const ftue = createFtueStateMachine({ platform: 'pc' });
+    assert.equal(ftue.getState().phase, FTUE_STATES.TITLE_LAUNCH);
+    assert.equal(ftue.getState().inputLocked, true);
+
+    // Beat 1: Title launch (450ms fade + sfx_ui_bell + 1500ms BGM crossfade)
+    assert.equal(ftue.startFromTitle({ triggerKey: 'invalid' }).accepted, false);
+    const launch = ftue.startFromTitle({ triggerKey: 'Enter' });
+    assert.equal(launch.accepted, true);
+    assert.equal(launch.fadeMs, 450);
+    // Double-click start is idempotent
+    assert.equal(ftue.startFromTitle({ triggerKey: 'click' }).accepted, false);
+
+    ftue.step(450);
+    assert.equal(ftue.getState().phase, FTUE_STATES.CAMPFIRE_WAKE);
+    assert.equal(ftue.getState().mode, 'PLANET');
+    assert.equal(ftue.getState().inputLocked, true);
+
+    // Beat 2: First 0.9s input lock prevents accidental jump; directional input after 900ms hands control over
+    ftue.step(500, { jump: true });
+    assert.equal(ftue.getState().inputLocked, true);
+    assert.equal(ftue.getState().phase, FTUE_STATES.CAMPFIRE_WAKE);
+
+    ftue.step(450, { moveX: 1, moveDxPx: 10 });
+    assert.equal(ftue.getState().inputLocked, false);
+    assert.equal(ftue.getState().phase, FTUE_STATES.IDLE_EXPLORE);
+
+    // Beat 3: Approach npc_ela (126, 156) within <= 28px -> neutral + ella_welcome, choices switch excited/ponder/worried
+    ftue.step(500, { pos: { x: 112, y: 156 }, moveX: 1, moveDxPx: 14 });
+    let st = ftue.getState();
+    assert.equal(st.phase, FTUE_STATES.ELLA_WELCOME);
+    assert.equal(st.dialogueOpen, true);
+    assert.equal(st.ellaEmotion, 'neutral');
+    assert.equal(st.ellaPortrait, 'ella_portrait');
+    assert.equal(st.ftueWelcomePlayed, true);
+    assert.equal(st.emittedVoiceCounts.ella_welcome, 1);
+
+    ftue.step(200, { dialogueChoice: 1 });
+    assert.equal(ftue.getState().ellaEmotion, 'excited');
+    assert.equal(ftue.getState().ellaPortrait, 'ella_portrait_happy');
+    ftue.step(200, { dialogueChoice: 3 });
+    assert.equal(ftue.getState().ellaEmotion, 'worried');
+    assert.equal(ftue.getState().ellaPortrait, 'ella_portrait_worried');
+    ftue.step(200, { dialogueChoice: 2 });
+    assert.equal(ftue.getState().ellaEmotion, 'ponder');
+    assert.equal(ftue.getState().ellaPortrait, 'ella_portrait_ponder');
+    ftue.step(100, { closeDialogue: true });
+    assert.equal(ftue.getState().dialogueOpen, false);
+
+    // Beat 4A: Enter hw_zp_obs_bypass (382..416, 124..158) -> W bubble (220ms) + ella_guide_depth
+    ftue.step(1000, { pos: { x: 400, y: 140 }, moveX: 1, moveDxPx: 12 });
+    st = ftue.getState();
+    assert.equal(st.phase, FTUE_STATES.DEPTH_PORTAL_APPROACH);
+    assert.equal(st.portalBubbleVisible, true);
+    assert.equal(st.portalBubbleFadeMs, 220);
+    assert.equal(st.emittedVoiceCounts.ella_guide_depth, 1);
+
+    // Beat 4B: Press W with >= 18px clearance -> Z=3 Aha! burst (140ms focus, 8 particles, 0.6px shake, ftueZDone=true)
+    ftue.step(200, { pos: { x: 400, y: 140 }, zDir: +1, targetClearancePx: 24 });
+    st = ftue.getState();
+    assert.equal(st.phase, FTUE_STATES.DEPTH_AHA);
+    assert.equal(st.activeZ, 3);
+    assert.equal(st.ftueZDone, true);
+    assert.equal(st.portalBubbleVisible, false);
+    assert.equal(st.portalBubbleFadeMs, 180);
+    const ahaEvt = st.events.find((e) => e.type === 'z_shift_aha');
+    assert.ok(ahaEvt);
+    assert.equal(ahaEvt.sfx, 'sfx_z_shift');
+    assert.equal(ahaEvt.focusShiftMs, 140);
+    assert.equal(ahaEvt.particles, 8);
+    assert.equal(ahaEvt.shakePx, 0.6);
+
+    // Step back to Z=2 at observatory atrium -> OBSERVATORY_GOAL -> Read code terminal 7319 -> COMPLETE
+    ftue.step(300, { pos: { x: 428, y: 140 }, zDir: -1, targetClearancePx: 24 });
+    assert.equal(ftue.getState().phase, FTUE_STATES.OBSERVATORY_GOAL);
+    assert.equal(ftue.getState().activeZ, 2);
+
+    ftue.step(300, { pos: { x: 452, y: 152 }, readCodeTerminal: true });
+    st = ftue.getState();
+    assert.equal(st.phase, FTUE_STATES.COMPLETE);
+    assert.equal(st.launchCodeDiscovered, true);
+    assert.equal(st.logUnreadDot, true);
+    assert.ok(st.events.some((e) => e.type === 'terminal_code_discovered' && e.code === '7319'));
+  });
+
+  test('triggers 15s idle move hint on no-input standstill and dismisses permanently in 200ms after >=8px movement', () => {
+    const ftue = createFtueStateMachine({ platform: 'mobile' });
+    ftue.startFromTitle({ triggerKey: 'touch' });
+    ftue.step(450);
+    ftue.step(1400); // complete swoop cleanly without pressing any key
+    assert.equal(ftue.getState().phase, FTUE_STATES.IDLE_EXPLORE);
+    assert.equal(ftue.getState().idleHintVisible, false);
+
+    // 14.9s standstill (< 6px drift): hint still hidden
+    ftue.step(14900, { moveDxPx: 5 });
+    assert.equal(ftue.getState().idleHintVisible, false);
+
+    // Cross 15.0s threshold -> mobile pulse hint appears with zero voice interruption
+    ftue.step(100);
+    let st = ftue.getState();
+    assert.equal(st.idleHintVisible, true);
+    assert.deepEqual(st.emittedVoiceCounts, {});
+    const showEvt = st.events.find((e) => e.type === 'idle_move_hint_show');
+    assert.equal(showEvt.hintText, '拖动左摇杆移动');
+
+    // Moving >= 8px dismisses hint within 200ms; subsequent 20s idle NEVER re-triggers it
+    ftue.step(100, { moveX: 1, moveDxPx: 8 });
+    st = ftue.getState();
+    assert.equal(st.idleHintVisible, false);
+    assert.equal(st.idleHintDismissed, true);
+    assert.equal(st.idleHintDismissFadeMs, 200);
+
+    ftue.step(20000);
+    assert.equal(ftue.getState().idleHintVisible, false);
+    assert.equal(ftue.getState().events.filter((e) => e.type === 'idle_move_hint_show').length, 1);
+  });
+
+  test('guards solid-wall Z-shift (<18px) against false ftueZDone, supports sand-bypass fallback & prevents re-entry duplicates', () => {
+    const ftue = createFtueStateMachine();
+    ftue.startFromTitle({ triggerKey: 'Space' });
+    ftue.step(450);
+    ftue.step(1400);
+
+    // Player uses sample gun to vacuum sand & skips hw_zp_obs_bypass -> ftueZDone remains false
+    ftue.step(200, { pos: { x: 405, y: 150 }, sampleGun: 'vacuum' });
+    assert.equal(ftue.getState().ftueZDone, false);
+
+    // Later approaches hw_zp_geo_sanctum -> reuses 220ms bubble + single ella_guide_depth
+    ftue.step(200, { pos: { x: 575, y: 240 } });
+    assert.equal(ftue.getState().portalBubbleVisible, true);
+    assert.equal(ftue.getState().emittedVoiceCounts.ella_guide_depth, 1);
+
+    // Leave and re-enter portal multiple times -> ZERO duplicate ella_guide_depth playback
+    ftue.step(200, { pos: { x: 500, y: 240 } });
+    ftue.step(200, { pos: { x: 575, y: 240 } });
+    assert.equal(ftue.getState().emittedVoiceCounts.ella_guide_depth, 1);
+
+    // Attempt W into solid wall (clearance 10px < 18px): probe ±0.22 + 260ms SFX cooldown, ftueZDone stays false
+    ftue.step(50, { pos: { x: 575, y: 240 }, zDir: +1, targetClearancePx: 10 });
+    let st = ftue.getState();
+    assert.equal(st.ftueZDone, false);
+    assert.equal(st.activeZ, 2);
+    assert.equal(st.lastBlockedFeedback.probeOffset, 0.22);
+    assert.equal(st.lastBlockedFeedback.sfxPlayed, true);
+
+    // Immediate retry within 260ms throttles SFX
+    ftue.step(100, { pos: { x: 575, y: 240 }, zDir: +1, targetClearancePx: 10 });
+    assert.equal(ftue.getState().lastBlockedFeedback.sfxPlayed, false);
+
+    // Valid crossing sets ftueZDone = true; re-entering portal afterward never re-shows bubble
+    ftue.step(200, { pos: { x: 575, y: 240 }, zDir: +1, targetClearancePx: 20 });
+    assert.equal(ftue.getState().ftueZDone, true);
+    assert.equal(ftue.getState().portalBubbleVisible, false);
+
+    ftue.step(200, { pos: { x: 400, y: 140 } });
+    assert.equal(ftue.getState().portalBubbleVisible, false);
+    assert.equal(ftue.getState().emittedVoiceCounts.ella_guide_depth, 1);
+  });
+
+  test('applies veteran-save streamlining (keeps first-time Z bubble if upgrading) and reduced-motion timings/zero shake', () => {
+    const veteran = createFtueStateMachine({
+      shipLog: { loopCount: 3, hasLinkedStatue: true },
+      settings: { ftueZDone: false, ftueWelcomePlayed: false, shakeIntensity: 0 },
+      prefersReducedMotion: true,
+    });
+
+    // Reduced-motion title fade (200ms) & swoop (300ms)
+    const launch = veteran.startFromTitle({ triggerKey: 'click' });
+    assert.equal(launch.fadeMs, 200);
+    veteran.step(200);
+    assert.equal(veteran.getState().phase, FTUE_STATES.CAMPFIRE_WAKE);
+    veteran.step(300);
+    assert.equal(veteran.getState().phase, FTUE_STATES.IDLE_EXPLORE);
+
+    // Veteran skips 15s idle move hint and skips auto ella_welcome
+    veteran.step(16000);
+    assert.equal(veteran.getState().idleHintVisible, false);
+    veteran.step(100, { pos: { x: 120, y: 156 } });
+    assert.equal(veteran.getState().dialogueOpen, false);
+    assert.equal(veteran.getState().emittedVoiceCounts.ella_welcome, undefined);
+
+    // Upgrading veteran with ftueZDone=false still gets single-time W bubble + ella_guide_depth, with 0 shake
+    veteran.step(100, { pos: { x: 400, y: 140 } });
+    assert.equal(veteran.getState().portalBubbleVisible, true);
+    assert.equal(veteran.getState().emittedVoiceCounts.ella_guide_depth, 1);
+
+    veteran.step(100, { pos: { x: 400, y: 140 }, zDir: +1, targetClearancePx: 22 });
+    const ahaEvt = veteran.getState().events.find((e) => e.type === 'z_shift_aha');
+    assert.equal(ahaEvt.shakePx, 0);
+    assert.equal(veteran.getState().ftueZDone, true);
+  });
+});
+
+describe('v2.0 Contract [7] eldorado_settings_v1 persistence, clamping, corruption recovery & quality matrix', () => {
+  test('enforces exact 12-key schema defaults, prefers-reduced-motion default, round-trip & ShipLog decoupling', () => {
+    const defNormal = createDefaultSettingsV1({ prefersReducedMotion: false });
+    const defReduced = createDefaultSettingsV1({ prefersReducedMotion: true });
+
+    assert.deepEqual(Object.keys(defNormal).sort(), [...SETTINGS_ALLOWED_KEYS].sort());
+    assert.equal(defNormal.version, 1);
+    assert.equal(defNormal.master, 0.85);
+    assert.equal(defNormal.bgm, 0.70);
+    assert.equal(defNormal.voice, 1.00);
+    assert.equal(defNormal.sfx, 0.85);
+    assert.equal(defNormal.muted, false);
+    assert.equal(defNormal.subtitleEnabled, true);
+    assert.equal(defNormal.subtitleSize, 'standard');
+    assert.equal(defNormal.shakeIntensity, 1);
+    assert.equal(defReduced.shakeIntensity, 0);
+    assert.equal(defNormal.quality, 'auto');
+    assert.equal(defNormal.ftueZDone, false);
+    assert.equal(defNormal.ftueWelcomePlayed, false);
+
+    // Round-trip persistence + ShipLog v7 strict decoupling on new-loop reset
+    const storage = new Map();
+    storage.set(SHIP_LOG_STORAGE_KEY, JSON.stringify({ version: 7, loopCount: 4 }));
+    const store = createSettingsStore(storage);
+    store.save({
+      ...defNormal,
+      master: 0.60,
+      bgm: 0.45,
+      voice: 0.90,
+      sfx: 0.50,
+      muted: true,
+      subtitleEnabled: false,
+      subtitleSize: 'large',
+      shakeIntensity: 0.5,
+      quality: 'eco',
+      ftueZDone: true,
+      ftueWelcomePlayed: true,
+    });
+
+    const reloaded = createSettingsStore(storage).get();
+    assert.deepEqual(reloaded, {
+      version: 1,
+      master: 0.60,
+      bgm: 0.45,
+      voice: 0.90,
+      sfx: 0.50,
+      muted: true,
+      subtitleEnabled: false,
+      subtitleSize: 'large',
+      shakeIntensity: 0.5,
+      quality: 'eco',
+      ftueZDone: true,
+      ftueWelcomePlayed: true,
+    });
+    assert.equal(storage.get(LEGACY_MUTE_STORAGE_KEY), '1');
+
+    // Resetting new loop clears ONLY eldorado_ship_log_v1 and preserves eldorado_settings_v1 intact
+    const resetRes = store.resetNewLoopShipLogOnly();
+    assert.equal(resetRes.shipLogPresent, false);
+    assert.equal(resetRes.settingsPreserved, true);
+    assert.deepEqual(resetRes.settings, reloaded);
+  });
+
+  test('clamps volume sliders, enforces 5% step snapping, syncs KeyM/eldorado_audio_muted & migrates legacy v2 prefs', () => {
+    // Slider clamping & 5% stepping
+    assert.equal(clampVolumeUnit(-0.5, 0.85), 0);
+    assert.equal(clampVolumeUnit(-Infinity, 0.85), 0);
+    assert.equal(clampVolumeUnit(1.5, 0.85), 1);
+    assert.equal(clampVolumeUnit(Infinity, 0.85), 1);
+    assert.equal(clampVolumeUnit(NaN, 0.70), 0.70);
+    assert.equal(clampVolumeUnit('0.4', 0.70), 0.70);
+    assert.equal(snapVolumeStep(0.73), 0.75);
+    assert.equal(snapVolumeStep(0.02), 0);
+    assert.equal(snapVolumeStep(1.2), 1);
+
+    // First-boot auto-migration from eldorado_audio_prefs_v2 + eldorado_audio_muted
+    const storage = new Map();
+    storage.set(
+      LEGACY_AUDIO_PREFS_V2_KEY,
+      JSON.stringify({ master: 0.95, bgm: 0.40, voice: 1.5, sfx: -0.2, quality: 'high', extraJunk: 'drop-me' })
+    );
+    storage.set(LEGACY_MUTE_STORAGE_KEY, '1');
+
+    const store = createSettingsStore(storage);
+    const migrated = store.get();
+    assert.equal(migrated.master, 0.95);
+    assert.equal(migrated.bgm, 0.40);
+    assert.equal(migrated.voice, 1.00);
+    assert.equal(migrated.sfx, 0.00);
+    assert.equal(migrated.muted, true);
+    assert.equal(migrated.quality, 'high');
+    assert.equal(Object.prototype.hasOwnProperty.call(migrated, 'extraJunk'), false);
+    assert.equal(storage.has(SETTINGS_STORAGE_KEY), true);
+
+    // KeyM toggles mute + syncs eldorado_audio_muted while preserving slider values; ignored when input/modal focused
+    assert.equal(store.handleKeyM({ inputFocused: true }).toggled, false);
+    assert.equal(store.handleKeyM({ modalFocused: true }).toggled, false);
+    assert.equal(store.get().muted, true);
+
+    const unmuted = store.handleKeyM();
+    assert.equal(unmuted.toggled, true);
+    assert.equal(unmuted.muted, false);
+    assert.equal(storage.get(LEGACY_MUTE_STORAGE_KEY), '0');
+    assert.equal(store.get().bgm, 0.40, 'Unmuting must preserve underlying slider value');
+  });
+
+  test('validates enums strictly and recovers gracefully from corrupted JSON & prototype-pollution payloads (zero crash, zero dirty fields)', () => {
+    const corruptPayloads = [
+      '{broken json',
+      '',
+      'null',
+      '[]',
+      '42',
+      '"hello"',
+      '{"version":999,"quality":"ultra","subtitleSize":"huge","shakeIntensity":0.75,"master":"bad","muted":"yes"}',
+    ];
+
+    const expectedDefaults = createDefaultSettingsV1();
+    for (const payload of corruptPayloads) {
+      const storage = new Map([[SETTINGS_STORAGE_KEY, payload]]);
+      const loaded = createSettingsStore(storage).get();
+      assert.deepEqual(loaded, expectedDefaults, `Failed clean fallback for payload: ${payload}`);
+      assert.deepEqual(Object.keys(loaded).sort(), [...SETTINGS_ALLOWED_KEYS].sort());
+    }
+
+    // Prototype pollution & unknown extra keys stripped completely
+    const hostileJson =
+      '{"version":2,"master":0.5,"quality":"eco","__proto__":{"polluted":true},"constructor":{"bad":1},"unknownKey":"dirty","bgm":null}';
+    const storage = new Map([[SETTINGS_STORAGE_KEY, hostileJson]]);
+    const loaded = createSettingsStore(storage).get();
+    assert.equal(({}).polluted, undefined, 'Object.prototype must never be polluted');
+    assert.deepEqual(Object.keys(loaded).sort(), [...SETTINGS_ALLOWED_KEYS].sort());
+    assert.equal(loaded.version, 1);
+    assert.equal(loaded.master, 0.5);
+    assert.equal(loaded.bgm, 0.70);
+    assert.equal(loaded.quality, 'eco');
+    assert.equal(Object.prototype.hasOwnProperty.call(loaded, 'unknownKey'), false);
+  });
+
+  test('enforces High/Eco degradation matrix and Auto dynamic FPS hysteresis (3s <48fps -> Eco, 5s lock, 5s >57fps -> High, 3-trip cap)', () => {
+    // Matrix contract checks
+    assert.equal(QUALITY_PROFILE_MATRIX.high.envParticlesMax, 32);
+    assert.equal(QUALITY_PROFILE_MATRIX.high.endingParticlesMax, 190);
+    assert.equal(QUALITY_PROFILE_MATRIX.high.lightingRays, 64);
+    assert.equal(QUALITY_PROFILE_MATRIX.high.maxDpr, 2.0);
+    assert.equal(QUALITY_PROFILE_MATRIX.high.shadowBlur, 0);
+
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.particleScale, 0.45);
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.envParticlesMax, 14);
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.endingParticlesMax, 84);
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.zSubSimHz, 12);
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.zChuteSimHz, 30);
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.showZPlus2Bg, false);
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.terrainEdgeLut, false);
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.lightingRays, 36);
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.maxDpr, 1.25);
+    assert.equal(QUALITY_PROFILE_MATRIX.eco.shadowBlur, 0);
+
+    const ctrl = createAutoQualityController({ mode: 'auto' });
+    assert.equal(ctrl.getState().activeTier, 'high');
+
+    // Paused / backgrounded low-FPS frames must NOT trigger downgrade
+    ctrl.sample(20, 5.0, { paused: true });
+    ctrl.sample(20, 5.0, { hidden: true });
+    assert.equal(ctrl.getState().activeTier, 'high');
+
+    // 2.9s < 48 FPS does not downgrade yet; 3.0s downgrades to Eco with 5.0s lock
+    ctrl.sample(44, 2.9);
+    assert.equal(ctrl.getState().activeTier, 'high');
+    ctrl.sample(44, 0.1);
+    assert.equal(ctrl.getState().activeTier, 'eco');
+    assert.equal(ctrl.getState().ecoLockRemainingSec, 5.0);
+
+    // High FPS during 5.0s lock does not recover prematurely
+    ctrl.sample(60, 4.9);
+    assert.equal(ctrl.getState().activeTier, 'eco');
+    ctrl.sample(60, 0.1); // finishes 5.0s lock
+    assert.equal(ctrl.getState().activeTier, 'eco');
+
+    // Sustained > 57 FPS for 5.0s recovers to High (roundTrip 1)
+    ctrl.sample(59, 5.0);
+    assert.equal(ctrl.getState().activeTier, 'high');
+    assert.equal(ctrl.getState().roundTrips, 1);
+
+    // Round-trip 2 -> High, then Round-trip 3 -> locked permanently in Eco for session
+    ctrl.sample(40, 3.0);
+    ctrl.sample(60, 5.0);
+    ctrl.sample(60, 5.0);
+    assert.equal(ctrl.getState().activeTier, 'high');
+    assert.equal(ctrl.getState().roundTrips, 2);
+
+    ctrl.sample(40, 3.0);
+    ctrl.sample(60, 5.0);
+    ctrl.sample(60, 5.0);
+    assert.equal(ctrl.getState().activeTier, 'eco');
+    assert.equal(ctrl.getState().lockedInEco, true);
+    assert.equal(ctrl.getState().roundTrips, 3);
+  });
+});
+
+describe('v2.0 Contract [8] True Ending 3-act timeline, monotonic cue dispatch, skip lock & terminal closure', () => {
+  test('aligns 3-act boundaries, normalized progress, ending_true manifest duration (6.87s) & reduced-motion flash downgrade', () => {
+    const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+    assert.equal(manifest.voice.ending_true.duration_sec, TRUE_ENDING_TIMELINE_SPEC.VOICE_DURATION_SEC);
+    assert.ok(
+      Math.abs(
+        TRUE_ENDING_TIMELINE_SPEC.VOICE_START_SEC +
+          TRUE_ENDING_TIMELINE_SPEC.VOICE_DURATION_SEC -
+          TRUE_ENDING_TIMELINE_SPEC.VOICE_END_SEC
+      ) < 1e-9
+    );
+
+    // Act 1 / Act 2 / Act 3 exact boundaries & monotonic normalized progress [0, 1]
+    const samples = [0, 1.0, 1.65, 2.049, 2.05, 4.0, 6.199, 6.20, 10.20, 14.50];
+    let prevProgress = -1;
+    for (const t of samples) {
+      const v = computeTrueEndingVisualAt(t);
+      assert.ok(v.progress >= 0 && v.progress <= 1 && v.progress >= prevProgress);
+      assert.ok(v.actProgress >= 0 && v.actProgress <= 1);
+      prevProgress = v.progress;
+    }
+
+    assert.equal(computeTrueEndingVisualAt(0.0).act, 1);
+    assert.equal(computeTrueEndingVisualAt(2.04).act, 1);
+    assert.equal(computeTrueEndingVisualAt(2.05).act, 2);
+    assert.equal(computeTrueEndingVisualAt(6.19).act, 2);
+    assert.equal(computeTrueEndingVisualAt(6.20).act, 3);
+    assert.equal(computeTrueEndingVisualAt(14.50).act, 3);
+    assert.equal(computeTrueEndingVisualAt(14.50).progress, 1);
+    assert.equal(computeTrueEndingVisualAt(999).progress, 1);
+
+    // Pure white 0.40s breath-hold (1.65..2.05) + smoothstep fadeout (2.05..2.65)
+    assert.equal(computeTrueEndingVisualAt(1.65).effectiveFlashAlpha, 1.0);
+    assert.equal(computeTrueEndingVisualAt(2.05).effectiveFlashAlpha, 1.0);
+    assert.equal(computeTrueEndingVisualAt(2.05).cgSupernovaOpacity, 0);
+    const midFade = computeTrueEndingVisualAt(2.35).effectiveFlashAlpha;
+    assert.ok(Math.abs(midFade - 0.5) < 1e-9);
+    assert.equal(computeTrueEndingVisualAt(2.65).effectiveFlashAlpha, 0);
+
+    // Reduced-motion mode: warm gold #ffe4a8 alpha <= 0.55 & Ken Burns frozen at 1.00
+    const rmHold = computeTrueEndingVisualAt(1.85, { reducedMotion: true });
+    assert.equal(rmHold.flashColor, '#ffe4a8');
+    assert.ok(rmHold.effectiveFlashAlpha <= 0.55 + 1e-9);
+    assert.equal(rmHold.supernovaScale, 1.0);
+    assert.equal(computeTrueEndingVisualAt(8.0, { reducedMotion: true }).dawnScale, 1.0);
+  });
+
+  test('fires every event/subtitle/voice/portrait/fadeout cue strictly monotonically with zero misses or duplicates across stepping cadences', () => {
+    const cadences = [
+      { name: '60fps fine steps', steps: Array(900).fill(1 / 60) },
+      { name: 'coarse 250ms steps', steps: Array(65).fill(0.25) },
+      { name: 'irregular lag spikes + weird dt', steps: [0, -1, NaN, 2.1, 0.35, 3.8, 0, 4.1, 4.5, 2.0] },
+    ];
+
+    const expectedIds = TRUE_ENDING_CUES.map((c) => c.id);
+
+    for (const c of cadences) {
+      const tl = createTrueEndingTimeline();
+      for (const dt of c.steps) {
+        tl.tick(dt);
+      }
+      const st = tl.getState();
+      assert.equal(st.completed, true, `${c.name}: must reach completed terminal state`);
+      assert.equal(st.panelRevealed, true, `${c.name}: ending panel must be revealed`);
+      assert.equal(st.progress, 1, `${c.name}: normalized progress must reach 1`);
+
+      const firedIds = st.firedCues.map((e) => e.id);
+      assert.deepEqual(firedIds, expectedIds, `${c.name}: exact cue list must fire once in exact order`);
+
+      // Verify strictly non-decreasing trigger timestamps and zero duplicates
+      assert.equal(new Set(firedIds).size, expectedIds.length);
+      for (let i = 1; i < st.firedCues.length; i++) {
+        assert.ok(
+          st.firedCues[i].triggeredAtSec >= st.firedCues[i - 1].triggeredAtSec,
+          `${c.name}: cue timestamps must be monotonic`
+        );
+      }
+
+      // Extra ticks after completion never fire duplicate cues
+      tl.tick(5.0);
+      assert.equal(tl.getState().firedCues.length, expectedIds.length);
+    }
+  });
+
+  test('enforces 3.0s skip lock, 1200ms continuous hold-to-skip with early-release reset, and clean instant settlement', () => {
+    const tl = createTrueEndingTimeline();
+
+    // Holding skip during 0..2.9s is completely blocked
+    for (let i = 0; i < 29; i++) {
+      tl.tick(0.1, { holdSkip: true });
+    }
+    assert.equal(tl.getState().skipUnlocked, false);
+    assert.equal(tl.getState().skipHoldMs, 0);
+    assert.equal(tl.getState().skipped, false);
+
+    // At T=3.0s skip unlocks; partial hold (800ms < 1200ms) then release resets progress to 0
+    tl.tick(0.1, { holdSkip: false }); // T = 3.0s
+    assert.equal(tl.getState().skipUnlocked, true);
+    tl.tick(0.8, { holdSkip: true });
+    assert.ok(Math.abs(tl.getState().skipHoldMs - 800) < 1e-6);
+    assert.equal(tl.getState().skipped, false);
+
+    tl.tick(0.1, { holdSkip: false }); // release resets smoothly
+    assert.equal(tl.getState().skipHoldMs, 0);
+    assert.equal(tl.getState().skipped, false);
+
+    // Continuous 1200ms hold settles immediately into Dawn CG + Ending Panel with 180ms audio fadeout
+    tl.tick(0.6, { holdSkip: true });
+    assert.equal(tl.getState().skipped, false);
+    tl.tick(0.6, { holdSkip: true });
+
+    const settled = tl.getState();
+    assert.equal(settled.skipped, true);
+    assert.equal(settled.completed, true);
+    assert.equal(settled.panelRevealed, true);
+    assert.equal(settled.cgSupernovaOpacity, 0);
+    assert.equal(settled.cgEndingTrueOpacity, 1);
+    assert.equal(settled.dawnScale, 1.0);
+    assert.equal(settled.effectiveFlashAlpha, 0);
+    const skipEvt = settled.firedCues.find((e) => e.id === 'skip_settled');
+    assert.ok(skipEvt);
+    assert.equal(skipEvt.audioFadeOutMs, 180);
+
+    // Post-skip ticks emit zero trailing cues
+    const countAfterSkip = settled.firedCues.length;
+    tl.tick(10.0);
+    assert.equal(tl.getState().firedCues.length, countAfterSkip);
+  });
+
+  test('closes terminal state cleanly on return_campfire (1400ms bgm_surface) & return_title (1200ms bgm_title) with idempotent guard', () => {
+    // Reject exit before panel is revealed
+    const earlyTl = createTrueEndingTimeline();
+    earlyTl.tick(2.0);
+    assert.equal(earlyTl.finishExit('return_campfire').accepted, false);
+
+    // Campfire roam exit after natural completion
+    const campfireTl = createTrueEndingTimeline();
+    campfireTl.tick(14.5);
+    assert.equal(campfireTl.finishExit('invalid_action').accepted, false);
+    const campExit = campfireTl.finishExit('return_campfire');
+    assert.equal(campExit.accepted, true);
+    assert.deepEqual(campExit.exitOutcome, {
+      action: 'return_campfire',
+      sfx: 'sfx_ui_bell',
+      bgmTarget: 'bgm_surface',
+      bgmFadeInMs: 1400,
+      letterboxPct: 0,
+      gameplayInputLocked: false,
+    });
+    assert.equal(campfireTl.getState().letterboxPct, 0);
+    assert.equal(campfireTl.getState().gameplayInputLocked, false);
+    // Double-click exit is idempotent
+    assert.equal(campfireTl.finishExit('return_title').accepted, false);
+
+    // Title exit after skip settlement
+    const titleTl = createTrueEndingTimeline();
+    titleTl.tick(3.2, { holdSkip: false });
+    titleTl.tick(1.2, { holdSkip: true });
+    const titleExit = titleTl.finishExit('return_title');
+    assert.equal(titleExit.accepted, true);
+    assert.deepEqual(titleExit.exitOutcome, {
+      action: 'return_title',
+      sfx: 'sfx_ui_bell',
+      bgmTarget: 'bgm_title',
+      bgmFadeInMs: 1200,
+      letterboxPct: 0,
+      gameplayInputLocked: false,
+    });
+  });
+});
