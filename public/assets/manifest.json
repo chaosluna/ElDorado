@@ -3,12 +3,14 @@
   "project": "ElDorado",
   "base_path": "/assets",
   "summary": {
-    "art_count": 6,
+    "art_count": 11,
     "voice_count": 12,
     "music_count": 4,
-    "total_media_files": 22,
-    "total_size_bytes": 3187658,
-    "total_size_mb": 3.04
+    "sfx_count": 8,
+    "sprite_count": 4,
+    "total_media_files": 39,
+    "total_size_bytes": 3970146,
+    "total_size_mb": 3.79
   },
   "art": {
     "title_bg": {
@@ -76,6 +78,61 @@
       "size_kb": 138.7,
       "pipeline": "comfyui:zimage",
       "description": "碎空星紫金奇点裂缝与浮石废墟视差背景"
+    },
+    "cg_ending_true": {
+      "path": "/assets/art/cg_ending_true.webp",
+      "format": "webp",
+      "width": 1280,
+      "height": 720,
+      "aspect": "16:9",
+      "size_bytes": 96874,
+      "size_kb": 94.6,
+      "pipeline": "comfyui:zimage",
+      "description": "真结局手绘科幻插画：新生蓝白恒星照亮静谧星环，两名宇航员在壁炉星悬崖篝火旁烤棉花糖望向黎明星空"
+    },
+    "cg_supernova": {
+      "path": "/assets/art/cg_supernova.webp",
+      "format": "webp",
+      "width": 1280,
+      "height": 720,
+      "aspect": "16:9",
+      "size_bytes": 140904,
+      "size_kb": 137.6,
+      "pipeline": "comfyui:zimage",
+      "description": "超新星爆发过场插画：红巨星核心坍缩爆发出蓝白冲击波环，星尘与古代记忆青光丝线逆向回卷"
+    },
+    "ella_portrait_happy": {
+      "path": "/assets/art/ella_portrait_happy.webp",
+      "format": "webp",
+      "width": 512,
+      "height": 512,
+      "aspect": "1:1",
+      "size_bytes": 59808,
+      "size_kb": 58.4,
+      "pipeline": "comfyui:illustrious",
+      "description": "领航员艾拉开心差分立绘：露齿温暖灿笑、单手轻挥，篝火暖光映照面颊"
+    },
+    "ella_portrait_worried": {
+      "path": "/assets/art/ella_portrait_worried.webp",
+      "format": "webp",
+      "width": 512,
+      "height": 512,
+      "aspect": "1:1",
+      "size_bytes": 63660,
+      "size_kb": 62.2,
+      "pipeline": "comfyui:illustrious",
+      "description": "领航员艾拉紧张差分立绘：微蹙眉手按黄铜无线电耳麦通讯器，背景带淡青无线电扫描微光"
+    },
+    "ella_portrait_ponder": {
+      "path": "/assets/art/ella_portrait_ponder.webp",
+      "format": "webp",
+      "width": 512,
+      "height": 512,
+      "aspect": "1:1",
+      "size_bytes": 50722,
+      "size_kb": 49.5,
+      "pipeline": "comfyui:illustrious",
+      "description": "领航员艾拉沉思差分立绘：轻托下巴若有所思望向星图微光，温暖神秘的独立游戏气质"
     }
   },
   "voice": {
@@ -324,6 +381,171 @@
       "size_kb": 563.3,
       "pipeline": "python-dsp:numpy-scipy-circular-reverb",
       "description": "辽阔太空弦乐垫音与脉冲航行曲"
+    }
+  },
+  "sfx": {
+    "sfx_slice_in": {
+      "path": "/assets/audio/sfx/sfx_slice_in.mp3",
+      "format": "mp3",
+      "category": "depth_shift",
+      "duration_sec": 0.31,
+      "bitrate_kbps": 81,
+      "channels": 1,
+      "sample_rate_hz": 44100,
+      "size_bytes": 3179,
+      "size_kb": 3.1,
+      "pipeline": "python-dsp:numpy-scipy-foley",
+      "description": "按 W 向里切层（Z+1）温暖空间微脉冲与轻脚步回响"
+    },
+    "sfx_slice_out": {
+      "path": "/assets/audio/sfx/sfx_slice_out.mp3",
+      "format": "mp3",
+      "category": "depth_shift",
+      "duration_sec": 0.31,
+      "bitrate_kbps": 81,
+      "channels": 1,
+      "sample_rate_hz": 44100,
+      "size_bytes": 3179,
+      "size_kb": 3.1,
+      "pipeline": "python-dsp:numpy-scipy-foley",
+      "description": "按 S 向外切层（Z-1）清透空间前移脉冲与轻脚步"
+    },
+    "sfx_slice_blocked": {
+      "path": "/assets/audio/sfx/sfx_slice_blocked.mp3",
+      "format": "mp3",
+      "category": "depth_shift",
+      "duration_sec": 0.21,
+      "bitrate_kbps": 82,
+      "channels": 1,
+      "sample_rate_hz": 44100,
+      "size_bytes": 2134,
+      "size_kb": 2.1,
+      "pipeline": "python-dsp:numpy-scipy-foley",
+      "description": "撞实心岩无法切层的沉闷短促低音钝击"
+    },
+    "sfx_footstep_earth": {
+      "path": "/assets/audio/sfx/sfx_footstep_earth.mp3",
+      "format": "mp3",
+      "category": "footstep",
+      "duration_sec": 0.18,
+      "bitrate_kbps": 82,
+      "channels": 1,
+      "sample_rate_hz": 44100,
+      "size_bytes": 1873,
+      "size_kb": 1.8,
+      "pipeline": "python-dsp:numpy-scipy-foley",
+      "description": "泥土/草地柔和沙沙脚步声"
+    },
+    "sfx_footstep_crystal": {
+      "path": "/assets/audio/sfx/sfx_footstep_crystal.mp3",
+      "format": "mp3",
+      "category": "footstep",
+      "duration_sec": 0.21,
+      "bitrate_kbps": 82,
+      "channels": 1,
+      "sample_rate_hz": 44100,
+      "size_bytes": 2134,
+      "size_kb": 2.1,
+      "pipeline": "python-dsp:numpy-scipy-foley",
+      "description": "冰晶/古石板清脆微响脚步声"
+    },
+    "sfx_seal_unlock": {
+      "path": "/assets/audio/sfx/sfx_seal_unlock.mp3",
+      "format": "mp3",
+      "category": "puzzle",
+      "duration_sec": 1.23,
+      "bitrate_kbps": 96,
+      "channels": 1,
+      "sample_rate_hz": 44100,
+      "size_bytes": 14777,
+      "size_kb": 14.4,
+      "pipeline": "python-dsp:numpy-scipy-foley",
+      "description": "黄铜星象仪齿轮咬合与古星族青金水晶和弦破封音效"
+    },
+    "sfx_jetpack_ignite": {
+      "path": "/assets/audio/sfx/sfx_jetpack_ignite.mp3",
+      "format": "mp3",
+      "category": "movement",
+      "duration_sec": 0.39,
+      "bitrate_kbps": 81,
+      "channels": 1,
+      "sample_rate_hz": 44100,
+      "size_bytes": 3963,
+      "size_kb": 3.9,
+      "pipeline": "python-dsp:numpy-scipy-foley",
+      "description": "柔和气压喷气点火声"
+    },
+    "sfx_item_pickup": {
+      "path": "/assets/audio/sfx/sfx_item_pickup.mp3",
+      "format": "mp3",
+      "category": "reward",
+      "duration_sec": 0.6,
+      "bitrate_kbps": 81,
+      "channels": 1,
+      "sample_rate_hz": 44100,
+      "size_bytes": 6052,
+      "size_kb": 5.9,
+      "pipeline": "python-dsp:numpy-scipy-foley",
+      "description": "温暖星尘钟琴强化道具拾取音效"
+    }
+  },
+  "sprites": {
+    "astronaut": {
+      "path": "/assets/sprites/astronaut_sheet.png",
+      "format": "png",
+      "width": 768,
+      "height": 576,
+      "size_bytes": 220470,
+      "size_kb": 215.3,
+      "pipeline": "blender-5.2:cycles-ortho-pixel",
+      "description": "宇航员 6 组动画 96×96 Blender 5.2 3D 渲染精灵图集（含 Z 轴走入/走出动画）",
+      "atlas": "/assets/sprites/astronaut_atlas.json",
+      "frame_width": 96,
+      "frame_height": 96,
+      "animations": [
+        "idle_side",
+        "walk_side",
+        "walk_into_z",
+        "walk_out_z",
+        "jump_jetpack",
+        "aim_fire"
+      ]
+    },
+    "ella": {
+      "path": "/assets/sprites/ella_sheet.png",
+      "format": "png",
+      "width": 384,
+      "height": 96,
+      "size_bytes": 20137,
+      "size_kb": 19.7,
+      "pipeline": "blender-5.2:cycles-ortho-pixel",
+      "description": "领航员艾拉 96×96 篝火待机 Blender 5.2 3D 渲染精灵图集",
+      "atlas": "/assets/sprites/ella_atlas.json",
+      "frame_width": 96,
+      "frame_height": 96,
+      "animations": [
+        "idle"
+      ]
+    },
+    "ship_explorer": {
+      "path": "/assets/sprites/ship_explorer.png",
+      "format": "png",
+      "width": 256,
+      "height": 256,
+      "size_bytes": 67176,
+      "size_kb": 65.6,
+      "pipeline": "blender-5.2:cycles-ortho-pixel",
+      "description": "黄金乡号木质黄铜太空探索飞船 256×256 实体精灵"
+    },
+    "statue_memory": {
+      "path": "/assets/sprites/statue_memory.png",
+      "format": "png",
+      "width": 128,
+      "height": 192,
+      "size_bytes": 25446,
+      "size_kb": 24.8,
+      "pipeline": "blender-5.2:cycles-ortho-pixel",
+      "description": "古代星族记忆雕像 128×192 实体精灵"
     }
   }
 }
