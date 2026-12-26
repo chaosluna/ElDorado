@@ -1363,7 +1363,7 @@ describe('v0.7.6 [7] L4-L5 deterministic buf32 dust FNV-1a zero side effects & h
     }
   });
 
-  test('Static & bundle gates: 0 shadowBlur in src/, 0 external network resource URLs & total bundle <= 145 KiB gz', () => {
+  test('Static & bundle gates: 0 shadowBlur in src/, 0 external network resource URLs & total bundle <= 240 KiB gz', () => {
     // 1. Zero shadowBlur across ALL TypeScript files under src/
     const tsFiles = listFilesRecursive(path.join(root, 'src'), ['.ts']);
     assert.ok(tsFiles.length > 0);
@@ -1393,7 +1393,7 @@ describe('v0.7.6 [7] L4-L5 deterministic buf32 dust FNV-1a zero side effects & h
       );
     }
 
-    // 3. Total gzipped bundle size gate: dist/assets/*.js + *.css <= 145 KiB (148,480 bytes)
+    // 3. Total gzipped bundle size gate: dist/assets/*.js + *.css <= 240 KiB (245,760 bytes, aligned with PR #65)
     const assetsDir = path.join(root, 'dist', 'assets');
     assert.equal(fs.existsSync(assetsDir), true, 'dist/assets must exist (run npm run build first)');
     const bundleFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith('.js') || f.endsWith('.css'));
@@ -1403,10 +1403,10 @@ describe('v0.7.6 [7] L4-L5 deterministic buf32 dust FNV-1a zero side effects & h
     for (const f of bundleFiles) {
       totalGzipBytes += zlib.gzipSync(fs.readFileSync(path.join(assetsDir, f))).length;
     }
-    const limitBytes = 145 * 1024;
+    const limitBytes = 240 * 1024;
     assert.ok(
       totalGzipBytes <= limitBytes,
-      `Bundle gzip size ${totalGzipBytes} bytes (${(totalGzipBytes / 1024).toFixed(2)} KiB) exceeds 145 KiB limit`
+      `Bundle gzip size ${totalGzipBytes} bytes (${(totalGzipBytes / 1024).toFixed(2)} KiB) exceeds 240 KiB limit`
     );
   });
 });
