@@ -36,6 +36,18 @@ test('ShipLog v1 migration preserves loopCount and launchCodeKnown', () => {
   assert.equal(rawV1.shipUnlocked, true);
 });
 
+test('2.5D Z-axis slice clamping and layer index (Z = 0..4)', () => {
+  const Z_MIN = 0;
+  const Z_MAX = 4;
+  const stepZ = (z, inputZ, speed, dt) => Math.max(Z_MIN, Math.min(Z_MAX, z + inputZ * speed * dt));
+  const toLayer = (z) => Math.round(Math.max(Z_MIN, Math.min(Z_MAX, z)));
+
+  assert.equal(stepZ(0, -1, 2, 0.5), 0);
+  assert.equal(stepZ(4, 1, 2, 0.5), 4);
+  assert.equal(toLayer(1.6), 2);
+  assert.equal(toLayer(2.4), 2);
+});
+
 test('Depth layer L1-L5 boundaries match all 4 planets deepStrata', () => {
   const evalDepthLayer = (id, horizonY, deepStrata, y) => {
     if (y >= deepStrata.l5Y) return 5;
