@@ -176,6 +176,12 @@ export class CellularGrid {
     this.nextActiveChunks.fill(1);
   }
 
+  public sleepAllChunks(): void {
+    this.activeChunks.fill(0);
+    this.nextActiveChunks.fill(0);
+    this.lastActiveChunkCount = 0;
+  }
+
   /**
    * Wakes the chunk containing (wx, wy) and its 8 neighbors (respecting horizontal wrapX).
    */
@@ -276,37 +282,28 @@ export class CellularGrid {
    */
   public heatIce(x: number, y: number, amount: number): boolean {
     if (y < 0 || y >= this.height) return false;
-    const wx = this.wrapX(x);
-    const idx = y * this.width + wx;
+    const wx = this.wrapX(x), idx = y * this.width + wx;
     if (this.cells[idx] !== Material.THIN_ICE) return false;
-
     this.wakeCell(wx, y);
     const next = this.life[idx] + amount;
-    if (next >= 100) {
-      this.cells[idx] = Material.WATER;
-      this.life[idx] = 0;
-      if (y > 0 && this.get(wx, y - 1) === Material.EMPTY && Math.random() < 0.35) {
-        this.set(wx, y - 1, Material.STEAM, undefined, 55 + ((Math.random() * 35) | 0));
-      }
-      // Conduct melt warmth to 4-adjacent THIN_ICE cells so stray 1-2px slivers melt cleanly without snagging
-      const adj: Array<[number, number]> = [
-        [wx, y - 1],
-        [wx, y + 1],
-        [this.wrapX(wx - 1), y],
-        [this.wrapX(wx + 1), y],
-      ];
-      for (const [nx, ny] of adj) {
-        if (ny < 0 || ny >= this.height) continue;
-        const nIdx = ny * this.width + nx;
-        if (this.cells[nIdx] === Material.THIN_ICE) {
-          this.life[nIdx] = Math.min(99, this.life[nIdx] + 24);
-          this.wakeCell(nx, ny);
-        }
-      }
-      return true;
+    if (next < 100) { this.life[idx] = next; return false; }
+    this.cells[idx] = Material.WATER;
+    this.life[idx] = 0;
+    if (y > 0 && this.get(wx, y - 1) === Material.EMPTY && Math.random() < 0.35) {
+      this.set(wx, y - 1, Material.STEAM, undefined, 55 + ((Math.random() * 35) | 0));
     }
-    this.life[idx] = next;
-    return false;
+    const w = this.width, h = this.height;
+    const xl = this.wrapX(wx - 1), xr = this.wrapX(wx + 1);
+    const warm = (nx: number, ny: number) => {
+      if (ny < 0 || ny >= h) return;
+      const nIdx = ny * w + nx;
+      if (this.cells[nIdx] === Material.THIN_ICE) {
+        this.life[nIdx] = Math.min(99, this.life[nIdx] + 24);
+        this.wakeCell(nx, ny);
+      }
+    };
+    warm(wx, y - 1); warm(wx, y + 1); warm(xl, y); warm(xr, y);
+    return true;
   }
 
   private swapIdx(
@@ -355,18 +352,83 @@ export class CellularGrid {
     return Math.min(1.5, 1 + (gravityScale - 1) * (1 / 1.14));
   }
 
+  private stepBand(
+    curActive: Uint8Array,
+    nextActive: Uint8Array,
+    skipRemote: boolean,
+    cyMin: number,
+    cyMax: number,
+    ltr: boolean,
+    curStamp: number,
+    mode: 0 | 1 | 2,
+    gravSteps: number,
+    ambientHeat: number
+  ): void {
+    const w = this.width, h = this.height, cxs = this.chunksX, cys = this.chunksY, nearX = this.nearChunkX;
+    const topDown = mode === 2;
+    for (let cy = topDown ? 0 : cys - 1; topDown ? cy < cys : cy >= 0; cy += topDown ? 1 : -1) {
+      if (skipRemote && (cy < cyMin || cy > cyMax)) continue;
+      const chunkRowOff = cy * cxs;
+      let bandActive = false;
+      for (let cx = 0; cx < cxs; cx++) {
+        if (skipRemote && !nearX[cx]) continue;
+        const on = mode === 0 ? curActive[chunkRowOff + cx] : (curActive[chunkRowOff + cx] || nextActive[chunkRowOff + cx]);
+        if (on) {
+          bandActive = true;
+          if (mode === 0 && gravSteps === 0) nextActive[chunkRowOff + cx] = 1;
+          else if (mode !== 0) break;
+        }
+      }
+      if (!bandActive) continue;
+
+      const yMin = topDown ? Math.max(1, cy * CHUNK_SIZE) : cy * CHUNK_SIZE;
+      const yMax = Math.min(h - 2, cy * CHUNK_SIZE + CHUNK_SIZE - 1);
+      for (let y = topDown ? yMin : yMax; topDown ? y <= yMax : y >= yMin; y += topDown ? 1 : -1) {
+        const rowOffset = y * w;
+        for (let ci = 0; ci < cxs; ci++) {
+          const cx = topDown ? (ltr ? cxs - 1 - ci : ci) : (ltr ? ci : cxs - 1 - ci);
+          if (skipRemote && !nearX[cx]) continue;
+          if (mode === 0 ? !curActive[chunkRowOff + cx] : (!curActive[chunkRowOff + cx] && !nextActive[chunkRowOff + cx])) continue;
+
+          const xStart = cx * CHUNK_SIZE, xEnd = Math.min(w - 1, xStart + CHUNK_SIZE - 1), span = xEnd - xStart + 1;
+          for (let i = 0; i < span; i++) {
+            const x = topDown ? (ltr ? xEnd - i : xStart + i) : (ltr ? xStart + i : xEnd - i);
+            const idx = rowOffset + x;
+            const mat = this.cells[idx] as Material;
+            if (mat === Material.EMPTY || this.stamp[idx] === curStamp) continue;
+            if (mode === 2) {
+              if (mat === Material.STEAM) this.updateSteam(x, y, idx, curStamp);
+              else if (mat === Material.FIRE) this.updateFire(x, y, idx, curStamp);
+            } else if (mode === 1) {
+              if (mat === Material.SAND) this.updateSand(x, y, idx, curStamp);
+              else if (mat === Material.WATER) this.updateWater(x, y, idx, curStamp);
+            } else {
+              if (mat === Material.SAND) { if (gravSteps > 0) this.updateSand(x, y, idx, curStamp); }
+              else if (mat === Material.WATER) { if (gravSteps > 0) this.updateWater(x, y, idx, curStamp); }
+              else if (mat === Material.LAVA) this.updateLava(x, y, idx, curStamp);
+              else if (mat === Material.CRUMBLING_STONE) this.updateCrumblingStone(x, y, idx, curStamp);
+              else if (mat === Material.THIN_ICE || mat === Material.THICK_ICE) {
+                if (mat === Material.THICK_ICE && ambientHeat >= 0.65) {
+                  this.updateThickIce(x, y, idx, curStamp, ambientHeat);
+                } else if (this.life[idx] > 0) {
+                  if ((this.simTick & 3) === 0) this.life[idx] -= 1;
+                  if (this.life[idx] > 0) this.wakeCell(x, y);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   public step(ambientHeat = 0, gravityScale = 1, viewport?: GridStepViewport): void {
     this.simTick = (this.simTick + 1) & 0xffff;
     const curStamp = this.nextStamp();
-    const w = this.width;
-    const h = this.height;
-    const cxs = this.chunksX;
-    const cys = this.chunksY;
+    const w = this.width, cxs = this.chunksX, cys = this.chunksY;
     const leftToRight = (this.simTick & 1) === 0;
     this.waterLavaReactionsThisStep = 0;
 
-    // Fractional gravity stepping (zero extra memory / GC):
-    // 0 = skip SAND/WATER gravity this tick (preserve active chunks), 1 = standard, 2 = +1 gravity sub-step
     let gravSteps = 1;
     if (Math.abs(gravityScale - 1) >= 0.01) {
       this.gravityStepAccum += CellularGrid.getGravityStepRate(gravityScale);
@@ -376,233 +438,52 @@ export class CellularGrid {
       this.gravityStepAccum = 0;
     }
 
-    // Swap chunk active buffers: iterate chunks woken before this step, collect newly woken chunks for next step
     const curActive = this.nextActiveChunks;
     this.nextActiveChunks = this.activeChunks;
     this.activeChunks = curActive;
     const nextActive = this.nextActiveChunks;
     nextActive.fill(0);
 
-    // Count active chunks for telemetry/profiling
     let activeCount = 0;
     for (let i = 0; i < curActive.length; i++) {
       if (curActive[i]) activeCount++;
-    }
-
-    // If ambientHeat >= 0.65 (e.g. Ice Comet perihelion), wake ONLY chunks containing THICK_ICE
-    // so the rest of the planet preserves high Active Chunk dormancy!
-    if (ambientHeat >= 0.65) {
-      for (let i = 0; i < curActive.length; i++) {
-        if (this.thickIceInChunk[i] > 0 && !curActive[i]) {
-          curActive[i] = 1;
-          activeCount++;
-        }
-      }
+      else if (ambientHeat >= 0.65 && this.thickIceInChunk[i] > 0) { curActive[i] = 1; activeCount++; }
     }
 
     this.lastActiveChunkCount = activeCount;
-    if (activeCount === 0) {
-      return;
-    }
+    if (activeCount === 0) return;
 
-    // Remote Active Chunk 30Hz throttling when live viewport is supplied (injectTimeSlice / settle calls pass no viewport -> 60Hz full-map)
     const skipRemote = viewport !== undefined && (this.simTick & 1) === 1;
     const nearX = this.nearChunkX;
-    let cyMin = 0;
-    let cyMax = cys - 1;
-    let runCount = activeCount;
+    let cyMin = 0, cyMax = cys - 1, runCount = activeCount;
     if (skipRemote && viewport) {
       const viewCenterX = this.wrapX(viewport.camX + viewport.viewW * 0.5);
       const halfSpanX = viewport.viewW * 0.5 + CHUNK_SIZE * 2.5;
       for (let cx = 0; cx < cxs; cx++) {
-        const x0 = cx * CHUNK_SIZE;
-        const x1 = x0 + CHUNK_SIZE < w ? x0 + CHUNK_SIZE : w;
-        const chunkCenterX = (x0 + x1) * 0.5;
-        nearX[cx] = Math.abs(this.shortestDeltaX(viewCenterX, chunkCenterX)) <= halfSpanX ? 1 : 0;
+        const x0 = cx * CHUNK_SIZE, x1 = x0 + CHUNK_SIZE < w ? x0 + CHUNK_SIZE : w;
+        nearX[cx] = Math.abs(this.shortestDeltaX(viewCenterX, (x0 + x1) * 0.5)) <= halfSpanX ? 1 : 0;
       }
       cyMin = Math.max(0, Math.floor(viewport.camY / CHUNK_SIZE) - 2);
       cyMax = Math.min(cys - 1, Math.floor((viewport.camY + viewport.viewH) / CHUNK_SIZE) + 2);
-
       for (let cy = 0; cy < cys; cy++) {
-        const rowOff = cy * cxs;
-        const yNear = cy >= cyMin && cy <= cyMax;
+        const rowOff = cy * cxs, yNear = cy >= cyMin && cy <= cyMax;
         for (let cx = 0; cx < cxs; cx++) {
           const idx = rowOff + cx;
-          if (!curActive[idx]) continue;
-          if (!yNear || !nearX[cx]) {
-            // Preserve remote active chunk in nextActiveChunks so distant sandfalls/waterfalls never sleep prematurely!
+          if (curActive[idx] && (!yNear || !nearX[cx])) {
             nextActive[idx] = 1;
             curActive[idx] = 0;
             runCount--;
           }
         }
       }
-      if (runCount <= 0) {
-        return;
-      }
+      if (runCount <= 0) return;
     }
 
-    // Pass 1: Bottom-to-top for gravity-driven materials (SAND, WATER, LAVA) & ice phase logic
-    for (let cy = cys - 1; cy >= 0; cy--) {
-      const chunkRowOff = cy * cxs;
-      const yMin = cy * CHUNK_SIZE;
-      const yMax = Math.min(h - 2, yMin + CHUNK_SIZE - 1);
-
-      // Quick row-level skip if no chunk in this horizontal band is active
-      let bandActive = false;
-      for (let cx = 0; cx < cxs; cx++) {
-        if (curActive[chunkRowOff + cx]) {
-          bandActive = true;
-          // On skipped gravity frames (gravSteps === 0), carry active chunks to next tick so falling sand/water stays awake
-          if (gravSteps === 0) {
-            nextActive[chunkRowOff + cx] = 1;
-          }
-        }
-      }
-      if (!bandActive) continue;
-
-      for (let y = yMax; y >= yMin; y--) {
-        const rowOffset = y * w;
-        for (let ci = 0; ci < cxs; ci++) {
-          const cx = leftToRight ? ci : cxs - 1 - ci;
-          if (!curActive[chunkRowOff + cx]) continue;
-
-          const xStart = cx * CHUNK_SIZE;
-          const xEnd = Math.min(w - 1, xStart + CHUNK_SIZE - 1);
-          const span = xEnd - xStart + 1;
-
-          for (let i = 0; i < span; i++) {
-            const x = leftToRight ? xStart + i : xEnd - i;
-            const idx = rowOffset + x;
-            const mat = this.cells[idx] as Material;
-
-            if (mat === Material.EMPTY || this.stamp[idx] === curStamp) continue;
-
-            if (mat === Material.SAND) {
-              if (gravSteps > 0) this.updateSand(x, y, idx, curStamp);
-            } else if (mat === Material.WATER) {
-              if (gravSteps > 0) this.updateWater(x, y, idx, curStamp);
-            } else if (mat === Material.LAVA) {
-              this.updateLava(x, y, idx, curStamp);
-            } else if (mat === Material.CRUMBLING_STONE) {
-              this.updateCrumblingStone(x, y, idx, curStamp);
-            } else if (mat === Material.THIN_ICE) {
-              if (this.life[idx] > 0) {
-                if ((this.simTick & 3) === 0) {
-                  this.life[idx] -= 1;
-                }
-                if (this.life[idx] > 0) {
-                  this.wakeCell(x, y);
-                }
-              }
-            } else if (mat === Material.THICK_ICE) {
-              if (ambientHeat >= 0.65) {
-                this.updateThickIce(x, y, idx, curStamp, ambientHeat);
-              } else if (this.life[idx] > 0) {
-                if ((this.simTick & 3) === 0) {
-                  this.life[idx] -= 1;
-                }
-                if (this.life[idx] > 0) {
-                  this.wakeCell(x, y);
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-
-    // Extra gravity sub-step for high-gravity worlds (e.g. 1.38G Hourglass: +1 sub-step every 3 frames -> ~1.33x)
+    this.stepBand(curActive, nextActive, false, 0, cys - 1, leftToRight, curStamp, 0, gravSteps, ambientHeat);
     if (gravSteps > 1) {
-      const subStamp = this.nextStamp();
-      const subLtr = !leftToRight;
-      for (let cy = cys - 1; cy >= 0; cy--) {
-        const chunkRowOff = cy * cxs;
-        const yNear = !skipRemote || (cy >= cyMin && cy <= cyMax);
-        if (!yNear) continue;
-        const yMin = cy * CHUNK_SIZE;
-        const yMax = Math.min(h - 2, yMin + CHUNK_SIZE - 1);
-
-        let bandActive = false;
-        for (let cx = 0; cx < cxs; cx++) {
-          if ((!skipRemote || nearX[cx]) && (curActive[chunkRowOff + cx] || nextActive[chunkRowOff + cx])) {
-            bandActive = true;
-            break;
-          }
-        }
-        if (!bandActive) continue;
-
-        for (let y = yMax; y >= yMin; y--) {
-          const rowOffset = y * w;
-          for (let ci = 0; ci < cxs; ci++) {
-            const cx = subLtr ? ci : cxs - 1 - ci;
-            if (skipRemote && !nearX[cx]) continue;
-            if (!curActive[chunkRowOff + cx] && !nextActive[chunkRowOff + cx]) continue;
-
-            const xStart = cx * CHUNK_SIZE;
-            const xEnd = Math.min(w - 1, xStart + CHUNK_SIZE - 1);
-            const span = xEnd - xStart + 1;
-
-            for (let i = 0; i < span; i++) {
-              const x = subLtr ? xStart + i : xEnd - i;
-              const idx = rowOffset + x;
-              const mat = this.cells[idx] as Material;
-              if (this.stamp[idx] === subStamp) continue;
-              if (mat === Material.SAND) {
-                this.updateSand(x, y, idx, subStamp);
-              } else if (mat === Material.WATER) {
-                this.updateWater(x, y, idx, subStamp);
-              }
-            }
-          }
-        }
-      }
+      this.stepBand(curActive, nextActive, skipRemote, cyMin, cyMax, !leftToRight, this.nextStamp(), 1, gravSteps, ambientHeat);
     }
-
-    // Pass 2: Top-to-bottom for rising gases & fire (STEAM, FIRE)
-    // Check both curActive and nextActiveChunks so STEAM newly created in Pass 1 rises immediately!
-    for (let cy = 0; cy < cys; cy++) {
-      const chunkRowOff = cy * cxs;
-      if (skipRemote && (cy < cyMin || cy > cyMax)) continue;
-      const yMin = Math.max(1, cy * CHUNK_SIZE);
-      const yMax = Math.min(h - 2, cy * CHUNK_SIZE + CHUNK_SIZE - 1);
-
-      let bandActive = false;
-      for (let cx = 0; cx < cxs; cx++) {
-        if (skipRemote && !nearX[cx]) continue;
-        if (curActive[chunkRowOff + cx] || nextActive[chunkRowOff + cx]) {
-          bandActive = true;
-          break;
-        }
-      }
-      if (!bandActive) continue;
-
-      for (let y = yMin; y <= yMax; y++) {
-        const rowOffset = y * w;
-        for (let ci = 0; ci < cxs; ci++) {
-          const cx = leftToRight ? cxs - 1 - ci : ci;
-          if (skipRemote && !nearX[cx]) continue;
-          if (!curActive[chunkRowOff + cx] && !nextActive[chunkRowOff + cx]) continue;
-
-          const xStart = cx * CHUNK_SIZE;
-          const xEnd = Math.min(w - 1, xStart + CHUNK_SIZE - 1);
-          const span = xEnd - xStart + 1;
-
-          for (let i = 0; i < span; i++) {
-            const x = leftToRight ? xEnd - i : xStart + i;
-            const idx = rowOffset + x;
-            const mat = this.cells[idx] as Material;
-            if (this.stamp[idx] === curStamp) continue;
-
-            if (mat === Material.STEAM) {
-              this.updateSteam(x, y, idx, curStamp);
-            } else if (mat === Material.FIRE) {
-              this.updateFire(x, y, idx, curStamp);
-            }
-          }
-        }
-      }
-    }
+    this.stepBand(curActive, nextActive, skipRemote, cyMin, cyMax, leftToRight, curStamp, 2, gravSteps, ambientHeat);
   }
 
   private fastWrapX(x: number): number {
@@ -611,82 +492,49 @@ export class CellularGrid {
     return x;
   }
 
-  private updateSand(x: number, y: number, idx: number, curStamp: number): void {
-    const w = this.width;
-    const by = y + 1;
-    const belowRow = by * w;
-    const belowIdx = belowRow + x;
-    const below = this.cells[belowIdx] as Material;
+  private static sandPassable(m: Material): boolean {
+    return m === Material.EMPTY || m === Material.WATER || m === Material.STEAM || m === Material.FIRE;
+  }
 
-    if (
-      below === Material.EMPTY ||
-      below === Material.WATER ||
-      below === Material.STEAM ||
-      below === Material.FIRE
-    ) {
+  private updateSand(x: number, y: number, idx: number, curStamp: number): void {
+    const by = y + 1, belowRow = by * this.width, belowIdx = belowRow + x;
+    if (CellularGrid.sandPassable(this.cells[belowIdx] as Material)) {
       this.swapIdx(idx, x, y, belowIdx, x, by, curStamp);
       return;
     }
-
     const dir = ((this.simTick + x + y) & 1) === 0 ? -1 : 1;
-    const x1 = this.fastWrapX(x + dir);
-    const diag1Idx = belowRow + x1;
-    const d1 = this.cells[diag1Idx] as Material;
-    if (
-      d1 === Material.EMPTY ||
-      d1 === Material.WATER ||
-      d1 === Material.STEAM ||
-      d1 === Material.FIRE
-    ) {
-      this.swapIdx(idx, x, y, diag1Idx, x1, by, curStamp);
+    const x1 = this.fastWrapX(x + dir), d1 = belowRow + x1;
+    if (CellularGrid.sandPassable(this.cells[d1] as Material)) {
+      this.swapIdx(idx, x, y, d1, x1, by, curStamp);
       return;
     }
-
-    const x2 = this.fastWrapX(x - dir);
-    const diag2Idx = belowRow + x2;
-    const d2 = this.cells[diag2Idx] as Material;
-    if (
-      d2 === Material.EMPTY ||
-      d2 === Material.WATER ||
-      d2 === Material.STEAM ||
-      d2 === Material.FIRE
-    ) {
-      this.swapIdx(idx, x, y, diag2Idx, x2, by, curStamp);
+    const x2 = this.fastWrapX(x - dir), d2 = belowRow + x2;
+    if (CellularGrid.sandPassable(this.cells[d2] as Material)) {
+      this.swapIdx(idx, x, y, d2, x2, by, curStamp);
     }
   }
 
   private updateWater(x: number, y: number, idx: number, curStamp: number): void {
     const w = this.width;
-
-    // React with neighboring LAVA or FIRE first
     if (this.checkWaterReactions(x, y, idx, curStamp)) return;
 
-    const by = y + 1;
-    const belowRow = by * w;
-    const belowIdx = belowRow + x;
+    const by = y + 1, belowRow = by * w, belowIdx = belowRow + x;
     const below = this.cells[belowIdx] as Material;
 
-    // Geothermal boiling: water pooling on fresh BASALT directly above LAVA sustains a dense rising STEAM column!
     if (below === Material.BASALT && y > 2) {
-      let hasLavaBelow = false;
-      const maxCheckY = Math.min(this.height - 1, y + 7);
-      for (let ly = y + 2; ly <= maxCheckY; ly++) {
-        if (this.cells[ly * w + x] === Material.LAVA) {
-          hasLavaBelow = true;
-          break;
-        }
+      let hasLava = false;
+      for (let ly = y + 2, lim = Math.min(this.height - 1, y + 7); ly <= lim; ly++) {
+        if (this.cells[ly * w + x] === Material.LAVA) { hasLava = true; break; }
       }
-      if (hasLavaBelow) {
+      if (hasLava) {
         this.wakeCell(x, y);
         if (((this.simTick * 37 + x * 19 + y * 13) & 3) === 0) {
-          // Scan upward through the boiling water pool (up to 24px deep) to vent STEAM at the open surface
-          for (let sy = y - 1; sy >= Math.max(1, y - 24); sy--) {
-            const sIdx = sy * w + x;
-            const sm = this.cells[sIdx] as Material;
+          for (let sy = y - 1, lim = Math.max(1, y - 24); sy >= lim; sy--) {
+            const sIdx = sy * w + x, sm = this.cells[sIdx] as Material;
             if (sm === Material.WATER) continue;
             if (sm === Material.EMPTY) {
               this.cells[sIdx] = Material.STEAM;
-              this.life[sIdx] = 130 + ((x * 5 + this.simTick) & 15); // 130..145 frames
+              this.life[sIdx] = 130 + ((x * 5 + this.simTick) & 15);
               this.stamp[sIdx] = curStamp;
               this.wakeCell(x, sy);
               this.waterLavaReactionsThisStep += 1;
@@ -697,50 +545,22 @@ export class CellularGrid {
       }
     }
 
-    if (below === Material.EMPTY || below === Material.STEAM) {
-      this.swapIdx(idx, x, y, belowIdx, x, by, curStamp);
-      return;
-    }
+    if (below === Material.EMPTY || below === Material.STEAM) { this.swapIdx(idx, x, y, belowIdx, x, by, curStamp); return; }
 
     const dir = ((this.simTick + x * 3 + y) & 1) === 0 ? -1 : 1;
-    const x1 = this.fastWrapX(x + dir);
-    const diag1Idx = belowRow + x1;
-    const d1 = this.cells[diag1Idx] as Material;
-    if (d1 === Material.EMPTY || d1 === Material.STEAM) {
-      this.swapIdx(idx, x, y, diag1Idx, x1, by, curStamp);
-      return;
-    }
+    const x1 = this.fastWrapX(x + dir), d1 = belowRow + x1, m1 = this.cells[d1] as Material;
+    if (m1 === Material.EMPTY || m1 === Material.STEAM) { this.swapIdx(idx, x, y, d1, x1, by, curStamp); return; }
+    const x2 = this.fastWrapX(x - dir), d2 = belowRow + x2, m2 = this.cells[d2] as Material;
+    if (m2 === Material.EMPTY || m2 === Material.STEAM) { this.swapIdx(idx, x, y, d2, x2, by, curStamp); return; }
 
-    const x2 = this.fastWrapX(x - dir);
-    const diag2Idx = belowRow + x2;
-    const d2 = this.cells[diag2Idx] as Material;
-    if (d2 === Material.EMPTY || d2 === Material.STEAM) {
-      this.swapIdx(idx, x, y, diag2Idx, x2, by, curStamp);
-      return;
-    }
-
-    // Horizontal dispersion (up to 4 pixels for lively liquid leveling)
     const row = y * w;
-    for (let step = 1; step <= 4; step++) {
-      const sx = this.fastWrapX(x + dir * step);
-      const sIdx = row + sx;
-      const sm = this.cells[sIdx] as Material;
-      if (sm === Material.EMPTY || sm === Material.STEAM) {
-        this.swapIdx(idx, x, y, sIdx, sx, y, curStamp);
-        return;
+    for (let s = 1; s >= -1; s -= 2) {
+      const d = dir * s;
+      for (let step = 1; step <= 4; step++) {
+        const sx = this.fastWrapX(x + d * step), sIdx = row + sx, sm = this.cells[sIdx] as Material;
+        if (sm === Material.EMPTY || sm === Material.STEAM) { this.swapIdx(idx, x, y, sIdx, sx, y, curStamp); return; }
+        if (sm !== Material.WATER) break;
       }
-      if (sm !== Material.WATER) break;
-    }
-
-    for (let step = 1; step <= 4; step++) {
-      const sx = this.fastWrapX(x - dir * step);
-      const sIdx = row + sx;
-      const sm = this.cells[sIdx] as Material;
-      if (sm === Material.EMPTY || sm === Material.STEAM) {
-        this.swapIdx(idx, x, y, sIdx, sx, y, curStamp);
-        return;
-      }
-      if (sm !== Material.WATER) break;
     }
   }
 
@@ -997,7 +817,7 @@ export class CellularGrid {
     }
   }
 
-  private updateSteam(x: number, y: number, idx: number, curStamp: number): void {
+  private updateGas(x: number, y: number, idx: number, curStamp: number, isSteam: boolean): void {
     const life = this.life[idx];
     if (life <= 1 || y <= 1) {
       this.cells[idx] = Material.EMPTY;
@@ -1008,48 +828,25 @@ export class CellularGrid {
     this.life[idx] = life - 1;
     this.wakeCell(x, y);
 
-    const w = this.width;
-    const upY = y - 1;
-    const upRow = upY * w;
-    const hash = ((this.simTick * 73) ^ (x * 193) ^ (y * 83) ^ (life * 37)) >>> 0;
-    const drift = (hash % 3) - 1; // -1, 0, 1
-    const tx = this.fastWrapX(x + drift);
-    const targetIdx = upRow + tx;
+    const w = this.width, upY = y - 1, upRow = upY * w;
+    const hash = isSteam
+      ? ((this.simTick * 73) ^ (x * 193) ^ (y * 83) ^ (life * 37)) >>> 0
+      : ((this.simTick * 59) ^ (x * 131) ^ (y * 97) ^ (life * 41)) >>> 0;
+    const drift = (hash % 3) - 1;
+    const tx = this.fastWrapX(x + drift), targetIdx = upRow + tx;
 
     if (this.cells[targetIdx] === Material.EMPTY) {
       this.swapIdx(idx, x, y, targetIdx, tx, upY, curStamp);
-    } else if (this.cells[upRow + x] === Material.EMPTY) {
+    } else if (isSteam && this.cells[upRow + x] === Material.EMPTY) {
       this.swapIdx(idx, x, y, upRow + x, x, upY, curStamp);
-    } else {
-      const sx = this.fastWrapX(x + (drift || 1));
-      const sideIdx = y * w + sx;
-      if (this.cells[sideIdx] === Material.EMPTY) {
-        this.swapIdx(idx, x, y, sideIdx, sx, y, curStamp);
-      }
+    } else if (isSteam) {
+      const sx = this.fastWrapX(x + (drift || 1)), sideIdx = y * w + sx;
+      if (this.cells[sideIdx] === Material.EMPTY) this.swapIdx(idx, x, y, sideIdx, sx, y, curStamp);
     }
   }
 
-  private updateFire(x: number, y: number, idx: number, curStamp: number): void {
-    const life = this.life[idx];
-    if (life <= 1 || y <= 1) {
-      this.cells[idx] = Material.EMPTY;
-      this.life[idx] = 0;
-      this.wakeCell(x, y);
-      return;
-    }
-    this.life[idx] = life - 1;
-    this.wakeCell(x, y);
-
-    const w = this.width;
-    const hash = ((this.simTick * 59) ^ (x * 131) ^ (y * 97) ^ (life * 41)) >>> 0;
-    const drift = (hash % 3) - 1;
-    const tx = this.fastWrapX(x + drift);
-    const upY = y - 1;
-    const upIdx = upY * w + tx;
-    if (this.cells[upIdx] === Material.EMPTY) {
-      this.swapIdx(idx, x, y, upIdx, tx, upY, curStamp);
-    }
-  }
+  private updateSteam(x: number, y: number, idx: number, curStamp: number): void { this.updateGas(x, y, idx, curStamp, true); }
+  private updateFire(x: number, y: number, idx: number, curStamp: number): void { this.updateGas(x, y, idx, curStamp, false); }
 
   /**
    * Direct Uint32Array pixel viewport blit with seamless horizontal wrap-around and per-planet theme.
@@ -1268,6 +1065,60 @@ export class CellularGrid {
           Math.min(255, (((px >> 8) & 255) + rgb[1] * k + add) | 0),
           Math.min(255, (((px >> 16) & 255) + rgb[2] * k + add) | 0)
         );
+      }
+    }
+  }
+
+  /**
+   * Zero-GC transparent slice renderer for 2.5D background/foreground depth layers.
+   * Writes 0 (fully transparent) for EMPTY cells and atmospheric-tinted/darkened ABGR for matter.
+   */
+  public renderSliceOverlay(
+    buf32: Uint32Array,
+    viewW: number,
+    viewH: number,
+    camX: number,
+    camY: number,
+    animTick: number,
+    tintR: number,
+    tintG: number,
+    tintB: number,
+    tintMix: number,
+    darken: number,
+    alphaByte: number
+  ): void {
+    const w = this.width;
+    const h = this.height;
+    const baseCamX = Math.floor(camX);
+    const baseCamY = Math.floor(camY);
+    const invMix = 1 - tintMix;
+    const aMask = (alphaByte & 0xff) << 24;
+    const cells = this.cells;
+    const cvar = this.colorVar;
+    const life = this.life;
+
+    for (let sy = 0; sy < viewH; sy++) {
+      const wy = baseCamY + sy;
+      const rowOut = sy * viewW;
+      if (wy < 0 || wy >= h) {
+        buf32.fill(0, rowOut, rowOut + viewW);
+        continue;
+      }
+      const gridRow = wy * w;
+      for (let sx = 0; sx < viewW; sx++) {
+        let wx = (baseCamX + sx) % w;
+        if (wx < 0) wx += w;
+        const gIdx = gridRow + wx;
+        const mat = cells[gIdx] as Material;
+        if (mat === Material.EMPTY) {
+          buf32[rowOut + sx] = 0;
+        } else {
+          const abgr = getMaterialColor(mat, cvar[gIdx], life[gIdx], animTick, wx, wy);
+          const r = (((abgr & 0xff) * darken) * invMix + tintR * tintMix) | 0;
+          const g = ((((abgr >> 8) & 0xff) * darken) * invMix + tintG * tintMix) | 0;
+          const b = ((((abgr >> 16) & 0xff) * darken) * invMix + tintB * tintMix) | 0;
+          buf32[rowOut + sx] = (aMask | ((b & 0xff) << 16) | ((g & 0xff) << 8) | (r & 0xff)) >>> 0;
+        }
       }
     }
   }

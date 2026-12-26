@@ -1,4 +1,5 @@
 import { CellularGrid, PlanetRenderTheme } from './cellularGrid';
+import type { CrossSlicePortal } from './depthSlices';
 import { Material } from './materials';
 
 export type PlanetId = 'homeworld' | 'hourglass' | 'comet' | 'hollow';
@@ -25,6 +26,7 @@ export type InteractableKind =
   | 'comet_hollow_archive'
   | 'hg_hollow_seal'
   | 'hw_sunwell_stele'
+  | 'hw_slice_corridor_stele'
   | 'hw_deep_stele'
   | 'hw_derrick_stele'
   | 'hg_deep_stele'
@@ -282,6 +284,8 @@ export interface PlanetInstanceMeta {
   singularityZone?: SingularityZone;
   backSingularityZone?: SingularityZone;
   coreTransitZone?: CoreTransitZone;
+  /** Optional 2.5D cross-slice material transport portals (Z = 0..4) */
+  portals?: CrossSlicePortal[];
   /** Planet-specific auxiliary data (trees, lanterns, fissure coords, etc.) */
   extras: Record<string, unknown>;
 }
@@ -317,6 +321,12 @@ export interface PlanetDefinition {
   theme: PlanetRenderTheme;
   /** Builds fresh planet geometry + metadata (runs initial settle once before snapshot caching) */
   build: (grid: CellularGrid) => PlanetInstanceMeta;
+  /** Optional bespoke 2.5D depth-slice sculpting (Z = 0,1,3,4) after generic slice derivation */
+  buildDepthSlices?: (
+    slices: CellularGrid[],
+    mainGrid: CellularGrid,
+    meta: PlanetInstanceMeta
+  ) => void;
   /** Creates fresh metadata matching the clean initial snapshot without re-running grid generation */
   createMeta: () => PlanetInstanceMeta;
   /** Injects macroscopic world state at `elapsedSec` (0..180) on landing or fast-forward */

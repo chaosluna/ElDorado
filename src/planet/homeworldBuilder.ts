@@ -1,3 +1,4 @@
+import { drawEntitySpriteIfReady } from '../assets/spriteAnimator';
 import { UPGRADE_BIT_THRUSTER } from '../core/types';
 import {
   applySurfaceZones,
@@ -149,6 +150,7 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     mkInteract('obs_sensor_stele', 424, 152, 17, '试验感应皿短碑'),
     mkInteract('code_terminal', 452, 152, 22, '发射密码终端'),
     mkInteract('memory_statue', 513, 148, 26, '古代记忆雕像'),
+    mkInteract('hw_slice_corridor_stele', 575, 152, 22, '先民切面秘廊碑'),
     mkInteract('ruin_chronicle', 624, 148, 24, '太阳系星图残碑'),
     mkInteract('hw_hollow_tablet', 504, 217, 24, '沉沙密室 · 碎空奇点残碑'),
     mkInteract('hw_sunwell_stele', 626, 209, 22, '日晷密室 · 星光刻铭碑'),
@@ -158,9 +160,9 @@ function createHomeworldMeta(): PlanetInstanceMeta {
     mkInteract('upgrade_thruster_booster', 1154, 206, 24, '推力增压喷口（永久强化）'),
   ];
 
-  const lanterns = [64, 156, 262, 378, 564, 705, 18, 828, 1018, 1176, 1294].map((x) => ({ x, y: surfaceY[x] }));
+  const lanterns = [64, 156, 262, 378, 556, 705, 18, 828, 1018, 1176, 1294].map((x) => ({ x, y: surfaceY[x] }));
   const trees = [
-    [40, 22], [52, 17], [146, 20], [254, 18], [576, 21], [713, 19],
+    [40, 22], [52, 17], [146, 20], [254, 18], [591, 21], [713, 19],
     [768, 21], [816, 18], [948, 22], [1188, 20], [1264, 23], [1368, 19],
   ].map(([x, height]) => ({ x, y: surfaceY[x], height }));
 
@@ -204,6 +206,30 @@ function createHomeworldMeta(): PlanetInstanceMeta {
       antipodeShiftX: HOMEWORLD_W * 0.5,
       glowRGB: [255, 184, 88],
     },
+    portals: [
+      {
+        id: 'hw_portal_geo',
+        fromZ: 3,
+        toZ: 2,
+        x: 298,
+        y: 195,
+        w: 12,
+        h: 4,
+        materials: [Q, S, T],
+        label: '地热跨切面导流槽',
+      },
+      {
+        id: 'hw_portal_hydro',
+        fromZ: 3,
+        toZ: 2,
+        x: 454,
+        y: 199,
+        w: 12,
+        h: 4,
+        materials: [Q, S, T],
+        label: '沉沙水感皿跨切面导流槽',
+      },
+    ],
     extras: extras as unknown as Record<string, unknown>,
   };
 }
@@ -302,6 +328,18 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   ]);
   carveSandMound(grid, 402, 123, 152, 4, 11);
 
+  // 5.5 2.5D Demo 1 (Z=2): Observatory East Sealed Ruin Vault (x=562..587, bypassed via Z=3 illuminated archway!)
+  br([
+    556, 152, 36, 6, R,
+    562, 128, 4, 24, R,
+    584, 128, 4, 24, R,
+    562, 125, 26, 3, R,
+    570, 125, 10, 3, G,
+    566, 128, 18, 24, E,
+    558, 139, 4, 2, R,
+    588, 139, 4, 2, R,
+  ]);
+
   // 7. Ancient Ruin Overlook, 7.5 Sunwell Chamber & 8. Front Deep Abyss (L3-L4)
   br([
     594, 148, 60, 6, R, 598, 146, 6, 2, R, 644, 146, 6, 2, R, 600, 122, 5, 5, R, 643, 122, 5, 5, R, 598, 119, 52, 4, R,
@@ -367,6 +405,73 @@ export function buildHomeworld(grid: CellularGrid): PlanetInstanceMeta {
   }
 
   return meta;
+}
+
+/**
+ * Bespoke 2.5D depth-slice sculpting for Homeworld (Z = 0, 1, 3, 4):
+ * - Camp meadow & Observatory front/back clear walkways so pressing W/S immediately shows depth layering.
+ * - Demo 1 (x=550..598, Z=3): Illuminated stone bypass corridor passing directly behind the Z=2 sealed vault.
+ * - Demo 2 (x=294..314 & x=448..472, Z=3): Two thin-ice water cisterns connected via CrossSlicePortals to Z=2
+ *   Geothermal lava reaction zone & Hydro Vault water sensor (`hw_hydro_sensor`).
+ */
+function buildHomeworldDepthSlices(slices: CellularGrid[]): void {
+  const z0 = slices[0];
+  const z1 = slices[1];
+  const z3 = slices[3];
+  const z4 = slices[4];
+
+  // Clear welcoming front/back camp terraces (x=58..164) with stone lanterns & arch framing on Z=4
+  for (const g of [z0, z1, z3, z4]) {
+    fillRect(g, 60, 134, 96, 21, E);
+    fillRect(g, 60, 155, 96, 4, g === z0 || g === z4 ? R : A);
+  }
+  // Background stone ruins on Z=4 framing camp and observatory skyline
+  fillRects(z4, [
+    92, 122, 4, 33, R, 134, 122, 4, 33, R, 92, 118, 46, 4, R,
+    96, 122, 38, 33, E,
+    560, 116, 4, 36, R, 588, 116, 4, 36, R, 558, 113, 36, 3, R,
+  ]);
+
+  // Demo 1 (Z=3): Illuminated Bypass Archway directly behind Z=2 sealed vault (x=550..598, floor y=152)
+  fillRects(z3, [
+    550, 152, 48, 6, R,
+    550, 128, 48, 24, E,
+    552, 124, 44, 4, R,
+    562, 124, 8, 4, G,
+    580, 124, 8, 4, G,
+  ]);
+  // Ensure Z=1 outside the sealed vault stays blocked across the wall so players specifically use the Z=3 rear archway
+  fillRects(z1, [562, 128, 26, 24, R]);
+
+  // Demo 2A (Z=3): Geothermal Cross-Slice Thin-Ice Cistern (x=292..316, y=172..203) -> CrossSlicePortal to Z=2 lava zone
+  fillRects(z3, [
+    318, 192, 54, 25, E,
+    318, 217, 54, 6, R,
+    317, 202, 12, 2, R,
+    292, 172, 25, 32, R,
+    295, 175, 19, 26, E,
+    295, 178, 19, 13, Q,
+    295, 191, 19, 4, I,
+    295, 195, 19, 6, E,
+    314, 191, 3, 10, E,
+  ]);
+
+  // Demo 2B (Z=3): Hydro-Vault Cross-Slice Thin-Ice Cistern (x=448..472, y=182..206) -> CrossSlicePortal to Z=2 hw_hydro_sensor
+  fillRects(z3, [
+    378, 185, 70, 32, E,
+    378, 217, 70, 6, R,
+    448, 182, 25, 26, R,
+    451, 185, 19, 19, E,
+    451, 185, 19, 10, Q,
+    451, 195, 19, 4, I,
+    451, 199, 19, 5, E,
+    448, 195, 3, 9, E,
+  ]);
+
+  z0.sleepAllChunks();
+  z1.sleepAllChunks();
+  z3.sleepAllChunks();
+  z4.sleepAllChunks();
 }
 
 function updateHomeworldDynamic(
@@ -460,11 +565,13 @@ function renderHomeworldProps(
     }
   }
 
-  // NPC: Navigator Ela
+  // NPC: Navigator Ela (uses Blender sprite atlas if ready, else procedural pixel art)
   const npc = worldToScreen(126, 156);
   if (npc.visible) {
     const nx = Math.round(npc.sx), ny = Math.round(npc.sy);
-    drawRects(ctx, nx, ny, HW_ELA_CMDS);
+    if (!drawEntitySpriteIfReady(ctx, 'ella', animTick, nx, ny, 16, 1)) {
+      drawRects(ctx, nx, ny, HW_ELA_CMDS);
+    }
     const bob = Math.round(Math.sin(animTick * 0.08));
     ctx.fillStyle = '#ffe082';
     ctx.fillRect(nx, ny - 20 + bob, 1, 3);
@@ -512,7 +619,9 @@ function renderHomeworldProps(
   const statue = worldToScreen(513, 148);
   if (statue.visible) {
     const sx = Math.round(statue.sx), sy = Math.round(statue.sy);
-    drawRects(ctx, sx, sy, HW_STATUE_CMDS);
+    if (!drawEntitySpriteIfReady(ctx, 'statue', animTick, sx, sy, 24, 1)) {
+      drawRects(ctx, sx, sy, HW_STATUE_CMDS);
+    }
     const coreTaken = (state.relicMask & 1) !== 0;
     const activeGlow = !coreTaken && (state.statueLinked || state.memoryPulse > 0);
     ctx.fillStyle = coreTaken ? '#1d2438' : activeGlow ? '#6cf7ff' : (animTick & 31) < 16 ? '#a97fff' : '#59428a';
@@ -545,6 +654,7 @@ function renderHomeworldProps(
     ctx.restore();
   }
 
+  drawMiniStele(ctx, worldToScreen, animTick, 575, 152, '#4d5d80', '#8fa8d4', '#7efcff', '#ffd878');
   drawRectsAt(ctx, worldToScreen, 624, 148, HW_MONO_CMDS);
   drawHollowStele(ctx, worldToScreen, animTick, 504, 217, state.isStrongLit(504, 208), 'rgba(180,140,255,.46)', 'rgba(110,80,210,0)', '#4f466e', '#8b74b8', '#dfc4ff');
 
@@ -608,6 +718,7 @@ export const HOMEWORLD_DEF: PlanetDefinition = {
   surfaceAtmoMaxY: 164,
   theme: HOMEWORLD_THEME,
   build: buildHomeworld,
+  buildDepthSlices: buildHomeworldDepthSlices,
   createMeta: createHomeworldMeta,
   updateDynamic: updateHomeworldDynamic,
   renderProps: renderHomeworldProps,

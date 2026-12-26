@@ -1,4 +1,5 @@
 import './styles/main.css';
+import { assets, MusicTrackId } from './assets/assetManager';
 import { createSoundEngine } from './audio/soundEngine';
 import { DETACHED_REWIND_MSG, GameStateMachine } from './core/gameState';
 import { CORE_SEAL_BIT_HOLLOW, ShipLog } from './core/shipLog';
@@ -24,9 +25,10 @@ import { SamplingGun } from './entities/samplingGun';
 import { BeaconTelemetrySummary, ScoutBeacon } from './entities/scoutBeacon';
 import { createInputManager } from './input/inputManager';
 import { DynamicLightContext } from './planet/lighting';
+import { DEFAULT_SLICE_Z } from './planet/depthSlices';
 import { CoreTransitZone, OxygenVent, PlanetId, PlanetInteractable } from './planet/planetTypes';
 import { applyOverchargeThermalPulse, PlanetWorld, VIEW_H, VIEW_W } from './planet/planetWorld';
-import { EndingScene } from './space/endingScene';
+import { createEndingScene } from './space/endingScene';
 import {
   COMET_MELT_HEAT_THRESHOLD,
   OrreryPreviewState,
@@ -37,9 +39,9 @@ import {
 } from './space/solarSystem';
 import { SOI_SYNC_THRESHOLD, SpaceShip } from './space/spaceShip';
 import { createEndgameConsoleModal } from './ui/endgameConsoleModal';
-import { EndingOverlayUI } from './ui/endingOverlay';
+import { createEndingOverlayUI } from './ui/endingOverlay';
 import { createHudUI, HudBeaconState, HudUpdateData, MicroTelemetryUIState } from './ui/hud';
-import { KeypadModal } from './ui/keypadModal';
+import { createKeypadModal } from './ui/keypadModal';
 import { createLogModal } from './ui/logModal';
 import { createTouchControlsUI, TouchSyncData } from './ui/touchControls';
 
@@ -98,137 +100,27 @@ function startGame(): void {
     vpW: 1280,
     vpH: 720,
   };
-  let lastVentId: string | null = null;
-  let lowO2WarnCooldown = 0;
-  let coreTransitCooldown = 0;
-  let coreSealHintCooldown = 0;
-  let pendingCoreTransitZone: CoreTransitZone | null = null;
-  let cameraShakeTimer = 0;
-  let dozeOverlayTimer = 0;
-  let dozeOverlayLabel = '';
-  let lastCountdownPulseSec = -1;
-  let supernovaBoomPlayed = false;
-  let wasUndergroundHomeworld = false;
-  let wasCometPerihelion = false;
-  let wasDebrisOpen = false;
-  let beaconTelemetry: BeaconTelemetrySummary | null = null;
-  let remoteSyncAccum = 0;
-  let microTelemetryState: MicroTelemetryUIState | null = null;
-  let touchTelemetryFadeTimer = 0;
-  let wasTouchRightActive = false;
-  let orreryScrubSec: number | null = null;
-
-  let accumulator = 0;
-  let lastTime = 0;
-  let spaceCamX = 0;
-  let spaceCamY = 0;
-  let prevSpaceCamX = 0;
-  let prevSpaceCamY = 0;
-  let uiTick = 0;
-  let cachedSpaceTelemetry: string | null = null;
-  let lastSpaceTelLockedId: PlanetBody['id'] | null | undefined = undefined;
-  let lastSpaceTelMatching: boolean | null = null;
-  let lastSpaceTelTouch: boolean | null = null;
-  let lastSpaceTelSoiSync: boolean | null = null;
-  let lastSpaceTelSoiId: PlanetBody['id'] | null = null;
-  let lastEndingClass = false;
-  let lastSpaceBodyClass = false;
-  const interactLabelsOut: {
-    desktop: string | null;
-    secondary: string | null;
-    touch: string | null;
-    touchDoze: string | null;
-  } = { desktop: null, secondary: null, touch: null, touchDoze: null };
+  let lastVentId: string | null = null, lowO2WarnCooldown = 0, coreTransitCooldown = 0, coreSealHintCooldown = 0, zBlockHintCooldown = 0;
+  let pendingCoreTransitZone: CoreTransitZone | null = null, activeMusicTrack: MusicTrackId | null = null;
+  let cameraShakeTimer = 0, dozeOverlayTimer = 0, dozeOverlayLabel = '', lastCountdownPulseSec = -1;
+  let supernovaBoomPlayed = false, wasUndergroundHomeworld = false, wasCometPerihelion = false, wasDebrisOpen = false;
+  let beaconTelemetry: BeaconTelemetrySummary | null = null, remoteSyncAccum = 0;
+  let microTelemetryState: MicroTelemetryUIState | null = null, touchTelemetryFadeTimer = 0, wasTouchRightActive = false, orreryScrubSec: number | null = null;
+  let accumulator = 0, lastTime = 0, spaceCamX = 0, spaceCamY = 0, prevSpaceCamX = 0, prevSpaceCamY = 0, uiTick = 0;
+  let cachedSpaceTelemetry: string | null = null, lastSpaceTelLockedId: PlanetBody['id'] | null | undefined;
+  let lastSpaceTelMatching: boolean | null = null, lastSpaceTelTouch: boolean | null = null, lastSpaceTelSoiSync: boolean | null = null;
+  let lastSpaceTelSoiId: PlanetBody['id'] | null = null, lastEndingClass = false, lastSpaceBodyClass = false;
+  const interactLabelsOut: { desktop: string | null; secondary: string | null; touch: string | null; touchDoze: string | null } = { desktop: null, secondary: null, touch: null, touchDoze: null };
   const hudBeaconOut: HudBeaconState = { mode: 'hidden' };
-  const hudDataOut: HudUpdateData = {
-    mode: 'PLANET',
-    planetName: '',
-    planetSubStatus: null,
-    oxygen: 100,
-    oxygenStatus: 'surface',
-    inSteamUpdraft: false,
-    inAntigravity: false,
-    inCoreBoost: false,
-    gravityG: 1.0,
-    depthLayer: 1,
-    fuel: 100,
-    sand: 0,
-    maxSand: 100,
-    gunMode: 'vacuum',
-    audioMuted: false,
-    loopPhase: 'PRELUDE',
-    loopProgress: 0,
-    loopRemainingText: '03:30',
-    loopCritical: false,
-    loopCount: 1,
-    timelineHourglass: false,
-    timelineComet: false,
-    timelineHollow: false,
-    timelineDebris: false,
-    orreryScrubSec: null,
-    hasUnreadLog: false,
-    interactPrompt: null,
-    secondaryPrompt: null,
-    modalOpen: false,
-    spaceTelemetry: null,
-    spaceMatching: false,
-    beacon: { mode: 'hidden' },
-    relicMask: 0,
-    showRelics: false,
-    anchorDetached: false,
-    coreOverchargeSec: 0,
-    spaceOverclockSec: 0,
-    thermalBoostSec: 0,
-    goldenResonance: false,
-    upgradeMask: 0,
-    coreSealMask: 0,
-    upgradeActiveMask: 0,
-  };
-  const touchSyncOut: TouchSyncData = {
-    mode: 'PLANET',
-    gunMode: 'vacuum',
-    interactTouchLabel: null,
-    dozeTouchLabel: null,
-    lockedTargetShortName: null,
-    beaconActive: false,
-    beaconCooldown: false,
-  };
-  const spaceBeaconBadge: PlanetBeaconBadge = {
-    planetId: 'homeworld',
-    text: '',
-    alert: false,
-  };
-  const spaceOrreryPreview: OrreryPreviewState = {
-    scrubSec: 0,
-    knowledge: { homeworld: true, hourglass: false, comet: false, hollow: false, debris: false },
-    beaconPlanetId: null,
-  };
+  const hudDataOut = { mode: 'PLANET', planetName: '', planetSubStatus: null, oxygen: 100, oxygenStatus: 'surface', inSteamUpdraft: false, inAntigravity: false, inCoreBoost: false, gravityG: 1, depthLayer: 1, sliceZ: DEFAULT_SLICE_Z, fuel: 100, sand: 0, maxSand: 100, gunMode: 'vacuum', audioMuted: false, loopPhase: 'PRELUDE', loopProgress: 0, loopRemainingText: '03:30', loopCritical: false, loopCount: 1, timelineHourglass: false, timelineComet: false, timelineHollow: false, timelineDebris: false, orreryScrubSec: null, hasUnreadLog: false, interactPrompt: null, secondaryPrompt: null, modalOpen: false, spaceTelemetry: null, spaceMatching: false, beacon: hudBeaconOut, relicMask: 0, showRelics: false, anchorDetached: false, coreOverchargeSec: 0, spaceOverclockSec: 0, thermalBoostSec: 0, goldenResonance: false, upgradeMask: 0, coreSealMask: 0, upgradeActiveMask: 0 } as HudUpdateData;
+  const touchSyncOut: TouchSyncData = { mode: 'PLANET', gunMode: 'vacuum', interactTouchLabel: null, dozeTouchLabel: null, lockedTargetShortName: null, beaconActive: false, beaconCooldown: false };
+  const spaceBeaconBadge: PlanetBeaconBadge = { planetId: 'homeworld', text: '', alert: false };
+  const spaceOrreryPreview: OrreryPreviewState = { scrubSec: 0, knowledge: { homeworld: true, hourglass: false, comet: false, hollow: false, debris: false }, beaconPlanetId: null };
   const portraitSpaceSafeInsets = { top: 34, bottom: 20, left: 32, right: 32 };
-  const lightCtxState: DynamicLightContext = {
-    loopPhase: 'PRELUDE',
-    loopElapsed: 0,
-    loopProgress: 0,
-    ambientHeat: 0,
-    shipUnlocked: false,
-    statueLinked: false,
-    memoryPulse: 0,
-    relicMask: 0,
-    upgradeMask: 0,
-    astroX: 0,
-    astroY: 0,
-    astroFacing: 1,
-    astroJetpacking: false,
-    astroCoreOvercharge: false,
-    astroOverchargeTimer: 0,
-    astroGoldenResonance: false,
-    beaconActive: false,
-    beaconOnPlanet: false,
-    beaconX: 0,
-    beaconY: 0,
-    beaconState: 'flying',
-  };
+  const lightCtxState = { loopPhase: 'PRELUDE', loopElapsed: 0, loopProgress: 0, ambientHeat: 0, shipUnlocked: false, statueLinked: false, memoryPulse: 0, relicMask: 0, upgradeMask: 0, astroX: 0, astroY: 0, astroFacing: 1, astroJetpacking: false, astroCoreOvercharge: false, astroOverchargeTimer: 0, astroGoldenResonance: false, beaconActive: false, beaconOnPlanet: false, beaconX: 0, beaconY: 0, beaconState: 'flying' } as DynamicLightContext;
 
   // Core modules
+  assets.primeAll();
   const sound = createSoundEngine();
   const log = new ShipLog();
   const planet = new PlanetWorld();
@@ -238,7 +130,7 @@ function startGame(): void {
   const beacon = new ScoutBeacon();
   const solar = new SolarSystem();
   const ship = new SpaceShip();
-  const endingScene = new EndingScene();
+  const endingScene = createEndingScene();
 
   const state = new GameStateMachine(
     log,
@@ -358,7 +250,7 @@ function startGame(): void {
       },
     });
 
-    const keypad = new KeypadModal(uiRoot, {
+    const keypad = createKeypadModal(uiRoot, {
       onSuccess: () => {
         sound.playClueChime(false);
         state.shipUnlocked = true;
@@ -397,6 +289,7 @@ function startGame(): void {
         }
         syncUI();
         sound.playEndingSymphony(kind);
+        sound.playVoice(kind === 'true' ? 'ending_true' : 'echo_hollow');
       },
       onError: () => {
         sound.playErrorBuzz();
@@ -412,7 +305,7 @@ function startGame(): void {
       },
     });
 
-    const endingOverlay = new EndingOverlayUI(uiRoot, {
+    const endingOverlay = createEndingOverlayUI(uiRoot, {
       onContinueExplore: () => {
         sound.stopEndingSymphony();
         sound.playUiClick(true);
@@ -748,6 +641,7 @@ function startGame(): void {
 
   function handleWorldReset(): void {
     sound.stopAllContinuous();
+    activeMusicTrack = null;
     orreryScrubSec = null;
     logModal.clearScrub();
     planet.resetForNewLoop();
@@ -852,10 +746,13 @@ function startGame(): void {
               ? '✦ 已被奇点白洞抛射至外环残骸带！'
               : '✦ 已被奇点白洞抛射至外环奇点带！（尚无实体残骸抛射）'
         );
-      } else if (spaceOverclockSec > 0) {
-        hud.showToast(
-          `⚡ 星核余能注入推进器！获得 ${Math.round(spaceOverclockSec)}s 太空超频推进（推力 +35%）`
-        );
+      } else {
+        sound.playVoice('radio_launch');
+        if (spaceOverclockSec > 0) {
+          hud.showToast(
+            `⚡ 星核余能注入推进器！获得 ${Math.round(spaceOverclockSec)}s 太空超频推进（推力 +35%）`
+          );
+        }
       }
     } else {
       ship.clearTrail();
@@ -867,15 +764,18 @@ function startGame(): void {
       const meta = planet.meta;
       const def = planet.def;
 
-      // Place astronaut cleanly beside the parked ship on landing pad
+      // Place astronaut cleanly beside the parked ship on landing pad (canonical Z = 2)
       astronaut.x = meta.shipX - 18;
       astronaut.y = meta.shipY;
+      astronaut.z = DEFAULT_SLICE_Z;
+      astronaut.vz = 0;
       astronaut.syncPrev();
       astronaut.vx = 0;
       astronaut.vy = 0;
       astronaut.oxygen = 100;
       astronaut.oxygenStatus = def.hasAtmosphere ? 'surface' : 'vent';
       astronaut.fuel = 100;
+      planet.slices.setActiveZ(DEFAULT_SLICE_Z);
       planet.snapCameraTo(astronaut.x, astronaut.y);
 
       if (beacon.active) {
@@ -973,8 +873,23 @@ function startGame(): void {
       logModal.clearScrub();
       sound.stopAllContinuous();
       sound.playSupernovaBoom();
+      sound.playVoice('radio_supernova');
     } else if (prevMode === 'SUPERNOVA' && state.mode !== 'SUPERNOVA') {
       supernovaBoomPlayed = false;
+    }
+
+    // Smooth OST track routing (crossfades 1.2s when external music assets exist)
+    if (state.mode === 'SPACE' || state.mode === 'PLANET') {
+      const targetTrack: MusicTrackId =
+        state.mode === 'SPACE'
+          ? 'space'
+          : planet.getDepthLayer(astronaut.y) >= 3
+            ? 'abyss'
+            : 'surface';
+      if (targetTrack !== activeMusicTrack) {
+        activeMusicTrack = targetTrack;
+        sound.setMusicTrack(targetTrack);
+      }
     }
 
     // Dynamic 180s soundscape: 150s-180s Red Giant tension pad + Ice Comet perihelion thermal pulse
@@ -1039,6 +954,9 @@ function startGame(): void {
     }
     if (!modalOpen && state.mode === 'PLANET' && coreSealHintCooldown > 0) {
       coreSealHintCooldown = Math.max(0, coreSealHintCooldown - dt);
+    }
+    if (!modalOpen && state.mode === 'PLANET' && zBlockHintCooldown > 0) {
+      zBlockHintCooldown = Math.max(0, zBlockHintCooldown - dt);
     }
     if (cameraShakeTimer > 0) {
       cameraShakeTimer = Math.max(0, cameraShakeTimer - dt);
@@ -1134,10 +1052,12 @@ function startGame(): void {
       grid,
       {
         moveX: snap.moveX,
+        moveZ: snap.moveZ,
         jumpPressed: snap.jumpPressed,
         jumpHeld: snap.jumpHeld,
         jetpackHeld: snap.jetpackHeld,
         aimAngle: snap.aimAngle,
+        gunFiring: snap.gunFiring,
       },
       {
         hasPlanetAtmo: def.hasAtmosphere,
@@ -1149,8 +1069,25 @@ function startGame(): void {
         upgradeMask: log.upgradeBitmask,
         goldenResonance: log.hasAllCoreSeals,
         sensors: meta.sensors,
+        depthSlices: planet.slices,
       }
     );
+
+    if (astronaut.zStepAudioEvent === 'step') {
+      sound.playSliceStep(false);
+    } else if (astronaut.zStepAudioEvent === 'blocked') {
+      sound.playSliceStep(true);
+      if (zBlockHintCooldown <= 0) {
+        zBlockHintCooldown = 2.6;
+        hud.showToast(
+          astronaut.zBlockedDir > 0
+            ? '后方切面为实心岩壁，无法切入'
+            : '前方切面为实心岩壁，无法切出'
+        );
+      }
+    }
+
+    const activeGrid = planet.grid;
 
     // Continuous steam / antigravity / core-boost updraft wind SFX
     sound.setSteamUpdraftActive(
@@ -1266,7 +1203,7 @@ function startGame(): void {
     const updatedShoulder = astronaut.getShoulderPos();
     const gunEvents = gun.update(
       dt,
-      grid,
+      activeGrid,
       updatedShoulder.x,
       updatedShoulder.y,
       snap.aimAngle,
@@ -1297,7 +1234,7 @@ function startGame(): void {
           updatedShoulder.x,
           updatedShoulder.y,
           snap.aimAngle,
-          grid
+          activeGrid
         );
         if (!deployed) {
           hud.showToast(`⚠ 探测信标熔毁冷却中（${beacon.cooldown.toFixed(1)}s）`);
@@ -1442,7 +1379,10 @@ function startGame(): void {
       ambientHeat
     );
 
-    if (grid.waterLavaReactionsThisStep > 0) {
+    if (
+      activeGrid.waterLavaReactionsThisStep > 0 ||
+      planet.slices.mainGrid.waterLavaReactionsThisStep > 0
+    ) {
       sound.playSteamBoil();
     }
 
@@ -1464,12 +1404,12 @@ function startGame(): void {
 
     // Camera smooth wrap-around follow (with prev snapshot for fixed-step alpha interpolation)
     planet.capturePrevCamera();
-    planet.followCamera(astronaut.x, astronaut.y - 9, dt, astronaut.grounded);
+    planet.followCamera(astronaut.x, astronaut.y - 9, dt, astronaut.grounded, astronaut.z);
     planet.syncRenderCameraToCurrent();
 
     // Update Scout Beacon (local physics + 20Hz periscope)
     if (beacon.active && beacon.planetId === def.id) {
-      if (beacon.updateOnPlanet(dt, grid, planet.getEffectiveGravity(beacon.y))) {
+      if (beacon.updateOnPlanet(dt, activeGrid, planet.getEffectiveGravity(beacon.y))) {
         sound.playBeaconMeltdown();
         beaconTelemetry = null;
         hud.showToast('🔥 探测信标触及熔岩已熔毁回收（冷却 2.0s）');
@@ -1721,6 +1661,7 @@ function startGame(): void {
     }
 
     sound.playUiClick(true);
+    sound.playVoice('ella_doze');
 
     const secs = Math.round(advanced);
     dozeOverlayTimer = 0.85;
@@ -1820,17 +1761,18 @@ function startGame(): void {
         '“你是说每隔三分半太阳就炸一次，只有你记着一切？听着像胡话……可你连旧飞船的启动码都背得出来，我信你。先民留下雕像和共鸣频率，八成就是为了拦住这一刻。”';
     }
 
-    const ask = (label: string, reply: string): DialogueChoice => ({
+    const ask = (label: string, reply: string, voiceId: string): DialogueChoice => ({
       label,
       action: () => {
         sound.playUiClick(true);
+        sound.playVoice(voiceId);
         hud.updateDialogueText(reply);
       },
     });
     const choices: DialogueChoice[] = [
-      ask('下一步去哪逛逛？', nextStepReply),
-      ask('采样枪和信标怎么顺手？', toolsReply),
-      ask('太阳和循环是怎么回事？', loreReply),
+      ask('下一步去哪逛逛？', nextStepReply, readyForTrueRite ? 'ella_guide_true' : hasHomeFreq ? 'ella_guide_planets' : 'ella_guide_depth'),
+      ask('采样枪和信标怎么顺手？', toolsReply, 'ella_guide_beacon'),
+      ask('太阳和循环是怎么回事？', loreReply, 'echo_hollow'),
     ];
 
     if (state.loop.phase === 'ACTIVE') {
@@ -1855,6 +1797,7 @@ function startGame(): void {
       },
     });
 
+    sound.playVoice('ella_welcome');
     hud.showDialogue(
       { speaker: '领航员 艾拉', text: greeting, choices },
       0,
@@ -2052,7 +1995,8 @@ function startGame(): void {
     pendingCoreTransitZone = null;
     if (!zone) return;
 
-    const grid = planet.grid;
+    const grid = planet.slices.mainGrid;
+    planet.slices.setActiveZ(DEFAULT_SLICE_Z);
     const shiftX = zone.antipodeShiftX || grid.width * 0.5;
     const destX = grid.wrapX(astronaut.x + shiftX);
     const destY = Math.max(astronaut.height + 2, zone.triggerY - 14);
@@ -2060,6 +2004,8 @@ function startGame(): void {
     // Map astronaut to antipodal shaft (preserving LoopInventory, O2, fuel, sand, beacon, and 210s time loop)
     astronaut.x = destX;
     astronaut.y = destY;
+    astronaut.z = DEFAULT_SLICE_Z;
+    astronaut.vz = 0;
     astronaut.ensureSafePosition(grid, destX, destY);
     astronaut.startCoreTransitBoost(1.4, -78);
     astronaut.triggerCoreOvercharge(CORE_OVERCHARGE_SECONDS);
@@ -2068,6 +2014,7 @@ function startGame(): void {
     planet.snapCameraTo(astronaut.x, astronaut.y - 9);
     coreTransitCooldown = 1.8;
     sound.playCoreOvercharge();
+    sound.playVoice('radio_core');
     hud.showToast(
       `⚡ 穿过地心 — 星核过载充能 ${CORE_OVERCHARGE_SECONDS}s！（强照明 · 喷气+25% · 油耗-35%）`
     );
@@ -2080,6 +2027,7 @@ function startGame(): void {
       sound.playGateToggle(true);
     }
     if (activated) {
+      sound.playVoice('echo_statue');
       hud.showToast(
         `✦ 记忆雕像已激活！${LOOP_DURATION_SECONDS} 秒时间循环启动 · 东侧光门已解封`
       );
@@ -2475,79 +2423,41 @@ function startGame(): void {
     }
 
     const hd = hudDataOut;
-    hd.mode = state.mode;
-    hd.planetName = planet.def.shortName;
-    hd.planetSubStatus = planetSubStatus;
-    hd.oxygen = inSpace ? ship.oxygen : astronaut.oxygen;
-    hd.oxygenStatus = oxygenStatus;
-    hd.inSteamUpdraft = !inSpace && astronaut.inSteamUpdraft;
-    hd.inAntigravity = !inSpace && astronaut.inAntigravity;
-    hd.inCoreBoost = !inSpace && astronaut.inCoreBoost;
-    hd.gravityG = inSpace ? null : planet.getEffectiveGravity(astronaut.y);
-    hd.depthLayer = inSpace ? 0 : planet.getDepthLayer(astronaut.y);
-    hd.fuel = inSpace ? ship.fuel : astronaut.fuel;
-    hd.sand = gun.sandStored;
-    hd.maxSand = gun.maxSand;
-    hd.gunMode = input.gunMode;
-    hd.audioMuted = sound.isMuted;
-    hd.loopPhase = state.loop.phase;
-    hd.loopProgress = state.loop.progress;
-    hd.loopRemainingText = state.loop.formatRemaining();
-    hd.loopCritical = state.loop.isCritical;
-    hd.loopCount = log.loopCount;
-    hd.timelineHourglass = timelineKnowledge.hourglass;
-    hd.timelineComet = timelineKnowledge.comet;
-    hd.timelineHollow = timelineKnowledge.hollow;
-    hd.timelineDebris = timelineKnowledge.debris;
-    hd.orreryScrubSec = inSpace && state.loop.phase === 'ACTIVE' ? orreryScrubSec : null;
-    hd.hasUnreadLog = log.hasUnread;
-    hd.interactPrompt = labels.desktop;
-    hd.secondaryPrompt = labels.secondary;
-    hd.modalOpen = modalOpen;
-    hd.spaceTelemetry = getSpaceTelemetry();
-    hd.spaceMatching = inSpace && ship.isMatchingVelocity;
-    hd.beacon = hudBeacon;
-    const relicMask = state.inventory.bitmask;
-    hd.relicMask = relicMask;
-    hd.showRelics =
-      relicMask > 0 ||
-      hasAllFourFreqs() ||
-      log.has('echo_core') ||
-      log.has('true_ending_rite');
-    hd.anchorDetached = (relicMask & 1) !== 0;
-    hd.coreOverchargeSec = state.mode === 'PLANET' ? astronaut.coreOverchargeTimer : 0;
-    hd.spaceOverclockSec = state.mode === 'SPACE' ? ship.overclockTimer : 0;
-    hd.thermalBoostSec = state.mode === 'PLANET' ? astronaut.thermalBoostTimer : 0;
-    hd.goldenResonance = log.hasAllCoreSeals;
-    hd.upgradeMask = log.upgradeBitmask;
-    hd.coreSealMask = log.coreSealBitmask;
-    hd.upgradeActiveMask =
-      ((!inSpace && astronaut.jetpacking) ||
-      (inSpace && (ship.isThrusting || ship.isMatchingVelocity))
-        ? UPGRADE_BIT_THRUSTER
-        : 0) |
-      (!inSpace &&
-      (astronaut.inThermalCharge ||
-        (astronaut.grounded && astronaut.fuel < 99 && !astronaut.jetpacking))
-        ? UPGRADE_BIT_THERMAL
-        : 0) |
-      (!inSpace && gun.isFiring ? UPGRADE_BIT_NOZZLE : 0) |
-      (inSpace && ship.overclockTimer > 0 ? CORE_SEAL_BIT_HOLLOW : 0);
+    Object.assign(hd, {
+      mode: state.mode, planetName: planet.def.shortName, planetSubStatus,
+      oxygen: inSpace ? ship.oxygen : astronaut.oxygen, oxygenStatus,
+      inSteamUpdraft: !inSpace && astronaut.inSteamUpdraft, inAntigravity: !inSpace && astronaut.inAntigravity,
+      inCoreBoost: !inSpace && astronaut.inCoreBoost, gravityG: inSpace ? null : planet.getEffectiveGravity(astronaut.y),
+      depthLayer: inSpace ? 0 : planet.getDepthLayer(astronaut.y), sliceZ: inSpace ? DEFAULT_SLICE_Z : planet.activeSliceZ,
+      fuel: inSpace ? ship.fuel : astronaut.fuel, sand: gun.sandStored, maxSand: gun.maxSand,
+      gunMode: input.gunMode, audioMuted: sound.isMuted, loopPhase: state.loop.phase, loopProgress: state.loop.progress,
+      loopRemainingText: state.loop.formatRemaining(), loopCritical: state.loop.isCritical, loopCount: log.loopCount,
+      timelineHourglass: timelineKnowledge.hourglass, timelineComet: timelineKnowledge.comet,
+      timelineHollow: timelineKnowledge.hollow, timelineDebris: timelineKnowledge.debris,
+      orreryScrubSec: inSpace && state.loop.phase === 'ACTIVE' ? orreryScrubSec : null, hasUnreadLog: log.hasUnread,
+      interactPrompt: labels.desktop, secondaryPrompt: labels.secondary, modalOpen,
+      spaceTelemetry: getSpaceTelemetry(), spaceMatching: inSpace && ship.isMatchingVelocity, beacon: hudBeacon,
+      relicMask: state.inventory.bitmask,
+      showRelics: state.inventory.bitmask > 0 || hasAllFourFreqs() || log.has('echo_core') || log.has('true_ending_rite'),
+      anchorDetached: (state.inventory.bitmask & 1) !== 0,
+      coreOverchargeSec: state.mode === 'PLANET' ? astronaut.coreOverchargeTimer : 0,
+      spaceOverclockSec: state.mode === 'SPACE' ? ship.overclockTimer : 0,
+      thermalBoostSec: state.mode === 'PLANET' ? astronaut.thermalBoostTimer : 0,
+      goldenResonance: log.hasAllCoreSeals, upgradeMask: log.upgradeBitmask, coreSealMask: log.coreSealBitmask,
+      upgradeActiveMask:
+        (((!inSpace && astronaut.jetpacking) || (inSpace && (ship.isThrusting || ship.isMatchingVelocity))) ? UPGRADE_BIT_THRUSTER : 0) |
+        (!inSpace && (astronaut.inThermalCharge || (astronaut.grounded && astronaut.fuel < 99 && !astronaut.jetpacking)) ? UPGRADE_BIT_THERMAL : 0) |
+        (!inSpace && gun.isFiring ? UPGRADE_BIT_NOZZLE : 0) |
+        (inSpace && ship.overclockTimer > 0 ? CORE_SEAL_BIT_HOLLOW : 0),
+    });
     hud.update(hd);
-
-    hud.updateMicroTelemetry(
-      state.mode === 'PLANET' && !modalOpen ? microTelemetryState : null
-    );
-
-    const ts = touchSyncOut;
-    ts.mode = state.mode;
-    ts.gunMode = input.gunMode;
-    ts.interactTouchLabel = modalOpen ? null : labels.touch;
-    ts.dozeTouchLabel = modalOpen ? null : labels.touchDoze;
-    ts.lockedTargetShortName = lockedPlanet ? lockedPlanet.shortName : null;
-    ts.beaconActive = beacon.active;
-    ts.beaconCooldown = beacon.cooldown > 0;
-    touchUI.sync(ts);
+    hud.updateMicroTelemetry(state.mode === 'PLANET' && !modalOpen ? microTelemetryState : null);
+    Object.assign(touchSyncOut, {
+      mode: state.mode, gunMode: input.gunMode, interactTouchLabel: modalOpen ? null : labels.touch,
+      dozeTouchLabel: modalOpen ? null : labels.touchDoze, lockedTargetShortName: lockedPlanet ? lockedPlanet.shortName : null,
+      beaconActive: beacon.active, beaconCooldown: beacon.cooldown > 0,
+    });
+    touchUI.sync(touchSyncOut);
   }
 
   function render(alpha = 1): void {
@@ -2593,109 +2503,42 @@ function startGame(): void {
 
     // Atmosphere / White-Hole Warp / Core Transit Overlay
     if (state.mode === 'TRANSITION' && state.transition) {
-      const tr = state.transition;
-      const p = tr.progress;
-      if (tr.coreTransit) {
-        // 0.00..0.42 ramp to full cover, 0.42..0.58 opaque core-glow peak (zero swap flash!), 0.58..1.00 fade out
-        const veilAlpha = p < 0.42 ? p / 0.42 : p <= 0.58 ? 1 : Math.max(0, (1 - p) / 0.42);
-        const rgb = tr.coreGlowRGB ?? [255, 196, 98];
-        const r = rgb[0];
-        const g = rgb[1];
-        const b = rgb[2];
-        const maxR = Math.hypot(cw, ch) * 0.72;
-        const pulseR = Math.max(12, maxR * (p < 0.5 ? 0.25 + p * 1.65 : 1.08 - (p - 0.5) * 0.55));
-        const grad = ctx.createRadialGradient(cw * 0.5, overlayCenterY, pulseR * 0.06, cw * 0.5, overlayCenterY, pulseR);
-        grad.addColorStop(0, `rgba(${Math.min(255, r + 60)},${Math.min(255, g + 60)},${Math.min(255, b + 60)},${veilAlpha.toFixed(3)})`);
-        grad.addColorStop(0.5, `rgba(${r},${g},${b},${(veilAlpha * 0.96).toFixed(3)})`);
-        grad.addColorStop(1, `rgba(${(r * 0.22) | 0},${(g * 0.22) | 0},${(b * 0.28) | 0},${(veilAlpha * 0.95).toFixed(3)})`);
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, cw, ch);
-        if (veilAlpha >= 0.98) {
-          ctx.fillStyle = `rgb(${Math.min(255, (r * 0.45 + 140) | 0)},${Math.min(255, (g * 0.45 + 140) | 0)},${Math.min(255, (b * 0.45 + 140) | 0)})`;
+      const tr = state.transition, p = tr.progress;
+      if (tr.coreTransit || tr.whiteHole) {
+        const va = p < 0.42 ? p / 0.42 : p <= 0.58 ? 1 : Math.max(0, (1 - p) / 0.42);
+        const [r, g, b] = tr.coreTransit ? (tr.coreGlowRGB ?? [255, 196, 98]) : [182, 126, 255];
+        const rad = Math.max(12, Math.hypot(cw, ch) * 0.74 * (p < 0.5 ? 0.22 + p * 1.75 : 1.1 - (p - 0.5) * 0.58));
+        const gr = ctx.createRadialGradient(cw * 0.5, overlayCenterY, rad * 0.07, cw * 0.5, overlayCenterY, rad);
+        gr.addColorStop(0, `rgba(${Math.min(255, r + 65)},${Math.min(255, g + 65)},${Math.min(255, b + 65)},${va.toFixed(3)})`);
+        gr.addColorStop(0.48, `rgba(${r},${g},${b},${(va * 0.96).toFixed(3)})`);
+        gr.addColorStop(1, `rgba(${(r * 0.2) | 0},${(g * 0.16) | 0},${(b * 0.26) | 0},${(va * 0.95).toFixed(3)})`);
+        ctx.fillStyle = gr; ctx.fillRect(0, 0, cw, ch);
+        if (va >= 0.98) {
+          ctx.fillStyle = tr.coreTransit ? `rgb(${Math.min(255, (r * 0.45 + 140) | 0)},${Math.min(255, (g * 0.45 + 140) | 0)},${Math.min(255, (b * 0.45 + 140) | 0)})` : 'rgba(244,232,255,.98)';
           ctx.fillRect(0, 0, cw, ch);
         }
-        if (veilAlpha > 0.35) {
-          drawOverlayText(
-            ctx,
-            tr.label,
-            veilAlpha > 0.85 ? '#181426' : `rgba(255, 250, 238, ${veilAlpha.toFixed(3)})`,
-            cw,
-            overlayCenterY,
-            overlayFontBase
-          );
-        }
-      } else if (tr.whiteHole) {
-        // 0.00..0.42 ramp to full cover, 0.42..0.58 100% opaque violet-white plateau (zero swap flash!), 0.58..1.00 fade out
-        const veilAlpha = p < 0.42 ? p / 0.42 : p <= 0.58 ? 1 : Math.max(0, (1 - p) / 0.42);
-        const maxR = Math.hypot(cw, ch) * 0.75;
-        const flashR = Math.max(12, maxR * (p < 0.5 ? 0.18 + p * 1.9 : 1.15 - (p - 0.5) * 0.6));
-        const g = ctx.createRadialGradient(cw * 0.5, overlayCenterY, flashR * 0.08, cw * 0.5, overlayCenterY, flashR);
-        g.addColorStop(0, `rgba(252, 244, 255, ${veilAlpha.toFixed(3)})`);
-        g.addColorStop(0.45, `rgba(182, 126, 255, ${(veilAlpha * 0.96).toFixed(3)})`);
-        g.addColorStop(1, `rgba(26, 12, 62, ${(veilAlpha * 0.94).toFixed(3)})`);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, cw, ch);
-        if (veilAlpha >= 0.98) {
-          ctx.fillStyle = 'rgba(244, 232, 255, 0.98)';
-          ctx.fillRect(0, 0, cw, ch);
-        }
-        if (veilAlpha > 0.35) {
-          drawOverlayText(ctx, tr.label, veilAlpha > 0.85 ? '#26124d' : `rgba(255, 245, 255, ${veilAlpha.toFixed(3)})`, cw, overlayCenterY, overlayFontBase);
-        }
+        if (va > 0.35) drawOverlayText(ctx, tr.label, va > 0.85 ? (tr.coreTransit ? '#181426' : '#26124d') : `rgba(255,248,244,${va.toFixed(3)})`, cw, overlayCenterY, overlayFontBase);
       } else {
-        const alpha = p < 0.5 ? p * 2 : (1 - p) * 2;
-        ctx.fillStyle = `rgba(5, 10, 22, ${Math.min(1, alpha)})`;
-        ctx.fillRect(0, 0, cw, ch);
-        if (alpha > 0.35) {
-          drawOverlayText(ctx, tr.label, `rgba(225, 245, 255, ${alpha})`, cw, overlayCenterY, overlayFontBase);
-        }
+        const a = p < 0.5 ? p * 2 : (1 - p) * 2;
+        ctx.fillStyle = `rgba(5,10,22,${Math.min(1, a)})`; ctx.fillRect(0, 0, cw, ch);
+        if (a > 0.35) drawOverlayText(ctx, tr.label, `rgba(225,245,255,${a})`, cw, overlayCenterY, overlayFontBase);
       }
     }
 
-    // Supernova Shockwave & Memory Rewind Overlay
-    // 0.00..0.68: shockwave over frozen origin scene + whiteout ramps to alpha = 1.0
-    // 0.68..0.80: 100% opaque cover while world resets cleanly to Homeworld camp at p >= 0.74
-    // 0.80..1.00: smooth fade-out revealing the freshly reset camp (zero pre-cover camp flash!)
     if (state.mode === 'SUPERNOVA' && state.supernova) {
-      const sn = state.supernova;
-      const p = Math.max(0, Math.min(1, sn.progress));
-
+      const sn = state.supernova, p = Math.max(0, Math.min(1, sn.progress));
       if (!sn.resetDone) {
-        const shockP = Math.min(1, p / 0.68);
-        const maxR = Math.hypot(cw, ch) * 0.85;
-        const r = Math.min(maxR, (0.04 + shockP * 1.45) * maxR);
-
-        const grad = ctx.createRadialGradient(
-          cw * 0.5,
-          overlayCenterY,
-          r * 0.1,
-          cw * 0.5,
-          overlayCenterY,
-          Math.max(1, r)
-        );
-        grad.addColorStop(0, `rgba(235, 252, 255, ${Math.min(1, shockP * 1.6)})`);
-        grad.addColorStop(0.55, `rgba(110, 200, 255, ${Math.min(0.95, shockP * 1.4)})`);
-        grad.addColorStop(1, 'rgba(30, 60, 140, 0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, cw, ch);
+        const sp = Math.min(1, p / 0.68), maxR = Math.hypot(cw, ch) * 0.85, r = Math.max(1, Math.min(maxR, (0.04 + sp * 1.45) * maxR));
+        const gr = ctx.createRadialGradient(cw * 0.5, overlayCenterY, r * 0.1, cw * 0.5, overlayCenterY, r);
+        gr.addColorStop(0, `rgba(235,252,255,${Math.min(1, sp * 1.6)})`);
+        gr.addColorStop(0.55, `rgba(110,200,255,${Math.min(0.95, sp * 1.4)})`);
+        gr.addColorStop(1, 'rgba(30,60,140,0)');
+        ctx.fillStyle = gr; ctx.fillRect(0, 0, cw, ch);
       }
-
-      let veilAlpha = 0;
-      if (p <= 0.68) {
-        if (p > 0.32) {
-          veilAlpha = Math.min(1, (p - 0.32) / 0.36);
-        }
-      } else if (p <= 0.8) {
-        veilAlpha = 1;
-      } else {
-        const outT = (p - 0.8) / 0.2;
-        veilAlpha = 1 - outT * outT * (3 - 2 * outT);
-      }
-
-      if (veilAlpha > 0.001) {
-        ctx.fillStyle = `rgba(240, 250, 255, ${veilAlpha.toFixed(3)})`;
-        ctx.fillRect(0, 0, cw, ch);
-        drawOverlayText(ctx, sn.reason, `rgba(14, 24, 48, ${veilAlpha.toFixed(3)})`, cw, overlayCenterY, overlayFontBase, 0.024, 14);
+      const va = p <= 0.68 ? (p > 0.32 ? Math.min(1, (p - 0.32) / 0.36) : 0) : p <= 0.8 ? 1 : (() => { const t = (p - 0.8) / 0.2; return 1 - t * t * (3 - 2 * t); })();
+      if (va > 0.001) {
+        ctx.fillStyle = `rgba(240,250,255,${va.toFixed(3)})`; ctx.fillRect(0, 0, cw, ch);
+        drawOverlayText(ctx, sn.reason, `rgba(14,24,48,${va.toFixed(3)})`, cw, overlayCenterY, overlayFontBase, 0.024, 14);
       }
     }
   }
@@ -2795,58 +2638,47 @@ function startGame(): void {
     const interpAstro = astronaut.getInterpolatedPos(interpAlpha, grid);
     const interpShoulderX = grid.wrapX(interpAstro.x + astronaut.facing * 2);
     const interpShoulderY = interpAstro.y - 8;
-    astronaut.render(ctx, w2s, aimAngle, interpAstro.x, interpAstro.y, log.hasAllCoreSeals);
+    astronaut.render(
+      ctx,
+      w2s,
+      aimAngle,
+      interpAstro.x,
+      interpAstro.y,
+      log.hasAllCoreSeals,
+      interpAstro.z,
+      planet.renderCamZ
+    );
     gun.render(ctx, w2s, interpShoulderX, interpShoulderY, aimAngle);
     if (beaconOnPlanet) {
       beacon.render(ctx, w2s, planet.animTick, interpAlpha, grid);
     }
     ctx.restore();
 
-    // Composite dynamic day/night + cave shadow occlusion + point lights strictly inside the clipped planet viewport
-    const lcs = lightCtxState;
-    lcs.loopPhase = state.loop.phase;
-    lcs.loopElapsed = state.loop.elapsed;
-    lcs.loopProgress = state.loop.progress;
-    lcs.ambientHeat = ambientHeat;
-    lcs.shipUnlocked = state.shipUnlocked;
-    lcs.statueLinked = log.hasLinkedStatue;
-    lcs.memoryPulse = state.memoryPulseTimer;
-    lcs.relicMask = relicMask;
-    lcs.upgradeMask = upgradeMask;
-    lcs.astroX = interpAstro.x;
-    lcs.astroY = interpAstro.y;
-    lcs.astroFacing = astronaut.facing;
-    lcs.astroJetpacking = astronaut.jetpacking;
-    lcs.astroCoreOvercharge = astronaut.isCoreOvercharged;
-    lcs.astroOverchargeTimer = astronaut.coreOverchargeTimer;
-    lcs.astroGoldenResonance = log.hasAllCoreSeals;
-    lcs.beaconActive = beacon.active;
-    lcs.beaconOnPlanet = beaconOnPlanet;
-    if (beaconOnPlanet) {
-      lcs.beaconX = interpBeaconX;
-      lcs.beaconY = interpBeaconY;
-      lcs.beaconState = beacon.state;
-    }
-
-    planet.renderLightingToViewport(
+    // Foreground depth slice (Z - 1) silhouette with radial soft player cutout window
+    planet.renderForegroundSliceToViewport(
       ctx,
       offsetX,
       offsetY,
       scale,
       frame.fracX,
       frame.fracY,
-      lcs
+      interpAstro.x,
+      interpAstro.y
     );
+
+    // Composite dynamic day/night + cave shadow occlusion + point lights strictly inside the clipped planet viewport
+    const lcs = lightCtxState;
+    lcs.loopPhase = state.loop.phase; lcs.loopElapsed = state.loop.elapsed; lcs.loopProgress = state.loop.progress;
+    lcs.ambientHeat = ambientHeat; lcs.shipUnlocked = state.shipUnlocked; lcs.statueLinked = log.hasLinkedStatue;
+    lcs.memoryPulse = state.memoryPulseTimer; lcs.relicMask = relicMask; lcs.upgradeMask = upgradeMask;
+    lcs.astroX = interpAstro.x; lcs.astroY = interpAstro.y; lcs.astroFacing = astronaut.facing;
+    lcs.astroJetpacking = astronaut.jetpacking; lcs.astroCoreOvercharge = astronaut.isCoreOvercharged;
+    lcs.astroOverchargeTimer = astronaut.coreOverchargeTimer; lcs.astroGoldenResonance = log.hasAllCoreSeals;
+    lcs.beaconActive = beacon.active; lcs.beaconOnPlanet = beaconOnPlanet;
+    if (beaconOnPlanet) { lcs.beaconX = interpBeaconX; lcs.beaconY = interpBeaconY; lcs.beaconState = beacon.state; }
+    planet.renderLightingToViewport(ctx, offsetX, offsetY, scale, frame.fracX, frame.fracY, lcs);
     if (state.mode === 'PLANET' && astronaut.isCoreOvercharged) {
-      planet.renderOverchargeOverlay(
-        ctx,
-        offsetX,
-        offsetY,
-        scale,
-        interpAstro.x,
-        interpAstro.y,
-        astronaut.coreOverchargeTimer
-      );
+      planet.renderOverchargeOverlay(ctx, offsetX, offsetY, scale, interpAstro.x, interpAstro.y, astronaut.coreOverchargeTimer);
     }
     ctx.restore();
   }
@@ -2984,6 +2816,7 @@ const STATIC_INTERACT_LABELS: Record<string, readonly [string, string]> = {
   comet_hollow_archive: ['扫描 碎空潮汐档案碑', '扫描'],
   hg_hollow_seal: ['扫描 碎空引力碑文', '扫描'],
   hw_sunwell_stele: ['阅读 星光刻铭碑', '阅读'],
+  hw_slice_corridor_stele: ['阅读 先民切面秘廊碑', '阅读'],
   hw_deep_stele: ['阅读 双溪暗窟 · 莱拉勘探碑', '阅读'],
   hw_derrick_stele: ['阅读 旧钻井腔 · 索伦地质图碑', '阅读'],
   hg_deep_stele: ['阅读 双楔暗窟 · 莱拉勘探碑', '阅读'],
@@ -3023,6 +2856,7 @@ const STELE_DIALOGUES: Record<string, readonly [ClueId | null, string, string]> 
   comet_hollow_archive: ['hollow_tidal_archive', '寒核暗室 · 索伦档案', '索伦记：寒核回响只能帮外环多撑片刻。一旦潮汐抵达临界，碎空星那几座熔蚀旧桥会轰然断落——替后来者砸开直抵奇点圣殿的缺口。'],
   hg_hollow_seal: ['hollow_gravity_seal', '沙下秘室 · 莱拉碑文', '莱拉记：我们在碎空星深处测到一股怪力，连落石和尘埃都会往天上飘。我们在调谐台多留了一个圆环空位（●），万一奇点哪天醒了呢？'],
   hw_sunwell_stele: [null, '日井密室 · 莱拉杂记', '莱拉记：白天拨开天窗上的沙，日光自己就能开门；入夜没了太阳，就得拿一颗亮灯的信标替它值班。另外，地热腔东壁薄冰后面那块石碑，黑灯瞎火里什么也看不见。'],
+  hw_slice_corridor_stele: [null, '切面秘廊 · 先民铭文', '先民刻记：岩壁并非世界的尽头。按 [W] 步入更深切面，即可借后方拱廊绕过封墙；地热腔与沉沙密室的后层暗槽还埋着跨切面蓄水池，融化薄冰即可令流水穿层涌入主切面。'],
   hw_deep_stele: [null, '双溪暗窟 · 莱拉勘探碑', '莱拉勘探记：脚下横着一道滚烫的深地熔岩暗河，硬跳绝过不去。甩颗信标照照头顶两侧暗壁——先民在玻璃蓄水囊口只填了松沙，吸开沙栓放双溪浇下去，既能凝出黑石桥，热雾还能直接把人托进东侧深井。'],
   hw_derrick_stele: [null, '旧钻井腔 · 索伦地质图碑', '索伦地质图碑：四颗星球地心都蓄着高能星核电荷。凡是背面被紫金电弧封死的装备暗库，地表绝无捷径——唯有从正面钻穿星核、趁过载电荷未散冲到门前破封。图注标明四处秘库：壁炉沉星盆地（推力喷口）、沙漏风蚀前哨（地热线圈）、冰彗星暗面台（高频采样核）、碎空残桥废墟（奇点弹射井）。'],
   hg_deep_stele: [null, '双楔暗窟 · 莱拉勘探碑', '莱拉勘探记：高重砂岩把下潜主井埋死了。两块串行分流楔石把沙流一路拨向东闸——只要在楔石右侧喷沙筑道小堤，沙瀑就会改道灌进西侧压重皿，顺势冲开深渊闸门。'],

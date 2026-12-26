@@ -1,5 +1,6 @@
 import { EndingState } from '../core/gameState';
 import { EndingKind } from '../core/types';
+import { mkEl } from './hud';
 
 const SUBTITLES: Record<EndingKind, readonly [string, string, string]> = {
   triad: [
@@ -19,172 +20,123 @@ const SUBTITLES: Record<EndingKind, readonly [string, string, string]> = {
   ],
 };
 
-function mk<K extends 'div' | 'button'>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  if (tag === 'button') (el as HTMLButtonElement).type = 'button';
-  el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
+export function createEndingOverlayUI(
+  container: HTMLElement,
+  callbacks: { onContinueExplore: () => void; onNewJourney: () => void }
+) {
+  let visible = false;
+  let armedNewJourney = false;
+  let lastStage = -1;
+  let currentKind: EndingKind = 'triad';
 
-export class EndingOverlayUI {
-  private readonly root: HTMLDivElement;
-  private readonly subtitleEl: HTMLDivElement;
-  private readonly panelEl: HTMLDivElement;
-  private readonly endingTitleEl: HTMLDivElement;
-  private readonly endingBadgeEl: HTMLDivElement;
-  private readonly poemEl: HTMLDivElement;
-  private readonly freqRowEl: HTMLDivElement;
-  private readonly hollowPillEl: HTMLSpanElement;
-  private readonly loopValEl: HTMLDivElement;
-  private readonly timeValEl: HTMLDivElement;
-  private readonly logValEl: HTMLDivElement;
-  private readonly newJourneyBtn: HTMLButtonElement;
+  const root = mkEl('div', 'ending-overlay');
+  const subtitleEl = mkEl('div', 'ending-subtitle');
+  const panelEl = mkEl('div', 'ending-panel');
 
-  private visible = false;
-  private armedNewJourney = false;
-  private lastStage = -1;
-  private currentKind: EndingKind = 'triad';
+  const header = mkEl('div', 'ending-header');
+  const endingTitleEl = mkEl('div', 'ending-title', '✦ 恒星回响 · 黄金乡的黎明');
+  const endingBadgeEl = mkEl('div', 'ending-badge');
+  header.append(endingTitleEl, endingBadgeEl);
 
-  constructor(
-    container: HTMLElement,
-    callbacks: {
-      onContinueExplore: () => void;
-      onNewJourney: () => void;
+  const poemEl = mkEl('div', 'ending-poem');
+  const freqRowEl = mkEl('div', 'ending-freq-row');
+  freqRowEl.innerHTML =
+    '<span class="ending-freq-pill flame">▲-04 焰脉频率</span>' +
+    '<span class="ending-freq-pill sand">◆-19 流沙频率</span>' +
+    '<span class="ending-freq-pill frost">✦-82 霜轨频率</span>' +
+    '<span class="ending-freq-pill hollow">●-61 碎空频率</span>';
+  const hollowPillEl = freqRowEl.querySelector('.hollow') as HTMLSpanElement;
+
+  const mkStat = (label: string) => {
+    const box = mkEl('div', 'ending-stat-box');
+    const val = mkEl('div', 'ending-stat-val');
+    box.append(mkEl('div', 'ending-stat-label', label), val);
+    return { box, val };
+  };
+  const statsGrid = mkEl('div', 'ending-stats-grid');
+  const loopBox = mkStat('经历时间循环');
+  const timeBox = mkStat('本次冲刺耗时');
+  const logBox = mkStat('推理日志探索度');
+  statsGrid.append(loopBox.box, timeBox.box, logBox.box);
+
+  const actions = mkEl('div', 'ending-actions');
+  const continueBtn = mkEl('button', 'ending-btn primary', '继续探索太阳系');
+  continueBtn.addEventListener('click', () => { hide(); callbacks.onContinueExplore(); });
+
+  const newJourneyBtn = mkEl('button', 'ending-btn secondary', '开启新周目（清空日志）');
+  newJourneyBtn.addEventListener('click', () => {
+    if (!armedNewJourney) {
+      armedNewJourney = true;
+      newJourneyBtn.textContent = '再次点击确认清空日志重开';
+      newJourneyBtn.classList.add('armed');
+      return;
     }
-  ) {
-    this.root = mk('div', 'ending-overlay');
-    this.subtitleEl = mk('div', 'ending-subtitle');
-    this.panelEl = mk('div', 'ending-panel');
+    hide();
+    callbacks.onNewJourney();
+  });
 
-    const header = mk('div', 'ending-header');
-    this.endingTitleEl = mk('div', 'ending-title', '✦ 恒星回响 · 黄金乡的黎明');
-    this.endingBadgeEl = mk('div', 'ending-badge');
-    header.append(this.endingTitleEl, this.endingBadgeEl);
+  actions.append(continueBtn, newJourneyBtn);
+  panelEl.append(header, poemEl, freqRowEl, statsGrid, actions);
+  root.append(subtitleEl, panelEl);
+  container.append(root);
 
-    const poem = mk('div', 'ending-poem');
-    this.poemEl = poem;
+  function show(state: EndingState): void {
+    visible = true;
+    armedNewJourney = false;
+    lastStage = -1;
+    currentKind = state.kind;
+    const isTrue = state.kind === 'true', isTetrad = state.kind === 'tetrad', isFour = state.kind !== 'triad';
 
-    const freqRow = mk('div', 'ending-freq-row');
-    freqRow.innerHTML =
-      '<span class="ending-freq-pill flame">▲-04 焰脉频率</span>' +
-      '<span class="ending-freq-pill sand">◆-19 流沙频率</span>' +
-      '<span class="ending-freq-pill frost">✦-82 霜轨频率</span>' +
-      '<span class="ending-freq-pill hollow">●-61 碎空频率</span>';
-    this.freqRowEl = freqRow;
-    this.hollowPillEl = freqRow.querySelector('.hollow') as HTMLSpanElement;
-
-    const statsGrid = mk('div', 'ending-stats-grid');
-    const loopBox = this.createStatBox('经历时间循环');
-    this.loopValEl = loopBox.val;
-    const timeBox = this.createStatBox('本次冲刺耗时');
-    this.timeValEl = timeBox.val;
-    const logBox = this.createStatBox('推理日志探索度');
-    this.logValEl = logBox.val;
-    statsGrid.append(loopBox.box, timeBox.box, logBox.box);
-
-    const actions = mk('div', 'ending-actions');
-    const continueBtn = mk('button', 'ending-btn primary', '继续探索太阳系');
-    continueBtn.addEventListener('click', () => {
-      this.hide();
-      callbacks.onContinueExplore();
-    });
-
-    this.newJourneyBtn = mk('button', 'ending-btn secondary', '开启新周目（清空日志）');
-    this.newJourneyBtn.addEventListener('click', () => {
-      if (!this.armedNewJourney) {
-        this.armedNewJourney = true;
-        this.newJourneyBtn.textContent = '再次点击确认清空日志重开';
-        this.newJourneyBtn.classList.add('armed');
-        return;
-      }
-      this.hide();
-      callbacks.onNewJourney();
-    });
-
-    actions.append(continueBtn, this.newJourneyBtn);
-    this.panelEl.append(header, poem, freqRow, statsGrid, actions);
-    this.root.append(this.subtitleEl, this.panelEl);
-    container.append(this.root);
-  }
-
-  public show(state: EndingState): void {
-    this.visible = true;
-    this.armedNewJourney = false;
-    this.lastStage = -1;
-    this.currentKind = state.kind;
-    const isTrue = state.kind === 'true';
-    const isTetrad = state.kind === 'tetrad';
-    const isFour = state.kind !== 'triad';
-
-    this.newJourneyBtn.textContent = '开启新周目（清空日志）';
-    this.newJourneyBtn.classList.remove('armed');
-    this.panelEl.classList.toggle('tetrad', isTetrad);
-    this.panelEl.classList.toggle('true-ending', isTrue);
-    this.freqRowEl.classList.toggle('four', isFour);
-    this.hollowPillEl.style.display = isFour ? 'inline-block' : 'none';
+    newJourneyBtn.textContent = '开启新周目（清空日志）';
+    newJourneyBtn.classList.remove('armed');
+    panelEl.classList.toggle('tetrad', isTetrad);
+    panelEl.classList.toggle('true-ending', isTrue);
+    freqRowEl.classList.toggle('four', isFour);
+    hollowPillEl.style.display = isFour ? 'inline-block' : 'none';
 
     if (isTrue) {
-      this.endingTitleEl.textContent = '✦ 真结局 · 永不熄灭的篝火';
-      this.poemEl.textContent =
-        '你背着整个星系的重量跑完了最后一程。记忆不必再倒带，流沙与崩桥都归于安静——艾拉还在篝火边等你讲完这一整片宇宙的故事。';
-      this.endingBadgeEl.textContent = '✦ 黄金冲刺达成：3/3 实体核心单循环归位';
+      endingTitleEl.textContent = '✦ 真结局 · 永不熄灭的篝火';
+      poemEl.textContent = '你背着整个星系的重量跑完了最后一程。记忆不必再倒带，流沙与崩桥都归于安静——艾拉还在篝火边等你讲完这一整片宇宙的故事。';
+      endingBadgeEl.textContent = '✦ 黄金冲刺达成：3/3 实体核心单循环归位';
     } else if (isTetrad) {
-      this.endingTitleEl.textContent = '✦ 星环结局 · 黄金乡余晖';
-      this.poemEl.textContent =
-        '四段频率虽已齐鸣，却少了三枚活着的先民核心——循环仍留着微弱余震，不妨回篝火找艾拉聊聊。';
-      this.endingBadgeEl.textContent = state.isOneLoopSpeedrun
-        ? '⚡ 单循环四频星环速通'
-        : state.isFullLog
-          ? `✦ ${state.discoveredCount}/${state.totalCount} 全星图星环结局`
-          : '✦ 四频齐鸣 · 星环结局';
+      endingTitleEl.textContent = '✦ 星环结局 · 黄金乡余晖';
+      poemEl.textContent = '四段频率虽已齐鸣，却少了三枚活着的先民核心——循环仍留着微弱余震，不妨回篝火找艾拉聊聊。';
+      endingBadgeEl.textContent = state.isOneLoopSpeedrun ? '⚡ 单循环四频星环速通' : state.isFullLog ? `✦ ${state.discoveredCount}/${state.totalCount} 全星图星环结局` : '✦ 四频齐鸣 · 星环结局';
     } else {
-      this.endingTitleEl.textContent = '✦ 恒星回响 · 静止的黄昏';
-      this.poemEl.textContent =
-        '焰脉、流沙与霜轨在最后一刻扣住了太阳的呼吸。星系赢得了喘息，可外环那粒沉默的奇点，仍在等待圆环归位。';
-      this.endingBadgeEl.textContent = state.isOneLoopSpeedrun
-        ? '⚡ 单循环纯知识速通达成'
-        : state.isFullLog
-          ? `✦ ${state.discoveredCount}/${state.totalCount} 全线索探索完成`
-          : '三频普通终局 · 恒星回响';
+      endingTitleEl.textContent = '✦ 恒星回响 · 静止的黄昏';
+      poemEl.textContent = '焰脉、流沙与霜轨在最后一刻扣住了太阳的呼吸。星系赢得了喘息，可外环那粒沉默的奇点，仍在等待圆环归位。';
+      endingBadgeEl.textContent = state.isOneLoopSpeedrun ? '⚡ 单循环纯知识速通达成' : state.isFullLog ? `✦ ${state.discoveredCount}/${state.totalCount} 全线索探索完成` : '三频普通终局 · 恒星回响';
     }
-    this.endingBadgeEl.style.display = 'inline-block';
+    endingBadgeEl.style.display = 'inline-block';
 
-    this.loopValEl.textContent = `第 ${state.loopCount} 循环`;
-    const mins = Math.floor(state.runSeconds / 60);
-    const secs = state.runSeconds % 60;
-    this.timeValEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    this.logValEl.textContent = `${state.discoveredCount} / ${state.totalCount}`;
+    loopBox.val.textContent = `第 ${state.loopCount} 循环`;
+    timeBox.val.textContent = `${String(Math.floor(state.runSeconds / 60)).padStart(2, '0')}:${String(state.runSeconds % 60).padStart(2, '0')}`;
+    logBox.val.textContent = `${state.discoveredCount} / ${state.totalCount}`;
 
-    this.panelEl.classList.remove('revealed');
-    this.root.classList.add('visible');
-    this.update(0);
+    panelEl.classList.remove('revealed');
+    root.classList.add('visible');
+    update(0);
   }
 
-  public update(elapsed: number): void {
-    if (!this.visible) return;
-    const isTrue = this.currentKind === 'true';
+  function update(elapsed: number): void {
+    if (!visible) return;
+    const isTrue = currentKind === 'true';
     const stage = elapsed < (isTrue ? 2.15 : 1.8) ? 0 : elapsed < (isTrue ? 3.9 : 3.6) ? 1 : 2;
-    if (stage !== this.lastStage) {
-      this.lastStage = stage;
-      this.subtitleEl.textContent = SUBTITLES[this.currentKind][stage];
-      this.subtitleEl.classList.add('visible');
-      if (stage >= 1) this.panelEl.classList.add('revealed');
+    if (stage !== lastStage) {
+      lastStage = stage;
+      subtitleEl.textContent = SUBTITLES[currentKind][stage];
+      subtitleEl.classList.add('visible');
+      if (stage >= 1) panelEl.classList.add('revealed');
     }
   }
 
-  public hide(): void {
-    if (!this.visible) return;
-    this.visible = false;
-    this.armedNewJourney = false;
-    this.root.classList.remove('visible');
-    this.panelEl.classList.remove('revealed');
+  function hide(): void {
+    if (!visible) return;
+    visible = false;
+    armedNewJourney = false;
+    root.classList.remove('visible');
+    panelEl.classList.remove('revealed');
   }
 
-  private createStatBox(label: string) {
-    const box = mk('div', 'ending-stat-box');
-    const val = mk('div', 'ending-stat-val');
-    box.append(mk('div', 'ending-stat-label', label), val);
-    return { box, val };
-  }
+  return { show, update, hide };
 }
