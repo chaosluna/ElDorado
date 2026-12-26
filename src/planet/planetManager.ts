@@ -1,5 +1,6 @@
 import { CellularGrid, GridSnapshot } from './cellularGrid';
 import { COMET_DEF } from './cometBuilder';
+import { createDepthSliceStack, DEFAULT_SLICE_Z, DepthSliceStack, derivePlanetDepthSlices } from './depthSlices';
 import { HOLLOW_DEF } from './hollowBuilder';
 import { HOMEWORLD_DEF } from './homeworldBuilder';
 import { HOURGLASS_DEF } from './hourglassBuilder';
@@ -9,6 +10,7 @@ import { PlanetDefinition, PlanetId, PlanetInstanceMeta } from './planetTypes';
 export interface ActivePlanetState {
   def: PlanetDefinition;
   grid: CellularGrid;
+  slices: DepthSliceStack;
   meta: PlanetInstanceMeta;
   visitedInCurrentLoop: boolean;
   lastSyncedElapsed: number;
@@ -17,7 +19,9 @@ export interface ActivePlanetState {
 interface CachedPlanetEntry {
   def: PlanetDefinition;
   snapshot: GridSnapshot;
+  sliceSnapshots: GridSnapshot[];
   liveGrid: CellularGrid;
+  sliceStack: DepthSliceStack;
   liveMeta: PlanetInstanceMeta;
   visitedInCurrentLoop: boolean;
   lastSyncedElapsed: number;
@@ -60,7 +64,8 @@ export class PlanetManager {
     const entry = this.ensureEntry(this.currentId);
     return {
       def: entry.def,
-      grid: entry.liveGrid,
+      grid: entry.sliceStack.activeGrid,
+      slices: entry.sliceStack,
       meta: entry.liveMeta,
       visitedInCurrentLoop: entry.visitedInCurrentLoop,
       lastSyncedElapsed: entry.lastSyncedElapsed,
@@ -69,16 +74,18 @@ export class PlanetManager {
 
   /**
    * Switches active surface planet.
-   * - First visit in a loop restores from cached binary snapshot (< 1ms) & injects time slice at `elapsedSec`.
+   * - First visit in a loop restores all 5 depth slices from cached binary snapshots & injects time slice at `elapsedSec`.
    * - Returning within the same loop preserves player edits (cleared sand, dams, open doors) and applies delta time slice!
    */
   public activatePlanet(id: PlanetId, elapsedSec: number): ActivePlanetState {
     const entry = this.ensureEntry(id);
     this.currentId = id;
+    entry.sliceStack.setActiveZ(DEFAULT_SLICE_Z);
 
     if (!entry.visitedInCurrentLoop) {
-      entry.liveGrid.restoreSnapshot(entry.snapshot);
+      entry.sliceStack.restoreSnapshots(entry.sliceSnapshots);
       entry.liveMeta = entry.def.createMeta();
+      entry.sliceStack.setPortals(entry.liveMeta.portals);
       syncAllDoorsToGrid(entry.liveGrid, entry.liveMeta.doors);
       if (entry.def.injectTimeSlice && elapsedSec > 0) {
         entry.def.injectTimeSlice(entry.liveGrid, entry.liveMeta, elapsedSec, 0);
@@ -99,7 +106,8 @@ export class PlanetManager {
 
     return {
       def: entry.def,
-      grid: entry.liveGrid,
+      grid: entry.sliceStack.activeGrid,
+      slices: entry.sliceStack,
       meta: entry.liveMeta,
       visitedInCurrentLoop: entry.visitedInCurrentLoop,
       lastSyncedElapsed: entry.lastSyncedElapsed,
@@ -134,7 +142,7 @@ export class PlanetManager {
     }
     if (ambientHeat >= 0.65) {
       for (let i = 0; i < 6; i++) {
-        entry.liveGrid.step(ambientHeat);
+        entry.sliceStack.stepActive(ambientHeat);
       }
     }
     entry.lastSyncedElapsed = newElapsedSec;
@@ -150,6 +158,7 @@ export class PlanetManager {
     return {
       def: entry.def,
       grid: entry.liveGrid,
+      slices: entry.sliceStack,
       meta: entry.liveMeta,
       visitedInCurrentLoop: entry.visitedInCurrentLoop,
       lastSyncedElapsed: entry.lastSyncedElapsed,
@@ -189,6 +198,7 @@ export class PlanetManager {
     return {
       def: entry.def,
       grid: entry.liveGrid,
+      slices: entry.sliceStack,
       meta: entry.liveMeta,
       visitedInCurrentLoop: entry.visitedInCurrentLoop,
       lastSyncedElapsed: entry.lastSyncedElapsed,
@@ -207,7 +217,7 @@ export class PlanetManager {
   }
 
   /**
-   * Ensures a planet's initial binary snapshot is built & cached (built only once per session!).
+   * Ensures a planet's initial 5-slice binary snapshots are built & cached (built only once per session!).
    */
   public ensureEntry(id: PlanetId): CachedPlanetEntry {
     const existing = this.cache.get(id);
@@ -220,12 +230,29 @@ export class PlanetManager {
 
     const liveGrid = new CellularGrid(def.width, def.height);
     const liveMeta = def.build(liveGrid);
-    const snapshot = liveGrid.createSnapshot();
+    const sliceStack = createDepthSliceStack(liveGrid);
+    derivePlanetDepthSlices(
+      sliceStack.slices,
+      liveGrid,
+      def.id,
+      def.theme.horizonY,
+      liveMeta.spawnX,
+      liveMeta.shipX
+    );
+    if (def.buildDepthSlices) {
+      def.buildDepthSlices(sliceStack.slices, liveGrid, liveMeta);
+    }
+    sliceStack.setPortals(liveMeta.portals);
+
+    const sliceSnapshots = sliceStack.createSnapshots();
+    const snapshot = sliceSnapshots[DEFAULT_SLICE_Z];
 
     const entry: CachedPlanetEntry = {
       def,
       snapshot,
+      sliceSnapshots,
       liveGrid,
+      sliceStack,
       liveMeta,
       visitedInCurrentLoop: id === 'homeworld',
       lastSyncedElapsed: 0,
