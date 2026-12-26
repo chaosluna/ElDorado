@@ -85,6 +85,18 @@ export function isValidPNG(buf) {
 }
 
 /**
+ * Parses pixel width/height from a valid PNG IHDR chunk.
+ * Returns null if unable to parse.
+ */
+export function parsePNGDimensions(buf) {
+  if (!isValidPNG(buf)) return null;
+  return {
+    width: buf.readUInt32BE(16),
+    height: buf.readUInt32BE(20),
+  };
+}
+
+/**
  * Checks whether two bytes at `offset` form a valid MPEG audio frame sync header:
  * - byte0 === 0xFF
  * - (byte1 & 0xE0) === 0xE0 (11-bit frame sync)
@@ -143,6 +155,16 @@ export function isValidImageBuffer(buf, filename = '') {
 }
 
 /**
+ * Parses pixel width/height from a PNG or WebP image buffer.
+ */
+export function parseImageDimensions(buf, filename = '') {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.png')) return parsePNGDimensions(buf);
+  if (lower.endsWith('.webp')) return parseWebPDimensions(buf);
+  return parsePNGDimensions(buf) || parseWebPDimensions(buf);
+}
+
+/**
  * Resolves a manifest asset path (e.g. '/assets/art/title_bg.webp' or 'sprites/hero.png')
  * safely inside `baseDir` without allowing path traversal.
  */
@@ -179,10 +201,11 @@ function sumDirectoryBytes(dir) {
 /**
  * Validates a single Blender sprite atlas definition and its backing PNG/WebP sheet.
  * Supports common atlas schemas:
- * - top-level `{ image, frameWidth, frameHeight, animations }`
+ * - v2.0 PR #70 format: `{ image, size: { w, h }, frameSize: { w, h }, animations: { [name]: { fps, frames: [{ x, y, w, h }] } } }`
+ * - legacy top-level `{ image, frameWidth, frameHeight, animations }`
  * - nested `{ meta: { image, frameWidth, frameHeight }, animations }`
  * - animation values as:
- *   - non-empty array of frame indices (`[0, 1, 2]`) or frame objects (`[{ x, y, w, h }]`)
+ *   - non-empty array of frame indices (`[0, 1, 2]`) or frame rect objects (`[{ x, y, w, h }]`)
  *   - object `{ frames: [...] | number, start?: number, count?: number, row?: number, fps?: number }`
  */
 export function validateSpriteAtlas(atlas, {
@@ -190,6 +213,7 @@ export function validateSpriteAtlas(atlas, {
   imageBuffer = null,
   imageName = '',
   maxSheetBytes = ASSET_BUDGETS.SPRITE_SHEET_MAX_BYTES,
+  requiredAnimations = [],
 } = {}) {
   const errors = [];
   if (!atlas || typeof atlas !== 'object' || Array.isArray(atlas)) {
@@ -201,14 +225,100 @@ export function validateSpriteAtlas(atlas, {
     errors.push(`${atlasName}: missing image/sheet reference`);
   }
 
-  const frameWidth = atlas.frameWidth ?? atlas.meta?.frameWidth ?? atlas.grid?.frameWidth;
-  const frameHeight = atlas.frameHeight ?? atlas.meta?.frameHeight ?? atlas.grid?.frameHeight;
+  let imgDims = null;
+  if (!Buffer.isBuffer(imageBuffer) || imageBuffer.length === 0) {
+    errors.push(`${atlasName}: backing image '${resolvedImage}' is missing or empty`);
+  } else {
+    if (!isValidImageBuffer(imageBuffer, resolvedImage)) {
+      errors.push(`${atlasName}: backing image '${resolvedImage}' failed PNG/WebP magic validation`);
+    } else {
+      imgDims = parseImageDimensions(imageBuffer, resolvedImage);
+      if (!imgDims || imgDims.width <= 0 || imgDims.height <= 0) {
+        errors.push(`${atlasName}: backing image '${resolvedImage}' dimensions are unreadable or non-positive`);
+        imgDims = null;
+      } else if (atlas.size && typeof atlas.size === 'object') {
+        const declW = atlas.size.w ?? atlas.size.width;
+        const declH = atlas.size.h ?? atlas.size.height;
+        if (declW !== undefined && declW !== imgDims.width) {
+          errors.push(`${atlasName}: declared size.w (${declW}) does not match image width (${imgDims.width})`);
+        }
+        if (declH !== undefined && declH !== imgDims.height) {
+          errors.push(`${atlasName}: declared size.h (${declH}) does not match image height (${imgDims.height})`);
+        }
+      }
+    }
+    if (imageBuffer.length > maxSheetBytes) {
+      errors.push(
+        `${atlasName}: backing image '${resolvedImage}' (${imageBuffer.length} B) exceeds budget (${maxSheetBytes} B)`
+      );
+    }
+  }
+
+  const frameWidth =
+    atlas.frameSize?.w ??
+    atlas.frameSize?.width ??
+    atlas.frameWidth ??
+    atlas.meta?.frameSize?.w ??
+    atlas.meta?.frameWidth ??
+    atlas.grid?.frameWidth;
+  const frameHeight =
+    atlas.frameSize?.h ??
+    atlas.frameSize?.height ??
+    atlas.frameHeight ??
+    atlas.meta?.frameSize?.h ??
+    atlas.meta?.frameHeight ??
+    atlas.grid?.frameHeight;
   if (!Number.isInteger(frameWidth) || frameWidth <= 0) {
-    errors.push(`${atlasName}: frameWidth must be a positive integer (got ${frameWidth})`);
+    errors.push(`${atlasName}: frameWidth / frameSize.w must be a positive integer (got ${frameWidth})`);
   }
   if (!Number.isInteger(frameHeight) || frameHeight <= 0) {
-    errors.push(`${atlasName}: frameHeight must be a positive integer (got ${frameHeight})`);
+    errors.push(`${atlasName}: frameHeight / frameSize.h must be a positive integer (got ${frameHeight})`);
   }
+
+  const validateFrameRect = (item, animName, idx) => {
+    const x = item.x;
+    const y = item.y;
+    const w = item.w ?? item.width;
+    const h = item.h ?? item.height;
+    const validRectInts =
+      Number.isInteger(x) &&
+      x >= 0 &&
+      Number.isInteger(y) &&
+      y >= 0 &&
+      Number.isInteger(w) &&
+      w > 0 &&
+      Number.isInteger(h) &&
+      h > 0;
+    if (!validRectInts) {
+      errors.push(
+        `${atlasName}: animation '${animName}' frame[${idx}] rect must use non-negative integer x/y and positive integer w/h`
+      );
+      return;
+    }
+    if (imgDims && (x + w > imgDims.width || y + h > imgDims.height)) {
+      errors.push(
+        `${atlasName}: animation '${animName}' frame[${idx}] rect (${x},${y},${w}x${h}) exceeds sheet bounds (${imgDims.width}x${imgDims.height})`
+      );
+    }
+  };
+
+  const validateFrameList = (frames, animName) => {
+    if (frames.length === 0) {
+      errors.push(`${atlasName}: animation '${animName}' frame array must not be empty`);
+      return;
+    }
+    for (let i = 0; i < frames.length; i++) {
+      const item = frames[i];
+      if (Number.isInteger(item) && item >= 0) {
+        continue;
+      }
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        validateFrameRect(item, animName, i);
+        continue;
+      }
+      errors.push(`${atlasName}: animation '${animName}' has invalid frame entry at index ${i}`);
+    }
+  };
 
   const animations = atlas.animations;
   if (!animations || typeof animations !== 'object' || Array.isArray(animations)) {
@@ -218,49 +328,33 @@ export function validateSpriteAtlas(atlas, {
     if (animKeys.length === 0) {
       errors.push(`${atlasName}: animations object must not be empty`);
     }
+    for (const reqAnim of requiredAnimations) {
+      if (!Object.prototype.hasOwnProperty.call(animations, reqAnim)) {
+        errors.push(`${atlasName}: missing required animation '${reqAnim}'`);
+      }
+    }
     for (const animName of animKeys) {
       const def = animations[animName];
       if (Array.isArray(def)) {
-        if (def.length === 0) {
-          errors.push(`${atlasName}: animation '${animName}' frame array must not be empty`);
-          continue;
-        }
-        for (let i = 0; i < def.length; i++) {
-          const item = def[i];
-          const validIndex = Number.isInteger(item) && item >= 0;
-          const validRect =
-            item &&
-            typeof item === 'object' &&
-            Number.isFinite(item.x) &&
-            item.x >= 0 &&
-            Number.isFinite(item.y) &&
-            item.y >= 0 &&
-            Number.isFinite(item.w ?? item.width) &&
-            (item.w ?? item.width) > 0 &&
-            Number.isFinite(item.h ?? item.height) &&
-            (item.h ?? item.height) > 0;
-          if (!validIndex && !validRect) {
-            errors.push(`${atlasName}: animation '${animName}' has invalid frame entry at index ${i}`);
-          }
-        }
+        validateFrameList(def, animName);
       } else if (def && typeof def === 'object') {
-        const hasFramesArray =
-          Array.isArray(def.frames) &&
-          def.frames.length > 0 &&
-          def.frames.every((f) => Number.isInteger(f) && f >= 0);
-        const hasFrameCount = Number.isInteger(def.frames) && def.frames > 0;
-        const hasStartCount =
-          Number.isInteger(def.start) &&
-          def.start >= 0 &&
-          Number.isInteger(def.count) &&
-          def.count > 0;
-        const hasRowCount =
-          Number.isInteger(def.row) &&
-          def.row >= 0 &&
-          ((Number.isInteger(def.count) && def.count > 0) ||
-            (Number.isInteger(def.frames) && def.frames > 0));
-        if (!hasFramesArray && !hasFrameCount && !hasStartCount && !hasRowCount) {
-          errors.push(`${atlasName}: animation '${animName}' lacks valid frame range or frame list`);
+        if (Array.isArray(def.frames)) {
+          validateFrameList(def.frames, animName);
+        } else {
+          const hasFrameCount = Number.isInteger(def.frames) && def.frames > 0;
+          const hasStartCount =
+            Number.isInteger(def.start) &&
+            def.start >= 0 &&
+            Number.isInteger(def.count) &&
+            def.count > 0;
+          const hasRowCount =
+            Number.isInteger(def.row) &&
+            def.row >= 0 &&
+            ((Number.isInteger(def.count) && def.count > 0) ||
+              (Number.isInteger(def.frames) && def.frames > 0));
+          if (!hasFrameCount && !hasStartCount && !hasRowCount) {
+            errors.push(`${atlasName}: animation '${animName}' lacks valid frame range or frame list`);
+          }
         }
         const fps = def.fps ?? def.frameRate;
         if (fps !== undefined && (typeof fps !== 'number' || !Number.isFinite(fps) || fps <= 0)) {
@@ -269,19 +363,6 @@ export function validateSpriteAtlas(atlas, {
       } else {
         errors.push(`${atlasName}: animation '${animName}' definition must be an array or object`);
       }
-    }
-  }
-
-  if (!Buffer.isBuffer(imageBuffer) || imageBuffer.length === 0) {
-    errors.push(`${atlasName}: backing image '${resolvedImage}' is missing or empty`);
-  } else {
-    if (!isValidImageBuffer(imageBuffer, resolvedImage)) {
-      errors.push(`${atlasName}: backing image '${resolvedImage}' failed PNG/WebP magic validation`);
-    }
-    if (imageBuffer.length > maxSheetBytes) {
-      errors.push(
-        `${atlasName}: backing image '${resolvedImage}' (${imageBuffer.length} B) exceeds budget (${maxSheetBytes} B)`
-      );
     }
   }
 
@@ -600,10 +681,12 @@ describe('v2.0 Adaptive extension hooks for Blender sprites & 3D UI props', () =
       const imgBuf = fs.readFileSync(imgPath);
       totalSpriteBytes += imgBuf.length;
 
+      const isAstronautAtlas = path.basename(atlasPath) === 'astronaut_atlas.json';
       const result = validateSpriteAtlas(atlas, {
         atlasName: id,
         imageBuffer: imgBuf,
         imageName: path.basename(imgPath),
+        requiredAnimations: isAstronautAtlas ? ['walk_into_z', 'walk_out_z'] : [],
       });
       assert.equal(result.ok, true, `Sprite atlas validation failed:\n${result.errors.join('\n')}`);
     }
@@ -737,8 +820,48 @@ describe('v2.0 Asset validator & adaptive hook self-tests (in-memory fixtures)',
     const okRes = validateSpriteAtlas(goodAtlas, {
       atlasName: 'astronaut_atlas.json',
       imageBuffer: goodPng,
+      requiredAnimations: ['walk_into_z', 'walk_out_z'],
     });
     assert.equal(okRes.ok, true, okRes.errors.join('; '));
+
+    // Accept v2.0 PR #70 frameSize + rect frames schema & enforce bounds/required depth animations
+    const v2RectAtlas = {
+      version: '2.0',
+      image: 'astronaut_sheet.png',
+      size: { w: 256, h: 256 },
+      frameSize: { w: 64, h: 64 },
+      animations: {
+        idle_side: { fps: 6, frames: [{ x: 0, y: 0, w: 64, h: 64 }] },
+        walk_into_z: { fps: 12, frames: [{ x: 64, y: 0, w: 64, h: 64 }] },
+        walk_out_z: { fps: 12, frames: [{ x: 128, y: 0, w: 64, h: 64 }] },
+      },
+    };
+    const v2OkRes = validateSpriteAtlas(v2RectAtlas, {
+      atlasName: 'astronaut_atlas.json',
+      imageBuffer: goodPng,
+      requiredAnimations: ['walk_into_z', 'walk_out_z'],
+    });
+    assert.equal(v2OkRes.ok, true, v2OkRes.errors.join('; '));
+
+    // Reject out-of-bounds frame rects & missing required depth animations
+    const outOfBoundsRes = validateSpriteAtlas(
+      {
+        image: 'astronaut_sheet.png',
+        frameSize: { w: 64, h: 64 },
+        animations: {
+          idle_side: { fps: 6, frames: [{ x: 224, y: 0, w: 64, h: 64 }] },
+        },
+      },
+      {
+        atlasName: 'astronaut_atlas.json',
+        imageBuffer: goodPng,
+        requiredAnimations: ['walk_into_z', 'walk_out_z'],
+      }
+    );
+    assert.equal(outOfBoundsRes.ok, false);
+    assert.ok(outOfBoundsRes.errors.some((e) => e.includes('exceeds sheet bounds')));
+    assert.ok(outOfBoundsRes.errors.some((e) => e.includes('walk_into_z')));
+    assert.ok(outOfBoundsRes.errors.some((e) => e.includes('walk_out_z')));
 
     // Reject zero/negative frame dimensions & empty animations
     const badMetaRes = validateSpriteAtlas(
