@@ -123,7 +123,9 @@ export class Astronaut {
   private pCount = 0;
 
   constructor(spawnX: number, spawnY: number) { this.x = this.prevX = spawnX; this.y = this.prevY = spawnY; }
-  public get sliceZ(): number { return Math.max(0, Math.min(DEPTH_SLICE_COUNT - 1, Math.round(this.z))); }
+  public get sliceZ(): number {
+    return !Number.isFinite(this.z) ? DEFAULT_SLICE_Z : Math.max(0, Math.min(DEPTH_SLICE_COUNT - 1, Math.round(this.z)));
+  }
   public syncPrev(): void { this.prevX = this.x; this.prevY = this.y; this.prevZ = this.z; }
   public getInterpolatedPos(a: number, g: CellularGrid) {
     return { x: g.wrapX(this.prevX + g.shortestDeltaX(this.prevX, this.x) * a), y: this.prevY + (this.y - this.prevY) * a, z: this.prevZ + (this.z - this.prevZ) * a };

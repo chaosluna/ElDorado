@@ -73,7 +73,7 @@ export function createSoundEngine(initialSettings?: Partial<ElDoradoSettingsV1>,
   let sfxVol = initialSettings?.sfx ?? 0.85;
   let muted = typeof initialSettings?.muted === 'boolean'
     ? initialSettings.muted
-    : (() => { try { return window.localStorage.getItem(MUTE_KEY) === '1'; } catch { return false; } })();
+    : (() => { try { return typeof window !== 'undefined' && window.localStorage.getItem(MUTE_KEY) === '1'; } catch { return false; } })();
 
   let curTrack: MusicTrackId | null = null;
   let desiredTrack: MusicTrackId | null = null;
@@ -135,9 +135,11 @@ export function createSoundEngine(initialSettings?: Partial<ElDoradoSettingsV1>,
     }
     unlocked = true;
   };
-  window.addEventListener('pointerdown', unlockAudio, { passive: true });
-  window.addEventListener('keydown', unlockAudio, { passive: true });
-  window.addEventListener('touchstart', unlockAudio, { passive: true });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('keydown', unlockAudio, { passive: true });
+    window.addEventListener('touchstart', unlockAudio, { passive: true });
+  }
 
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
@@ -154,7 +156,7 @@ export function createSoundEngine(initialSettings?: Partial<ElDoradoSettingsV1>,
   }
 
   function ensureContext(allowWhenMuted = false): AudioContext | null {
-    if ((muted && !allowWhenMuted) || pageHidden) return null;
+    if ((muted && !allowWhenMuted) || pageHidden || typeof window === 'undefined') return null;
     if (!audioCtx) {
       try {
         const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -365,7 +367,7 @@ export function createSoundEngine(initialSettings?: Partial<ElDoradoSettingsV1>,
   }
 
   function setCometThermalAmbient(intensity: number): void {
-    const c = Math.max(0, Math.min(1, intensity));
+    const c = Number.isFinite(intensity) ? Math.max(0, Math.min(1, intensity)) : 0;
     if (muted || pageHidden || c <= 0.02) { disposeThermalLoop(); return; }
     withCtx((ctx, t) => {
       if (!thermalLoop) {
@@ -388,7 +390,7 @@ export function createSoundEngine(initialSettings?: Partial<ElDoradoSettingsV1>,
   }
 
   function setLoopTensionPad(intensity: number): void {
-    const c = Math.max(0, Math.min(1, intensity));
+    const c = Number.isFinite(intensity) ? Math.max(0, Math.min(1, intensity)) : 0;
     if (muted || pageHidden || c <= 0.01) { disposeTensionLoop(); return; }
     withCtx((ctx, t) => {
       if (!tensionLoop) {

@@ -113,16 +113,20 @@ export class SpriteAnimator {
   public reset(state = 'idle_side'): void { this.currentState = state; this.elapsed = 0; this.frameIndex = 0; }
   public update(dt: number, nextState: string, fps = 10): void {
     if (nextState !== this.currentState) { this.reset(nextState); return; }
-    this.elapsed += dt;
-    this.frameIndex = Math.floor(this.elapsed * fps);
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 10;
+    this.elapsed += safeDt;
+    this.frameIndex = Math.floor(this.elapsed * safeFps);
   }
   public draw(ctx: CanvasRenderingContext2D, loaded: LoadedSpriteAtlas | null, sx: number, sy: number, targetH: number, facing = 1, scX = 1, scY = 1): boolean {
     if (!loaded || !loaded.image.complete || !loaded.image.naturalWidth) return false;
     const p = parseAtlas(loaded.atlas);
     const clip = p.clips.get(this.currentState) ?? p.clips.get('idle_side') ?? p.clips.get('idle');
+    const safeElapsed = Number.isFinite(this.elapsed) && this.elapsed > 0 ? this.elapsed : 0;
+    const safeIdx = Number.isFinite(this.frameIndex) && this.frameIndex >= 0 ? this.frameIndex : 0;
     const r = clip?.frames.length
-      ? clip.frames[clip.loop ? Math.floor(this.elapsed * clip.fps) % clip.frames.length : Math.min(clip.frames.length - 1, Math.floor(this.elapsed * clip.fps))]
-      : p.ordered.length ? p.ordered[this.frameIndex % p.ordered.length] : undefined;
+      ? clip.frames[clip.loop ? Math.floor(safeElapsed * clip.fps) % clip.frames.length : Math.min(clip.frames.length - 1, Math.floor(safeElapsed * clip.fps))]
+      : p.ordered.length ? p.ordered[safeIdx % p.ordered.length] : undefined;
     if (!r) return false;
     drawFrameAnchored(ctx, loaded.image, r, sx, sy, targetH, facing, scX, scY, clip?.nx ?? p.nx, clip?.ny ?? p.ny, clip?.mirrorable ?? true);
     return true;

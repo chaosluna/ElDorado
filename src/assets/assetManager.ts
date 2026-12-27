@@ -99,14 +99,14 @@ const pickPath = (ref: unknown): string | undefined =>
       ? (ref as { path: string }).path
       : undefined;
 
-const norm = (p: string) =>
-  p.startsWith('./') || p.startsWith('../')
-    ? p
-    : p.startsWith('/assets/')
-      ? `.${p}`
-      : p.startsWith('assets/')
-        ? `./${p}`
-        : `./assets/${p.replace(/^\/+/, '')}`;
+const norm = (p: string): string => {
+  const cleaned = p
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/|\/)+/, '')
+    .replace(/^public\//, '')
+    .replace(/^\/+/, '');
+  return cleaned.startsWith('assets/') ? `./${cleaned}` : `./assets/${cleaned}`;
+};
 
 const loadImg = (url: string): Promise<HTMLImageElement | null> =>
   typeof Image === 'undefined'
