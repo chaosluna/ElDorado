@@ -462,7 +462,7 @@ export function validatePropsManifest(propsData, {
 // 1. Release-Grade Multimedia Asset Contract (public/assets/manifest.json)
 // ============================================================================
 describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.json)', () => {
-  test('manifest.json exists, has complete schema, exact 11 art / 18 voice / 4 music / 4 ambient / 8 sfx counts, and zero duplicate IDs or paths', () => {
+  test('manifest.json exists, has complete schema, exact 17 art / 18 voice / 4 music / 4 ambient / 8 sfx counts, and zero duplicate IDs or paths', () => {
     assert.equal(fs.existsSync(manifestPath), true, 'public/assets/manifest.json must exist');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
@@ -482,7 +482,7 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
       ? Object.entries(manifest.sprites)
       : [];
 
-    assert.equal(artEntries.length, 11, `Expected 11 art assets, found ${artEntries.length}`);
+    assert.equal(artEntries.length, 17, `Expected 17 art assets, found ${artEntries.length}`);
     assert.equal(voiceEntries.length, 18, `Expected 18 voice assets, found ${voiceEntries.length}`);
     assert.equal(musicEntries.length, 4, `Expected 4 music OST assets, found ${musicEntries.length}`);
     assert.equal(ambientEntries.length, 4, `Expected 4 ambient bed assets, found ${ambientEntries.length}`);
@@ -536,10 +536,10 @@ describe('v2.0 Release-grade multimedia asset contract (public/assets/manifest.j
     }
   });
 
-  test('art assets (11 WebP): non-empty, valid RIFF+WEBP magic & dimensions, each <= 200 KiB', () => {
+  test('art assets (17 WebP): non-empty, valid RIFF+WEBP magic & dimensions, each <= 200 KiB', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     const artEntries = Object.entries(manifest.art);
-    assert.equal(artEntries.length, 11);
+    assert.equal(artEntries.length, 17);
 
     for (const [id, entry] of artEntries) {
       const fullPath = resolveAssetPath(entry.path);
