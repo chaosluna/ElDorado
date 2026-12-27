@@ -1,0 +1,473 @@
+{
+  "version": "2.0.0",
+  "wave": "wave-3-landmarks",
+  "generator": "tools/blender/gen_landmarks.py",
+  "blenderVersion": "5.2.0 LTS",
+  "style": "blender-5.2:cycles-ortho-pixel",
+  "summary": {
+    "count": 6,
+    "totalBytes": 288470,
+    "singleBudgetBytes": 184320,
+    "totalBudgetBytes": 819200
+  },
+  "landmarks": {
+    "prop_landmark_campfire_altar": {
+      "id": "prop_landmark_campfire_altar",
+      "title": "壁炉星营地篝火坛",
+      "file": "landmark_campfire_altar.png",
+      "path": "/assets/landmarks/landmark_campfire_altar.png",
+      "webPath": "/assets/landmarks/landmark_campfire_altar.png",
+      "format": "png",
+      "planet": "homeworld",
+      "width": 256,
+      "height": 192,
+      "logicalWidth": 32,
+      "logicalHeight": 24,
+      "bytes": 39754,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.94
+      },
+      "worldCoords": {
+        "x": 104,
+        "y": 155
+      },
+      "zSlice": 2,
+      "hollowCenter": false,
+      "usage": "壁炉星正面 L1 营地篝火石坛（无大团火焰，预留实时 FIRE 粒子叠加）",
+      "repoPath": "public/assets/landmarks/landmark_campfire_altar.png"
+    },
+    "prop_landmark_obs_telescope": {
+      "id": "prop_landmark_obs_telescope",
+      "title": "壁炉星观测站折射望远镜",
+      "file": "landmark_obs_telescope.png",
+      "path": "/assets/landmarks/landmark_obs_telescope.png",
+      "webPath": "/assets/landmarks/landmark_obs_telescope.png",
+      "format": "png",
+      "planet": "homeworld",
+      "width": 256,
+      "height": 256,
+      "logicalWidth": 34,
+      "logicalHeight": 34,
+      "bytes": 47370,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.42,
+        "y": 0.96
+      },
+      "worldCoords": {
+        "x": 469,
+        "y": 107
+      },
+      "zSlice": 2,
+      "hollowCenter": false,
+      "usage": "壁炉星正面 L1 观测站屋顶穹顶东侧黄铜折射天文望远镜",
+      "repoPath": "public/assets/landmarks/landmark_obs_telescope.png"
+    },
+    "prop_landmark_hourglass_stele": {
+      "id": "prop_landmark_hourglass_stele",
+      "title": "沙漏星风蚀砂岩方尖碑",
+      "file": "landmark_hourglass_stele.png",
+      "path": "/assets/landmarks/landmark_hourglass_stele.png",
+      "webPath": "/assets/landmarks/landmark_hourglass_stele.png",
+      "format": "png",
+      "planet": "hourglass",
+      "width": 192,
+      "height": 256,
+      "logicalWidth": 24,
+      "logicalHeight": 32,
+      "bytes": 44039,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96
+      },
+      "worldCoords": {
+        "x": 136,
+        "y": 92
+      },
+      "zSlice": 2,
+      "hollowCenter": false,
+      "usage": "沙漏星正面 L1 着陆观测台砂岩沙漏石碑（可复用于 hg_freq_stele）",
+      "reusablePlacements": [
+        {
+          "planet": "hourglass",
+          "label": "hg_freq_stele",
+          "x": 286,
+          "y": 126,
+          "zSlice": 2,
+          "scale": 1.0
+        }
+      ],
+      "repoPath": "public/assets/landmarks/landmark_hourglass_stele.png"
+    },
+    "prop_landmark_frost_gate": {
+      "id": "prop_landmark_frost_gate",
+      "title": "冰彗星北裂隙霜晶门扉",
+      "file": "landmark_frost_gate.png",
+      "path": "/assets/landmarks/landmark_frost_gate.png",
+      "webPath": "/assets/landmarks/landmark_frost_gate.png",
+      "format": "png",
+      "planet": "comet",
+      "width": 320,
+      "height": 256,
+      "logicalWidth": 44,
+      "logicalHeight": 36,
+      "bytes": 53179,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.95
+      },
+      "worldCoords": {
+        "x": 258,
+        "y": 96
+      },
+      "zSlice": 2,
+      "hollowCenter": true,
+      "usage": "冰彗星正面 L1 北裂隙霜晶主入口（中空透明通道，不遮挡内部 THICK_ICE 融冰）",
+      "reusablePlacements": [
+        {
+          "planet": "comet",
+          "label": "comet_core_seal_door",
+          "x": 950,
+          "y": 96,
+          "zSlice": 2,
+          "scale": 0.85
+        }
+      ],
+      "repoPath": "public/assets/landmarks/landmark_frost_gate.png"
+    },
+    "prop_landmark_core_ring_pedestal": {
+      "id": "prop_landmark_core_ring_pedestal",
+      "title": "碎空星奇点星象仪环座",
+      "file": "landmark_core_ring_pedestal.png",
+      "path": "/assets/landmarks/landmark_core_ring_pedestal.png",
+      "webPath": "/assets/landmarks/landmark_core_ring_pedestal.png",
+      "format": "png",
+      "planet": "hollow",
+      "width": 320,
+      "height": 192,
+      "logicalWidth": 48,
+      "logicalHeight": 28,
+      "bytes": 58302,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.82
+      },
+      "worldCoords": {
+        "x": 320,
+        "y": 228
+      },
+      "zSlice": 2,
+      "hollowCenter": true,
+      "usage": "碎空星正面 L2 奇点圣殿悬浮玄武岩环座与黄铜星象仪陀螺环（中心镂空露出奇点漩涡）",
+      "reusablePlacements": [
+        {
+          "planet": "hollow",
+          "label": "backVortex",
+          "x": 976,
+          "y": 105,
+          "zSlice": 2,
+          "scale": 0.72
+        }
+      ],
+      "repoPath": "public/assets/landmarks/landmark_core_ring_pedestal.png"
+    },
+    "prop_landmark_z_portal_arch": {
+      "id": "prop_landmark_z_portal_arch",
+      "title": "跨切面 Z-Passage 古代拱门",
+      "file": "landmark_z_portal_arch.png",
+      "path": "/assets/landmarks/landmark_z_portal_arch.png",
+      "webPath": "/assets/landmarks/landmark_z_portal_arch.png",
+      "format": "png",
+      "planet": "all",
+      "width": 224,
+      "height": 256,
+      "logicalWidth": 28,
+      "logicalHeight": 32,
+      "bytes": 45826,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96
+      },
+      "worldCoords": {
+        "x": 402,
+        "y": 152
+      },
+      "zSlice": 2,
+      "hollowCenter": true,
+      "usage": "跨四星通用 Z-Passage 2.5D 纵深拱门框（中心 100% 镂空透视 Z+1/Z-1 切面）",
+      "primaryPlanet": "homeworld",
+      "zRange": [
+        2,
+        3
+      ],
+      "reusablePlacements": [
+        {
+          "planet": "homeworld",
+          "label": "homeworld_back",
+          "x": 1098,
+          "y": 206,
+          "zSlice": 2,
+          "scale": 1.0
+        },
+        {
+          "planet": "hourglass",
+          "label": "hg_zp_mid_gallery",
+          "x": 432,
+          "y": 152,
+          "zSlice": 2,
+          "scale": 1.0
+        },
+        {
+          "planet": "comet",
+          "label": "cm_zp_ice_gallery",
+          "x": 224,
+          "y": 166,
+          "zSlice": 2,
+          "scale": 1.0
+        },
+        {
+          "planet": "hollow",
+          "label": "hollow_back_passage",
+          "x": 936,
+          "y": 96,
+          "zSlice": 2,
+          "scale": 1.0
+        }
+      ],
+      "repoPath": "public/assets/landmarks/landmark_z_portal_arch.png"
+    }
+  },
+  "assets": [
+    {
+      "id": "prop_landmark_campfire_altar",
+      "title": "壁炉星营地篝火坛",
+      "file": "landmark_campfire_altar.png",
+      "path": "public/assets/landmarks/landmark_campfire_altar.png",
+      "webPath": "/assets/landmarks/landmark_campfire_altar.png",
+      "format": "png",
+      "planet": "homeworld",
+      "width": 256,
+      "height": 192,
+      "logicalWidth": 32,
+      "logicalHeight": 24,
+      "bytes": 39754,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.94
+      },
+      "worldCoords": {
+        "x": 104,
+        "y": 155
+      },
+      "zSlice": 2,
+      "hollowCenter": false,
+      "usage": "壁炉星正面 L1 营地篝火石坛（无大团火焰，预留实时 FIRE 粒子叠加）"
+    },
+    {
+      "id": "prop_landmark_obs_telescope",
+      "title": "壁炉星观测站折射望远镜",
+      "file": "landmark_obs_telescope.png",
+      "path": "public/assets/landmarks/landmark_obs_telescope.png",
+      "webPath": "/assets/landmarks/landmark_obs_telescope.png",
+      "format": "png",
+      "planet": "homeworld",
+      "width": 256,
+      "height": 256,
+      "logicalWidth": 34,
+      "logicalHeight": 34,
+      "bytes": 47370,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.42,
+        "y": 0.96
+      },
+      "worldCoords": {
+        "x": 469,
+        "y": 107
+      },
+      "zSlice": 2,
+      "hollowCenter": false,
+      "usage": "壁炉星正面 L1 观测站屋顶穹顶东侧黄铜折射天文望远镜"
+    },
+    {
+      "id": "prop_landmark_hourglass_stele",
+      "title": "沙漏星风蚀砂岩方尖碑",
+      "file": "landmark_hourglass_stele.png",
+      "path": "public/assets/landmarks/landmark_hourglass_stele.png",
+      "webPath": "/assets/landmarks/landmark_hourglass_stele.png",
+      "format": "png",
+      "planet": "hourglass",
+      "width": 192,
+      "height": 256,
+      "logicalWidth": 24,
+      "logicalHeight": 32,
+      "bytes": 44039,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96
+      },
+      "worldCoords": {
+        "x": 136,
+        "y": 92
+      },
+      "zSlice": 2,
+      "hollowCenter": false,
+      "usage": "沙漏星正面 L1 着陆观测台砂岩沙漏石碑（可复用于 hg_freq_stele）",
+      "reusablePlacements": [
+        {
+          "planet": "hourglass",
+          "label": "hg_freq_stele",
+          "x": 286,
+          "y": 126,
+          "zSlice": 2,
+          "scale": 1.0
+        }
+      ]
+    },
+    {
+      "id": "prop_landmark_frost_gate",
+      "title": "冰彗星北裂隙霜晶门扉",
+      "file": "landmark_frost_gate.png",
+      "path": "public/assets/landmarks/landmark_frost_gate.png",
+      "webPath": "/assets/landmarks/landmark_frost_gate.png",
+      "format": "png",
+      "planet": "comet",
+      "width": 320,
+      "height": 256,
+      "logicalWidth": 44,
+      "logicalHeight": 36,
+      "bytes": 53179,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.95
+      },
+      "worldCoords": {
+        "x": 258,
+        "y": 96
+      },
+      "zSlice": 2,
+      "hollowCenter": true,
+      "usage": "冰彗星正面 L1 北裂隙霜晶主入口（中空透明通道，不遮挡内部 THICK_ICE 融冰）",
+      "reusablePlacements": [
+        {
+          "planet": "comet",
+          "label": "comet_core_seal_door",
+          "x": 950,
+          "y": 96,
+          "zSlice": 2,
+          "scale": 0.85
+        }
+      ]
+    },
+    {
+      "id": "prop_landmark_core_ring_pedestal",
+      "title": "碎空星奇点星象仪环座",
+      "file": "landmark_core_ring_pedestal.png",
+      "path": "public/assets/landmarks/landmark_core_ring_pedestal.png",
+      "webPath": "/assets/landmarks/landmark_core_ring_pedestal.png",
+      "format": "png",
+      "planet": "hollow",
+      "width": 320,
+      "height": 192,
+      "logicalWidth": 48,
+      "logicalHeight": 28,
+      "bytes": 58302,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.82
+      },
+      "worldCoords": {
+        "x": 320,
+        "y": 228
+      },
+      "zSlice": 2,
+      "hollowCenter": true,
+      "usage": "碎空星正面 L2 奇点圣殿悬浮玄武岩环座与黄铜星象仪陀螺环（中心镂空露出奇点漩涡）",
+      "reusablePlacements": [
+        {
+          "planet": "hollow",
+          "label": "backVortex",
+          "x": 976,
+          "y": 105,
+          "zSlice": 2,
+          "scale": 0.72
+        }
+      ]
+    },
+    {
+      "id": "prop_landmark_z_portal_arch",
+      "title": "跨切面 Z-Passage 古代拱门",
+      "file": "landmark_z_portal_arch.png",
+      "path": "public/assets/landmarks/landmark_z_portal_arch.png",
+      "webPath": "/assets/landmarks/landmark_z_portal_arch.png",
+      "format": "png",
+      "planet": "all",
+      "width": 224,
+      "height": 256,
+      "logicalWidth": 28,
+      "logicalHeight": 32,
+      "bytes": 45826,
+      "maxBytes": 184320,
+      "anchor": {
+        "x": 0.5,
+        "y": 0.96
+      },
+      "worldCoords": {
+        "x": 402,
+        "y": 152
+      },
+      "zSlice": 2,
+      "hollowCenter": true,
+      "usage": "跨四星通用 Z-Passage 2.5D 纵深拱门框（中心 100% 镂空透视 Z+1/Z-1 切面）",
+      "primaryPlanet": "homeworld",
+      "zRange": [
+        2,
+        3
+      ],
+      "reusablePlacements": [
+        {
+          "planet": "homeworld",
+          "label": "homeworld_back",
+          "x": 1098,
+          "y": 206,
+          "zSlice": 2,
+          "scale": 1.0
+        },
+        {
+          "planet": "hourglass",
+          "label": "hg_zp_mid_gallery",
+          "x": 432,
+          "y": 152,
+          "zSlice": 2,
+          "scale": 1.0
+        },
+        {
+          "planet": "comet",
+          "label": "cm_zp_ice_gallery",
+          "x": 224,
+          "y": 166,
+          "zSlice": 2,
+          "scale": 1.0
+        },
+        {
+          "planet": "hollow",
+          "label": "hollow_back_passage",
+          "x": 936,
+          "y": 96,
+          "zSlice": 2,
+          "scale": 1.0
+        }
+      ]
+    }
+  ]
+}
