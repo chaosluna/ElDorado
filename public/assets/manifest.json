@@ -3,15 +3,15 @@
   "project": "ElDorado",
   "base_path": "/assets",
   "summary": {
-    "art_count": 11,
+    "art_count": 17,
     "voice_count": 18,
     "music_count": 4,
     "ambient_count": 4,
     "sfx_count": 8,
     "sprite_count": 4,
-    "total_media_files": 49,
-    "total_size_bytes": 4872677,
-    "total_size_mb": 4.65
+    "total_media_files": 55,
+    "total_size_bytes": 5460639,
+    "total_size_mb": 5.21
   },
   "art": {
     "title_bg": {
@@ -134,6 +134,72 @@
       "size_kb": 49.5,
       "pipeline": "comfyui:illustrious",
       "description": "领航员艾拉沉思差分立绘：轻托下巴若有所思望向星图微光，温暖神秘的独立游戏气质"
+    },
+    "bg_underground_homeworld": {
+      "path": "/assets/art/bg_underground_homeworld.webp",
+      "format": "webp",
+      "width": 1280,
+      "height": 720,
+      "aspect": "16:9",
+      "size_bytes": 99736,
+      "size_kb": 97.4,
+      "pipeline": "comfyui:zimage",
+      "description": "壁炉星深地水渠洞窟视差背景：苔藓古石拱廊、垂挂微光巨根与琥珀孢子雾潭"
+    },
+    "bg_underground_hourglass": {
+      "path": "/assets/art/bg_underground_hourglass.webp",
+      "format": "webp",
+      "width": 1280,
+      "height": 720,
+      "aspect": "16:9",
+      "size_bytes": 111292,
+      "size_kb": 108.7,
+      "pipeline": "comfyui:zimage",
+      "description": "沙漏星深地沙瀑星象厅视差背景：裂隙天光砂岩巨谷、流金沙瀑与巨型古黄铜齿轮"
+    },
+    "bg_underground_comet": {
+      "path": "/assets/art/bg_underground_comet.webp",
+      "format": "webp",
+      "width": 1280,
+      "height": 720,
+      "aspect": "16:9",
+      "size_bytes": 128436,
+      "size_kb": 125.4,
+      "pipeline": "comfyui:zimage",
+      "description": "冰彗星冰川晶殿深地视差背景：半透明湛蓝冰晶穹顶、青碧折射光束与冰封古黄铜观测肋骨"
+    },
+    "bg_underground_hollow": {
+      "path": "/assets/art/bg_underground_hollow.webp",
+      "format": "webp",
+      "width": 1280,
+      "height": 720,
+      "aspect": "16:9",
+      "size_bytes": 99958,
+      "size_kb": 97.6,
+      "pipeline": "comfyui:zimage",
+      "description": "碎空星地心熔炉视差背景：黑曜深紫裂渊、悬浮玄武岩残拱与古黄铜稳态环中的熔金星核"
+    },
+    "cg_awakening_campfire": {
+      "path": "/assets/art/cg_awakening_campfire.webp",
+      "format": "webp",
+      "width": 1280,
+      "height": 720,
+      "aspect": "16:9",
+      "size_bytes": 61192,
+      "size_kb": 59.8,
+      "pipeline": "comfyui:zimage",
+      "description": "开篇篝火初醒过场插画：身着黄铜饰边宇航服的旅人静坐苔藓悬崖篝火旁，远眺双星环夜空与古黄铜望远镜剪影"
+    },
+    "cg_star_core_bridge": {
+      "path": "/assets/art/cg_star_core_bridge.webp",
+      "format": "webp",
+      "width": 1280,
+      "height": 720,
+      "aspect": "16:9",
+      "size_bytes": 87348,
+      "size_kb": 85.3,
+      "pipeline": "comfyui:zimage",
+      "description": "星核共鸣之桥高潮插画：四颗行星在浩瀚星海中连成金色谐振光束，汇聚唤醒悬浮太空的古黄铜星核星象拱门"
     }
   },
   "voice": {
