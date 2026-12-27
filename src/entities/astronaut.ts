@@ -1,5 +1,5 @@
 import { assets } from '../assets/assetManager';
-import { AstronautAnimState, AstronautFallbackPose, drawAstronautProceduralFallback, SpriteAnimator } from '../assets/spriteAnimator';
+import { AstronautAnimState, AstronautFallbackPose, drawAstronautProceduralFallback, drawAstronautStatusOverlay, drawContactShadow, SpriteAnimator } from '../assets/spriteAnimator';
 import { CORE_OVERCHARGE_SECONDS, OxygenStatus, THERMAL_BOOST_SECONDS, UPGRADE_BIT_THERMAL, UPGRADE_BIT_THRUSTER } from '../core/types';
 import { CellularGrid } from '../planet/cellularGrid';
 import { DEFAULT_SLICE_Z, DEPTH_SLICE_COUNT, DepthSliceStack } from '../planet/depthSlices';
@@ -98,14 +98,15 @@ export class Astronaut {
   public prevX: number; public prevY: number; public prevZ: number = DEFAULT_SLICE_Z;
   public vx = 0; public vy = 0; public vz = 0; public facing = 1;
   public animState: AstronautAnimState = 'idle_side';
-  public zBlockedTimer = 0; public zBlockedDir = 0; public zStepAudioEvent: 'step' | 'blocked' | null = null;
+  public zBlockedTimer = 0; public zBlockedDir = 0; public zStepAudioEvent: 'in' | 'out' | 'blocked' | null = null;
+  public footstepAudioEvent: 'earth' | 'crystal' | null = null; public jetpackIgniteEvent = false;
   public grounded = false; public inWater = false; public inSteamUpdraft = false; public inAntigravity = false;
   public inCoreBoost = false; public coreBoostTimer = 0; public coreOverchargeTimer = 0; public thermalBoostTimer = 0;
   public inThermalCharge = false; public steamDensity = 0; public jetpacking = false;
   public readonly halfW = 3.5; public readonly height = 14;
   public oxygen = 100; public oxygenStatus: OxygenStatus = 'surface'; public fuel = 100; public lavaExposure = 0;
 
-  private coyoteTimer = 0; private jumpBufferTimer = 0; private physTick = 0;
+  private coyoteTimer = 0; private jumpBufferTimer = 0; private physTick = 0; private stepAudioAccum = 0;
   private walkAnim = 0; private depthAnim = 0; private overchargeAnim = 0; private goldenAnim = 0; private zBlockCd = 0;
   private readonly animator = new SpriteAnimator('idle_side');
   private readonly fallbackPose: AstronautFallbackPose = {
@@ -122,7 +123,9 @@ export class Astronaut {
   private pCount = 0;
 
   constructor(spawnX: number, spawnY: number) { this.x = this.prevX = spawnX; this.y = this.prevY = spawnY; }
-  public get sliceZ(): number { return Math.max(0, Math.min(DEPTH_SLICE_COUNT - 1, Math.round(this.z))); }
+  public get sliceZ(): number {
+    return !Number.isFinite(this.z) ? DEFAULT_SLICE_Z : Math.max(0, Math.min(DEPTH_SLICE_COUNT - 1, Math.round(this.z)));
+  }
   public syncPrev(): void { this.prevX = this.x; this.prevY = this.y; this.prevZ = this.z; }
   public getInterpolatedPos(a: number, g: CellularGrid) {
     return { x: g.wrapX(this.prevX + g.shortestDeltaX(this.prevX, this.x) * a), y: this.prevY + (this.y - this.prevY) * a, z: this.prevZ + (this.z - this.prevZ) * a };
@@ -131,7 +134,7 @@ export class Astronaut {
   public reset(sx: number, sy: number): void {
     this.x = this.prevX = sx; this.y = this.prevY = sy; this.z = this.prevZ = DEFAULT_SLICE_Z;
     this.vx = this.vy = this.vz = this.zBlockedTimer = this.zBlockedDir = this.zBlockCd = this.depthAnim = 0;
-    this.facing = 1; this.animState = 'idle_side'; this.zStepAudioEvent = null; this.animator.reset('idle_side');
+    this.facing = 1; this.animState = 'idle_side'; this.zStepAudioEvent = null; this.footstepAudioEvent = null; this.jetpackIgniteEvent = false; this.stepAudioAccum = 0; this.animator.reset('idle_side');
     this.grounded = this.inWater = this.inSteamUpdraft = this.inAntigravity = this.inCoreBoost = this.inThermalCharge = this.jetpacking = false;
     this.coreBoostTimer = this.coreOverchargeTimer = this.thermalBoostTimer = this.steamDensity = this.lavaExposure = this.coyoteTimer = this.jumpBufferTimer = this.physTick = this.overchargeAnim = this.goldenAnim = this.pCount = 0;
     this.oxygen = this.fuel = 100; this.oxygenStatus = 'surface';
@@ -166,6 +169,11 @@ export class Astronaut {
   }
   public getShoulderPos() { return { x: this.x + this.facing * 2, y: this.y - 8 }; }
   public isOverlappingSolid(grid: CellularGrid): boolean { return overlapsSolidAt(grid, this.x, this.y); }
+  public checkAdjacentSliceClearance(slices: DepthSliceStack, out: { inClear: boolean; outClear: boolean }): void {
+    const cur = this.sliceZ;
+    out.inClear = cur < DEPTH_SLICE_COUNT - 1 && findClearSliceOffsetY(slices.getSlice(cur + 1), this.x, this.y, this.height) !== null;
+    out.outClear = cur > 0 && findClearSliceOffsetY(slices.getSlice(cur - 1), this.x, this.y, this.height) !== null;
+  }
 
   private performJump(gScale: number, deepWater: boolean, shallowWater: boolean): void {
     const airMag = gScale >= 1 ? 78 + Math.min(4, (gScale - 1) * 5.5) : 46 + 32 * Math.pow(Math.max(0.1, gScale), 0.75);
@@ -176,6 +184,9 @@ export class Astronaut {
   public update(dt: number, grid: CellularGrid, input: AstronautInput, env: AstronautEnvironment): string | null {
     this.syncPrev();
     this.zStepAudioEvent = null;
+    this.footstepAudioEvent = null;
+    this.jetpackIgniteEvent = false;
+    const wasJetpacking = this.jetpacking;
     if (this.zBlockedTimer > 0) this.zBlockedTimer = Math.max(0, this.zBlockedTimer - dt);
     if (this.zBlockCd > 0) this.zBlockCd = Math.max(0, this.zBlockCd - dt);
 
@@ -275,7 +286,21 @@ export class Astronaut {
     this.moveHorizontal(this.vx * dt, grid);
     this.moveVertical(this.vy * dt, grid, input.moveX);
 
+    if (!wasJetpacking && this.jetpacking) this.jetpackIgniteEvent = true;
     const landed = !wasGrounded && this.grounded;
+    if (landed || (this.grounded && Math.abs(this.vx) > 12)) {
+      this.stepAudioAccum += landed ? 0.3 : dt * (Math.abs(this.vx) / 48);
+      if (this.stepAudioAccum >= 0.27) {
+        this.stepAudioAccum = 0;
+        const under = grid.get(Math.floor(this.x), Math.min(grid.height - 1, Math.floor(this.y + 1)));
+        this.footstepAudioEvent =
+          under === Material.THIN_ICE || under === Material.THICK_ICE || under === Material.RUIN_STONE || under === Material.BASALT || under === Material.GLASS || under === Material.BEDROCK
+            ? 'crystal'
+            : 'earth';
+      }
+    } else if (!this.grounded) {
+      this.stepAudioAccum = 0.14;
+    }
     if (hasThermal && landed && !this.jetpacking) this.fuel = Math.min(100, this.fuel + 18);
     if (landed && this.jumpBufferTimer > 0) this.performJump(gScale, deepW, shallowW);
 
@@ -333,7 +358,7 @@ export class Astronaut {
           slices.setActiveZ(cur); return slices.getSlice(cur);
         }
         this.z = nz;
-        if (this.sliceZ !== cur) { this.y += dy; slices.setActiveZ(this.sliceZ); this.zStepAudioEvent = 'step'; return tg; }
+        if (this.sliceZ !== cur) { this.y += dy; slices.setActiveZ(this.sliceZ); this.zStepAudioEvent = sign > 0 ? 'in' : 'out'; return tg; }
       } else this.z = nz;
     } else {
       this.vz = 0;
@@ -482,8 +507,18 @@ export class Astronaut {
     }
     const pos = w2s(rx, ry); if (!pos.visible) return;
     const dScale = Math.max(0.88, Math.min(1.12, 1 / (1 + (rz - camZ) * 0.11)));
+    drawContactShadow(ctx, pos.sx, pos.sy + 0.3, (this.grounded ? 4.6 : 3.2) * dScale, (this.grounded ? 1.45 : 0.95) * dScale, this.grounded ? 0.44 : 0.2);
     const atlas = assets.getSpriteAtlas('astronaut');
-    if (atlas && this.animator.draw(ctx, atlas, pos.sx, pos.sy, 16, this.facing, dScale, dScale)) return;
+    if (atlas && this.animator.draw(ctx, atlas, pos.sx, pos.sy, 18, this.facing, dScale, dScale)) {
+      if (this.animState === 'aim_fire') {
+        const sx = pos.sx + this.facing * 2.5 * dScale, sy = pos.sy - 8 * dScale;
+        const gx = sx + Math.cos(aimAngle) * 5.2 * dScale, gy = sy + Math.sin(aimAngle) * 5.2 * dScale;
+        ctx.fillStyle = '#b8ffff';
+        ctx.fillRect(gx - 1, gy - 1, 2, 2);
+      }
+      drawAstronautStatusOverlay(ctx, pos.sx, pos.sy, this.coreOverchargeTimer, this.overchargeAnim, golden, this.goldenAnim, this.inSteamUpdraft, this.inAntigravity, this.inCoreBoost, dScale);
+      return;
+    }
     const fp = this.fallbackPose;
     fp.animState = this.animState; fp.facing = this.facing; fp.grounded = this.grounded; fp.vx = this.vx;
     fp.walkAnim = this.walkAnim; fp.depthAnim = this.depthAnim; fp.jetpacking = this.jetpacking;

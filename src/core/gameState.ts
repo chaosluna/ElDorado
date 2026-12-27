@@ -82,6 +82,19 @@ export class GameStateMachine {
     this.onCoreTransit = onCoreTransit;
   }
 
+  public enterTitle(): void {
+    this.transition = null;
+    this.supernova = null;
+    this.ending = null;
+    this.mode = 'TITLE';
+  }
+
+  public startFromTitle(): void {
+    if (this.mode === 'TITLE') {
+      this.mode = 'PLANET';
+    }
+  }
+
   public beginTransition(
     to: 'PLANET' | 'SPACE',
     label: string,
@@ -89,7 +102,7 @@ export class GameStateMachine {
     whiteHole = false,
     spaceOverclockSec = 0
   ): void {
-    if (this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
+    if (this.mode === 'TITLE' || this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
     const from = this.mode === 'SPACE' ? 'SPACE' : 'PLANET';
     this.transition = {
       from,
@@ -106,7 +119,7 @@ export class GameStateMachine {
   }
 
   public beginCoreTransit(label: string, glowRGB: [number, number, number]): void {
-    if (this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
+    if (this.mode === 'TITLE' || this.mode === 'TRANSITION' || this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
     this.transition = {
       from: 'PLANET',
       to: 'PLANET',
@@ -121,7 +134,7 @@ export class GameStateMachine {
   }
 
   public triggerSupernova(reason = '恒星超新星爆发 — 记忆回溯至篝火营地'): void {
-    if (this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
+    if (this.mode === 'TITLE' || this.mode === 'SUPERNOVA' || this.mode === 'ENDING') return;
     const originMode: 'PLANET' | 'SPACE' =
       this.mode === 'SPACE' ||
       (this.mode === 'TRANSITION' &&
@@ -187,6 +200,8 @@ export class GameStateMachine {
   }
 
   public update(dt: number, paused: boolean): void {
+    if (this.mode === 'TITLE') return;
+
     if (this.memoryPulseTimer > 0) {
       this.memoryPulseTimer = Math.max(0, this.memoryPulseTimer - dt);
     }

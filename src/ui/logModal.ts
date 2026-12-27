@@ -1,8 +1,12 @@
+import { PropIconId } from '../assets/assetManager';
 import { evaluateWorldPuzzleProgress, REGION_LABELS, ShipLog, ShipLogNodeState } from '../core/shipLog';
 import { ClueId, ResonanceCode, TIMELINE_WINDOWS, UPGRADE_LIST } from '../core/types';
 import type { GridDoor, PlanetId } from '../planet/planetTypes';
 import { PlanetBody, SolarSystem } from '../space/solarSystem';
-import { appendTimelineMarks, bindScrubControl, mkEl as mk } from './hud';
+import { appendTimelineMarks, attachPropIcon, bindScrubControl, mkEl as mk } from './hud';
+
+const SEAL_PROP_ICONS: readonly PropIconId[] = ['seal_hearth', 'seal_hourglass', 'seal_comet', 'seal_hollow'];
+const PLANET_ICONS_ORDER: readonly PropIconId[] = ['planet_homeworld', 'planet_hourglass', 'planet_comet', 'planet_hollow'];
 
 const GRAPH_W = 720, GRAPH_H = 582, SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -65,9 +69,13 @@ export function createLogModal(container: HTMLElement, log: ShipLog, onHardReset
     const upgradeBar = mk('div', 'upgrade-log-bar'), knowsCore = log.hasAnyCoreLog || sealCount > 0, seals = log.getCoreSeals();
     seals.forEach((s, i) => {
       const slot = mk('div', `upgrade-log-slot ${s.cls}${s.unlocked ? ' unlocked' : ''}`);
-      slot.innerHTML = s.unlocked
-        ? `<span class="upgrade-log-head">${s.icon} ${s.name}</span><span class="upgrade-log-meta">${UPGRADE_LIST[i]?.effect ?? '直出外环 +20s 超频'}</span>`
-        : `<span class="upgrade-log-head">？ ${s.planetName}${knowsCore ? '秘库' : ' · 未知秘库'}</span><span class="upgrade-log-meta">${knowsCore ? s.hint : '尚未探明'}</span>`;
+      const iconWrap = mk('span', 'upgrade-log-icon');
+      attachPropIcon(iconWrap, SEAL_PROP_ICONS[i], s.unlocked ? s.icon : '？', s.name);
+      const head = mk('span', 'upgrade-log-head', s.unlocked ? s.name : `${s.planetName}${knowsCore ? '秘库' : ' · 未知秘库'}`);
+      const meta = mk('span', 'upgrade-log-meta', s.unlocked ? (UPGRADE_LIST[i]?.effect ?? '直出外环 +20s 超频') : (knowsCore ? s.hint : '尚未探明'));
+      const topLine = mk('div', 'upgrade-log-top');
+      topLine.append(iconWrap, head);
+      slot.append(topLine, meta);
       upgradeBar.append(slot);
     });
     body.append(upgradeBar);
@@ -75,7 +83,10 @@ export function createLogModal(container: HTMLElement, log: ShipLog, onHardReset
     const pz = evaluateWorldPuzzleProgress(orreryCtx.getDoors ?? (() => undefined), log);
     const pzBar = mk('div', 'puzzle-progress-bar'), pzList = mk('div', 'pz-planets');
     for (let p = 0; p < 4; p++) {
-      const pill = mk('span', 'pz-planet'); pill.append(mk('span', '', seals[p].planetName.slice(0, 2)));
+      const pill = mk('span', 'pz-planet');
+      const pIcon = mk('span', 'pz-planet-icon');
+      attachPropIcon(pIcon, PLANET_ICONS_ORDER[p], '●', seals[p].planetName);
+      pill.append(pIcon, mk('span', '', seals[p].planetName.slice(0, 2)));
       for (let j = 0; j < 2; j++) { const it = pz.items[p * 2 + j]; pill.append(mk('span', `pz-dot${it.solved ? ' solved' : ''}`, '', `${it.name} · ${it.hint}`)); }
       pzList.append(pill);
     }

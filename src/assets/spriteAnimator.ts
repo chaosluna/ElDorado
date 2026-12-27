@@ -113,20 +113,39 @@ export class SpriteAnimator {
   public reset(state = 'idle_side'): void { this.currentState = state; this.elapsed = 0; this.frameIndex = 0; }
   public update(dt: number, nextState: string, fps = 10): void {
     if (nextState !== this.currentState) { this.reset(nextState); return; }
-    this.elapsed += dt;
-    this.frameIndex = Math.floor(this.elapsed * fps);
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 10;
+    this.elapsed += safeDt;
+    this.frameIndex = Math.floor(this.elapsed * safeFps);
   }
   public draw(ctx: CanvasRenderingContext2D, loaded: LoadedSpriteAtlas | null, sx: number, sy: number, targetH: number, facing = 1, scX = 1, scY = 1): boolean {
     if (!loaded || !loaded.image.complete || !loaded.image.naturalWidth) return false;
     const p = parseAtlas(loaded.atlas);
     const clip = p.clips.get(this.currentState) ?? p.clips.get('idle_side') ?? p.clips.get('idle');
+    const safeElapsed = Number.isFinite(this.elapsed) && this.elapsed > 0 ? this.elapsed : 0;
+    const safeIdx = Number.isFinite(this.frameIndex) && this.frameIndex >= 0 ? this.frameIndex : 0;
     const r = clip?.frames.length
-      ? clip.frames[clip.loop ? Math.floor(this.elapsed * clip.fps) % clip.frames.length : Math.min(clip.frames.length - 1, Math.floor(this.elapsed * clip.fps))]
-      : p.ordered.length ? p.ordered[this.frameIndex % p.ordered.length] : undefined;
+      ? clip.frames[clip.loop ? Math.floor(safeElapsed * clip.fps) % clip.frames.length : Math.min(clip.frames.length - 1, Math.floor(safeElapsed * clip.fps))]
+      : p.ordered.length ? p.ordered[safeIdx % p.ordered.length] : undefined;
     if (!r) return false;
     drawFrameAnchored(ctx, loaded.image, r, sx, sy, targetH, facing, scX, scY, clip?.nx ?? p.nx, clip?.ny ?? p.ny, clip?.mirrorable ?? true);
     return true;
   }
+}
+
+export function drawContactShadow(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  rx: number,
+  ry: number,
+  alpha = 0.42
+): void {
+  if (alpha <= 0.01 || rx <= 0.2 || ry <= 0.2) return;
+  ctx.fillStyle = `rgba(4,8,18,${alpha.toFixed(3)})`;
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 export function drawEntitySpriteIfReady(ctx: CanvasRenderingContext2D, key: Exclude<SpriteEntityKey, 'astronaut'>, animTick: number, sx: number, sy: number, targetH: number, facing = 1): boolean {
@@ -136,8 +155,50 @@ export function drawEntitySpriteIfReady(ctx: CanvasRenderingContext2D, key: Excl
   const clip = p.clips.get('idle') ?? p.clips.get('default');
   const frames = clip?.frames.length ? clip.frames : p.ordered;
   if (!frames.length) return false;
+  const shadowRx = key === 'ship' ? 14 : key === 'statue' ? 7 : 5;
+  drawContactShadow(ctx, sx, sy, shadowRx, key === 'ship' ? 2.4 : 1.6, 0.36);
   drawFrameAnchored(ctx, loaded.image, frames[Math.floor((animTick / 60) * (clip?.fps ?? 6)) % frames.length], sx, sy, targetH, facing, 1, 1, clip?.nx ?? p.nx, clip?.ny ?? p.ny, clip?.mirrorable ?? true);
   return true;
+}
+
+export function drawAstronautStatusOverlay(
+  ctx: CanvasRenderingContext2D,
+  px: number,
+  py: number,
+  coreOverchargeTimer: number,
+  overchargeAnim: number,
+  goldenResonance: boolean,
+  goldenAnim: number,
+  inSteamUpdraft: boolean,
+  inAntigravity: boolean,
+  inCoreBoost: boolean,
+  depthScale: number
+): void {
+  if (inSteamUpdraft || inAntigravity || inCoreBoost) {
+    ctx.fillStyle = inCoreBoost ? 'rgba(255,224,138,.82)' : inAntigravity ? 'rgba(210,168,255,.78)' : 'rgba(204,250,255,.72)';
+    drawRects(ctx, px, py, [-6, -9, 1, 4, 6, -11, 1, 4]);
+  }
+  if (coreOverchargeTimer <= 0 && !goldenResonance) return;
+  const needScale = Math.abs(depthScale - 1) > 0.005;
+  if (needScale) { ctx.save(); ctx.translate(px, py); ctx.scale(depthScale, depthScale); px = 0; py = 0; }
+  if (coreOverchargeTimer > 0) {
+    const t = overchargeAnim, rem = coreOverchargeTimer, crit = rem <= 5, warn = !crit && rem <= 15;
+    const flip = crit ? (((rem * 14) | 0) & 1) === 0 : ((t * 9) & 1) === 0, ph = (t * 9) | 0;
+    for (let k = 0; k < 4; k++) {
+      const ang = t * (3.6 + k * 0.45) + k * 1.5708, rad = (crit ? 5.5 : 6.8) + Math.sin(t * 7.5 + k * 2.1) * (crit ? 0.9 : 1.5);
+      const ax = px + Math.cos(ang) * rad, ay = py - 8 + Math.sin(ang) * (rad + (crit ? 0.8 : 1.4));
+      ctx.fillStyle = crit ? (((k & 1) === 0) !== flip ? '#ffe480' : '#ff8a64') : warn ? (((k & 1) === 0) !== flip ? '#ffe480' : '#a4f8ff') : (k & 1) === 0 ? '#ffe480' : '#d89eff';
+      ctx.fillRect(ax - 0.5, ay - 0.5, 1.5, 1.5);
+      if (((ph + k) & 3) === 0) { ctx.fillStyle = crit ? '#fff2b0' : '#a4f8ff'; ctx.fillRect(ax + (k < 2 ? 1 : -1.5), ay - 1, 1, 1); }
+    }
+  } else if (goldenResonance) {
+    for (let k = 0; k < 2; k++) {
+      const ang = goldenAnim * 1.8 + k * Math.PI;
+      ctx.fillStyle = k === 0 ? '#ffe898' : '#f5c252';
+      ctx.fillRect(px + Math.cos(ang) * 6 - 0.5, py - 8 + Math.sin(ang) * 7 - 0.5, 1.2, 1.2);
+    }
+  }
+  if (needScale) ctx.restore();
 }
 
 export interface AstronautFallbackPose {

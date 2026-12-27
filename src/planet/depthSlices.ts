@@ -17,7 +17,8 @@ export interface CrossSlicePortal {
   label?: string;
 }
 
-export const clampSliceZ = (z: number) => Math.max(0, Math.min(DEPTH_SLICE_COUNT - 1, Math.round(z)));
+export const clampSliceZ = (z: number) =>
+  !Number.isFinite(z) ? DEFAULT_SLICE_Z : Math.max(0, Math.min(DEPTH_SLICE_COUNT - 1, Math.round(z)));
 
 export function createDepthSliceStack(mainGrid: CellularGrid) {
   const slices = Array.from({ length: DEPTH_SLICE_COUNT }, (_, z) =>

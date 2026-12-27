@@ -25,6 +25,7 @@ export function createInputManager(
   cb: {
     onInputModeChange: (isTouch: boolean) => void;
     onToggleLog: () => void;
+    onToggleMute?: () => void;
     onEscape: () => void;
     onCanvasClick: (canvasX: number, canvasY: number) => void;
     onKeyDownIntercept?: (e: KeyboardEvent) => boolean;
@@ -87,6 +88,13 @@ export function createInputManager(
     const c = e.code;
     if (c === 'Escape') { cb.onEscape(); return; }
     if (c === 'Tab' || c === 'KeyL') { e.preventDefault(); cb.onToggleLog(); return; }
+    if (c === 'KeyM' && !e.repeat) {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+        cb.onToggleMute?.();
+        return;
+      }
+    }
     if (c === 'KeyQ' || c === 'KeyR') { toggleGunMode(); return; }
     if (!e.repeat) {
       if (c === 'KeyE' || c === 'KeyF') interactQ = true;

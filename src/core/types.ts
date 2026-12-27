@@ -1,4 +1,8 @@
-export type GameMode = 'PLANET' | 'SPACE' | 'TRANSITION' | 'SUPERNOVA' | 'ENDING';
+export type GameMode = 'TITLE' | 'PLANET' | 'SPACE' | 'TRANSITION' | 'SUPERNOVA' | 'ENDING';
+
+export type EllaEmotion = 'neutral' | 'happy' | 'worried' | 'ponder';
+
+export type QualityTier = 'high' | 'medium' | 'eco';
 
 export type LoopPhase = 'PRELUDE' | 'ACTIVE';
 
@@ -136,11 +140,13 @@ export interface DialogueChoice {
   label: string;
   action: () => void;
   tone?: 'default' | 'doze' | 'close';
+  emotion?: EllaEmotion;
 }
 
 export interface DialoguePayload {
   speaker: string;
   text: string;
+  emotion?: EllaEmotion;
   choices?: DialogueChoice[];
 }
 

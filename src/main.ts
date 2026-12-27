@@ -2,11 +2,13 @@ import './styles/main.css';
 import { assets, MusicTrackId } from './assets/assetManager';
 import { createSoundEngine } from './audio/soundEngine';
 import { DETACHED_REWIND_MSG, GameStateMachine } from './core/gameState';
+import { ElDoradoSettingsV1, getQualityDprCap, loadSettings, saveSettings } from './core/settings';
 import { CORE_SEAL_BIT_HOLLOW, ShipLog } from './core/shipLog';
 import {
   ClueId,
   CORE_OVERCHARGE_SECONDS,
   DialogueChoice,
+  EllaEmotion,
   LAUNCH_CODE,
   LOOP_DURATION_SECONDS,
   OxygenStatus,
@@ -43,6 +45,8 @@ import { createEndingOverlayUI } from './ui/endingOverlay';
 import { createHudUI, HudBeaconState, HudUpdateData, MicroTelemetryUIState } from './ui/hud';
 import { createKeypadModal } from './ui/keypadModal';
 import { createLogModal } from './ui/logModal';
+import { createSettingsModal } from './ui/settingsModal';
+import { createTitleScreen } from './ui/titleScreen';
 import { createTouchControlsUI, TouchSyncData } from './ui/touchControls';
 
 const FIXED_DT = 1 / 60;
@@ -102,6 +106,8 @@ function startGame(): void {
   };
   let lastVentId: string | null = null, lowO2WarnCooldown = 0, coreTransitCooldown = 0, coreSealHintCooldown = 0, zBlockHintCooldown = 0;
   let pendingCoreTransitZone: CoreTransitZone | null = null, activeMusicTrack: MusicTrackId | null = null;
+  let musicHysteresisTimer = 0, campfireFadeTimer = 0, pendingWelcomeTimer = 0;
+  let supernovaWarnVoicePlayed = false, trueEndingVoicePlayed = false, depthGuideAutoPlayed = false, beaconGuideAutoPlayed = false;
   let cameraShakeTimer = 0, dozeOverlayTimer = 0, dozeOverlayLabel = '', lastCountdownPulseSec = -1;
   let supernovaBoomPlayed = false, wasUndergroundHomeworld = false, wasCometPerihelion = false, wasDebrisOpen = false;
   let beaconTelemetry: BeaconTelemetrySummary | null = null, remoteSyncAccum = 0;
@@ -109,10 +115,11 @@ function startGame(): void {
   let accumulator = 0, lastTime = 0, spaceCamX = 0, spaceCamY = 0, prevSpaceCamX = 0, prevSpaceCamY = 0, uiTick = 0;
   let cachedSpaceTelemetry: string | null = null, lastSpaceTelLockedId: PlanetBody['id'] | null | undefined;
   let lastSpaceTelMatching: boolean | null = null, lastSpaceTelTouch: boolean | null = null, lastSpaceTelSoiSync: boolean | null = null;
-  let lastSpaceTelSoiId: PlanetBody['id'] | null = null, lastEndingClass = false, lastSpaceBodyClass = false;
+  let lastSpaceTelSoiId: PlanetBody['id'] | null = null, lastEndingClass = false, lastSpaceBodyClass = false, lastTitleClass = false;
+  const sliceClearanceOut = { inClear: false, outClear: false };
   const interactLabelsOut: { desktop: string | null; secondary: string | null; touch: string | null; touchDoze: string | null } = { desktop: null, secondary: null, touch: null, touchDoze: null };
   const hudBeaconOut: HudBeaconState = { mode: 'hidden' };
-  const hudDataOut = { mode: 'PLANET', planetName: '', planetSubStatus: null, oxygen: 100, oxygenStatus: 'surface', inSteamUpdraft: false, inAntigravity: false, inCoreBoost: false, gravityG: 1, depthLayer: 1, sliceZ: DEFAULT_SLICE_Z, fuel: 100, sand: 0, maxSand: 100, gunMode: 'vacuum', audioMuted: false, loopPhase: 'PRELUDE', loopProgress: 0, loopRemainingText: '03:30', loopCritical: false, loopCount: 1, timelineHourglass: false, timelineComet: false, timelineHollow: false, timelineDebris: false, orreryScrubSec: null, hasUnreadLog: false, interactPrompt: null, secondaryPrompt: null, modalOpen: false, spaceTelemetry: null, spaceMatching: false, beacon: hudBeaconOut, relicMask: 0, showRelics: false, anchorDetached: false, coreOverchargeSec: 0, spaceOverclockSec: 0, thermalBoostSec: 0, goldenResonance: false, upgradeMask: 0, coreSealMask: 0, upgradeActiveMask: 0 } as HudUpdateData;
+  const hudDataOut = { mode: 'TITLE', planetId: 'homeworld', planetName: '', planetSubStatus: null, oxygen: 100, oxygenStatus: 'surface', inSteamUpdraft: false, inAntigravity: false, inCoreBoost: false, gravityG: 1, depthLayer: 1, sliceZ: DEFAULT_SLICE_Z, sliceInClear: false, sliceOutClear: false, fuel: 100, sand: 0, maxSand: 100, gunMode: 'vacuum', audioMuted: false, loopPhase: 'PRELUDE', loopProgress: 0, loopRemainingText: '03:30', loopCritical: false, loopCount: 1, timelineHourglass: false, timelineComet: false, timelineHollow: false, timelineDebris: false, orreryScrubSec: null, hasUnreadLog: false, interactPrompt: null, secondaryPrompt: null, modalOpen: false, spaceTelemetry: null, spaceMatching: false, beacon: hudBeaconOut, relicMask: 0, showRelics: false, anchorDetached: false, coreOverchargeSec: 0, spaceOverclockSec: 0, thermalBoostSec: 0, goldenResonance: false, upgradeMask: 0, coreSealMask: 0, upgradeActiveMask: 0, ftueHint: null } as HudUpdateData;
   const touchSyncOut: TouchSyncData = { mode: 'PLANET', gunMode: 'vacuum', interactTouchLabel: null, dozeTouchLabel: null, lockedTargetShortName: null, beaconActive: false, beaconCooldown: false };
   const spaceBeaconBadge: PlanetBeaconBadge = { planetId: 'homeworld', text: '', alert: false };
   const spaceOrreryPreview: OrreryPreviewState = { scrubSec: 0, knowledge: { homeworld: true, hourglass: false, comet: false, hollow: false, debris: false }, beaconPlanetId: null };
@@ -121,9 +128,11 @@ function startGame(): void {
 
   // Core modules
   assets.primeAll();
-  const sound = createSoundEngine();
+  const settings: ElDoradoSettingsV1 = loadSettings();
+  const sound = createSoundEngine(settings, (sub) => hud.showSubtitle(sub));
   const log = new ShipLog();
   const planet = new PlanetWorld();
+  planet.qualityTier = settings.quality;
   const astronaut = new Astronaut(planet.meta.spawnX, planet.meta.spawnY);
   const gun = new SamplingGun();
   gun.setResonantNozzle(log.hasUpgrade('resonant_nozzle'));
@@ -139,6 +148,7 @@ function startGame(): void {
       handleWorldSwap(target, targetPlanetId, whiteHole, spaceOverclockSec),
     () => executeCoreTransitMidpoint()
   );
+  state.enterTitle();
 
   // Unified Input + UI
   const input = createInputManager(canvas, {
@@ -150,15 +160,26 @@ function startGame(): void {
         handleResize();
       },
       onToggleLog: () => {
-        if (isAnyModalOpen() || state.mode === 'ENDING') return;
+        if (isAnyModalOpen() || state.mode === 'ENDING' || state.mode === 'TITLE') return;
         if (!logModal.isOpen) {
           resetInputAndTouches();
         }
         sound.playUiClick(true);
         logModal.toggle();
       },
+      onToggleMute: () => {
+        settings.muted = !settings.muted;
+        saveSettings(settings);
+        sound.setMuted(settings.muted);
+        settingsModal.syncUi();
+        if (state.mode !== 'TITLE') {
+          hud.showToast(settings.muted ? '🔇 游戏音效已静音' : '🔊 游戏音效已开启');
+        }
+      },
       onEscape: () => {
-        if (keypad.isOpen) keypad.close();
+        if (settingsModal.isOpen) settingsModal.close();
+        else if (state.mode === 'TITLE') return;
+        else if (keypad.isOpen) keypad.close();
         else if (endgameConsole.isOpen) endgameConsole.close();
         else if (logModal.isOpen) logModal.close();
         else if (hud.isChoiceDialogueOpen) {
@@ -178,6 +199,17 @@ function startGame(): void {
         handleCanvasClick(canvasX, canvasY);
       },
       onKeyDownIntercept: (e) => {
+        if (settingsModal.isOpen) {
+          if (e.code === 'Escape') {
+            e.preventDefault();
+            settingsModal.close();
+            return true;
+          }
+          return true;
+        }
+        if (state.mode === 'TITLE') {
+          return titleScreen.handleKeyDown(e);
+        }
         if (!hud.isChoiceDialogueOpen) return false;
         if (e.code === 'Escape') {
           e.preventDefault();
@@ -202,7 +234,7 @@ function startGame(): void {
         }
         return true;
       },
-      isWheelBlocked: () => isAnyModalOpen(),
+      isWheelBlocked: () => isAnyModalOpen() || state.mode === 'TITLE',
     });
 
     const hud = createHudUI(uiRoot, {
@@ -211,11 +243,21 @@ function startGame(): void {
         sound.playUiClick(true);
       },
       onToggleMute: () => {
-        const muted = sound.toggleMute();
-        hud.showToast(muted ? '🔇 游戏音效已静音' : '🔊 游戏音效已开启');
+        settings.muted = !settings.muted;
+        saveSettings(settings);
+        sound.setMuted(settings.muted);
+        settingsModal.syncUi();
+        hud.showToast(settings.muted ? '🔇 游戏音效已静音' : '🔊 游戏音效已开启');
+      },
+      onOpenSettings: () => {
+        if (state.mode === 'ENDING') return;
+        if (hud.isChoiceDialogueOpen) hud.hideDialogue(true);
+        resetInputAndTouches();
+        sound.playUiClick(true);
+        settingsModal.toggle();
       },
       onOpenLog: () => {
-        if (keypad.isOpen || endgameConsole.isOpen || state.mode === 'ENDING') return;
+        if (keypad.isOpen || endgameConsole.isOpen || settingsModal.isOpen || state.mode === 'ENDING' || state.mode === 'TITLE') return;
         if (hud.isChoiceDialogueOpen) {
           hud.hideDialogue(true);
         }
@@ -226,7 +268,8 @@ function startGame(): void {
         logModal.toggle();
       },
       onResetLoop: () => {
-        if (state.mode === 'ENDING') return;
+        if (state.mode === 'ENDING' || state.mode === 'TITLE') return;
+        if (settingsModal.isOpen) settingsModal.close();
         if (keypad.isOpen) keypad.close();
         if (endgameConsole.isOpen) endgameConsole.close();
         if (logModal.isOpen) logModal.close();
@@ -248,7 +291,72 @@ function startGame(): void {
         }
         orreryScrubSec = sec;
       },
+      onDismissFtue: () => {
+        settings.ftueDismissed = true;
+        saveSettings(settings);
+        sound.playUiClick(true);
+      },
     });
+    hud.setSubtitleEnabled(settings.subtitleEnabled);
+
+    const settingsModal = createSettingsModal(uiRoot, settings, {
+      onChange: (next) => {
+        sound.applySettings(next);
+        planet.qualityTier = next.quality;
+        hud.setSubtitleEnabled(next.subtitleEnabled);
+        titleScreen.setRenderPrefs(next.quality, next.shakeIntensity === 0);
+        handleResize();
+      },
+      onTone: () => sound.playUiClick(true),
+      onClose: () => resetInputAndTouches(),
+    });
+
+    const beginCampfireJourney = (isRestart: boolean) => {
+      sound.unlockAudio();
+      sound.playUiClick(false);
+      if (isRestart) {
+        state.hardResetAll();
+      } else {
+        state.startFromTitle();
+      }
+      resetInputAndTouches();
+      campfireFadeTimer = settings.shakeIntensity === 0 ? 0.35 : 1.2;
+      activeMusicTrack = 'surface';
+      musicHysteresisTimer = 0;
+      sound.setMusicTrack('surface', 1.2);
+      if (!log.hasLinkedStatue && !settings.ftueWelcomePlayed) {
+        pendingWelcomeTimer = 0.85;
+        settings.ftueWelcomePlayed = true;
+        saveSettings(settings);
+      }
+      if (!log.hasLinkedStatue && !log.campIntroDismissed) {
+        hud.showToast('篝火旁醒来 · 往东找艾拉聊聊');
+        log.markCampIntroDismissed();
+      } else if (state.shipUnlocked) {
+        hud.showToast(`循环 #${log.loopCount} · 密码已记录，可直接登船`);
+      } else {
+        hud.showToast(`欢迎回到壁炉星营地 · 循环 #${log.loopCount}`);
+      }
+      syncUI();
+    };
+
+    const titleScreen = createTitleScreen(uiRoot, log, {
+      onFirstInteraction: () => {
+        sound.unlockAudio();
+        if (state.mode === 'TITLE' && activeMusicTrack !== 'title') {
+          activeMusicTrack = 'title';
+          sound.setMusicTrack('title', 1.2);
+        }
+      },
+      onStartNew: () => beginCampfireJourney(false),
+      onContinue: () => beginCampfireJourney(false),
+      onRestartConfirmed: () => beginCampfireJourney(true),
+      onOpenSettings: () => {
+        sound.playUiClick(true);
+        settingsModal.open();
+      },
+    });
+    titleScreen.setRenderPrefs(settings.quality, settings.shakeIntensity === 0);
 
     const keypad = createKeypadModal(uiRoot, {
       onSuccess: () => {
@@ -257,6 +365,7 @@ function startGame(): void {
         log.discover('launch_code');
         log.markShipUnlocked();
         if (log.hasLinkedStatue) {
+          sound.playVoice('ella_guide_planets');
           hud.showToast('✦ 飞船已解锁！再次按交互键即可登船起飞');
           say('黄金乡号 · 飞控', '权限已认证，回溯场在线。随时可以登船升空。');
         } else {
@@ -281,6 +390,8 @@ function startGame(): void {
         astronaut.clearThermalBoost();
         ship.clearOverclock();
         sound.stopAllContinuous();
+        activeMusicTrack = null;
+        trueEndingVoicePlayed = false;
         log.discover('echo_core');
         log.discover('true_ending_rite');
         state.triggerEnding(kind);
@@ -289,7 +400,9 @@ function startGame(): void {
         }
         syncUI();
         sound.playEndingSymphony(kind);
-        sound.playVoice(kind === 'true' ? 'ending_true' : 'echo_hollow');
+        if (kind !== 'true') {
+          sound.playVoice('echo_hollow', { loopOnce: false, showSubtitle: false });
+        }
       },
       onError: () => {
         sound.playErrorBuzz();
@@ -308,17 +421,34 @@ function startGame(): void {
     const endingOverlay = createEndingOverlayUI(uiRoot, {
       onContinueExplore: () => {
         sound.stopEndingSymphony();
+        sound.stopVoice();
         sound.playUiClick(true);
         state.exitEndingContinue();
+        activeMusicTrack = 'surface';
+        sound.setMusicTrack('surface', 1.2);
         syncUI();
         hud.showToast(
           `✦ 已返回壁炉星营地（日志进度 ${log.getDiscoveredCount()}/${log.getTotalCount()} 已保留）`
         );
       },
+      onReturnTitle: () => {
+        sound.stopEndingSymphony();
+        sound.stopVoice();
+        sound.playUiClick(true);
+        state.exitEndingContinue();
+        state.enterTitle();
+        titleScreen.show();
+        activeMusicTrack = 'title';
+        sound.setMusicTrack('title', 1.2);
+        syncUI();
+      },
       onNewJourney: () => {
         sound.stopEndingSymphony();
+        sound.stopVoice();
         sound.playUiClick(false);
         state.hardResetAll();
+        activeMusicTrack = 'surface';
+        sound.setMusicTrack('surface', 1.2);
         syncUI();
         hud.showToast('✦ 已开启新周目！知识在心，随时挑战单循环速通');
       },
@@ -368,14 +498,7 @@ function startGame(): void {
     });
     window.visualViewport?.addEventListener('resize', () => handleResize());
 
-    // Lightweight intro toast on first wake-up (guides player naturally to Ela)
-    if (!log.hasLinkedStatue && !log.campIntroDismissed) {
-      hud.showToast('篝火旁醒来 · 右侧找艾拉聊聊');
-      log.markCampIntroDismissed();
-    } else if (state.shipUnlocked) {
-      hud.showToast(`循环 #${log.loopCount} 已开始 · 密码已记录，可直接登船`);
-    }
-
+    titleScreen.show();
     syncUI();
     render(1);
     lastTime = performance.now();
@@ -399,11 +522,32 @@ function startGame(): void {
 
   function isAnyModalOpen(includeChoice = true): boolean {
     return (
+      settingsModal.isOpen ||
       keypad.isOpen ||
       endgameConsole.isOpen ||
       logModal.isOpen ||
       (includeChoice && hud.isChoiceDialogueOpen)
     );
+  }
+
+  function computeFtueHint(): string | null {
+    if (settings.ftueDismissed || state.mode !== 'PLANET' || planet.planetId !== 'homeworld') return null;
+    const isVeteran = log.loopCount > 1 || log.hasLinkedStatue;
+    if (isVeteran && settings.ftueZDone) return null;
+    const isTouch = input.isTouchDevice;
+    if (!isVeteran && !settings.ftueMoveDone) {
+      return isTouch ? '轻引导 · 拖动左下摇杆横向移动' : '轻引导 · 按 [A / D] 横向移动探索营地';
+    }
+    if (!isVeteran && !settings.ftueEllaDone) {
+      return '轻引导 · 往东走近篝火旁的「艾拉」按 [E] 对话';
+    }
+    if (!isVeteran && !settings.ftueJumpDone) {
+      return isTouch ? '轻引导 · 按住 [跳跃/喷气] 越过阶台' : '轻引导 · 按 [Space] 跳跃或长按喷气攀升';
+    }
+    if (!settings.ftueZDone) {
+      return isTouch ? '轻引导 · 左摇杆上推/下拉切入 2.5D 纵深切面' : '轻引导 · 按 [W / S] 走入或走出 2.5D 纵深切面';
+    }
+    return null;
   }
 
   function hasAllFourFreqs(): boolean {
@@ -486,8 +630,8 @@ function startGame(): void {
     const vh = Math.max(180, window.visualViewport?.height ?? window.innerHeight);
     const isPortrait = vh > vw;
     const rawDpr = window.devicePixelRatio || 1;
-    // Cap main canvas DPR on mobile/touch/portrait (1.25x cuts pixel fill-rate by ~61% vs 2x while staying crisp)
-    const maxDpr = input.isTouchDevice || isPortrait ? 1.25 : 1.5;
+    // Cap main canvas DPR based on user quality tier & device form-factor
+    const maxDpr = getQualityDprCap(settings.quality, input.isTouchDevice || isPortrait);
     const dpr = Math.min(rawDpr, maxDpr);
     const cw = Math.max(320, Math.floor(vw * dpr));
     const ch = Math.max(180, Math.floor(vh * dpr));
@@ -584,6 +728,7 @@ function startGame(): void {
     } else {
       solar.ensureBg(spaceVpW, spaceVpH);
     }
+    titleScreen.resize();
     input.refreshCanvasRect();
   }
 
@@ -641,7 +786,11 @@ function startGame(): void {
 
   function handleWorldReset(): void {
     sound.stopAllContinuous();
+    sound.resetLoopVoices();
     activeMusicTrack = null;
+    musicHysteresisTimer = 0;
+    supernovaWarnVoicePlayed = false;
+    trueEndingVoicePlayed = false;
     orreryScrubSec = null;
     logModal.clearScrub();
     planet.resetForNewLoop();
@@ -747,11 +896,13 @@ function startGame(): void {
               : '✦ 已被奇点白洞抛射至外环奇点带！（尚无实体残骸抛射）'
         );
       } else {
-        sound.playVoice('radio_launch');
         if (spaceOverclockSec > 0) {
+          sound.playVoice('radio_core');
           hud.showToast(
             `⚡ 星核余能注入推进器！获得 ${Math.round(spaceOverclockSec)}s 太空超频推进（推力 +35%）`
           );
+        } else {
+          sound.playVoice('radio_launch');
         }
       }
     } else {
@@ -855,11 +1006,33 @@ function startGame(): void {
 
   function fixedUpdate(dt: number): void {
     const modalOpen = isAnyModalOpen();
+    if (state.mode === 'TITLE') {
+      titleScreen.tick(dt);
+      sound.setSteamUpdraftActive(false);
+      sound.setLoopTensionPad(0);
+      sound.setCometThermalAmbient(0);
+      return;
+    }
+
+    if (campfireFadeTimer > 0) {
+      campfireFadeTimer = Math.max(0, campfireFadeTimer - dt);
+    }
+    if (pendingWelcomeTimer > 0 && !modalOpen && state.mode === 'PLANET') {
+      pendingWelcomeTimer = Math.max(0, pendingWelcomeTimer - dt);
+      if (pendingWelcomeTimer <= 0) {
+        sound.playVoice('ella_welcome', { loopOnce: true });
+      }
+    }
+
     const prevMode = state.mode;
     state.update(dt, modalOpen);
 
     if (state.mode === 'ENDING' && state.ending) {
       sound.setSteamUpdraftActive(false);
+      if (state.ending.kind === 'true' && !trueEndingVoicePlayed && state.ending.elapsed >= 2.45) {
+        trueEndingVoicePlayed = true;
+        sound.playVoice('ending_true', { loopOnce: false, showSubtitle: false });
+      }
       endingOverlay.update(state.ending.elapsed);
       syncUI();
       return;
@@ -872,23 +1045,47 @@ function startGame(): void {
       orreryScrubSec = null;
       logModal.clearScrub();
       sound.stopAllContinuous();
+      activeMusicTrack = null;
       sound.playSupernovaBoom();
-      sound.playVoice('radio_supernova');
+      if (!supernovaWarnVoicePlayed) {
+        supernovaWarnVoicePlayed = true;
+        sound.playVoice('radio_supernova', { loopOnce: true });
+      }
     } else if (prevMode === 'SUPERNOVA' && state.mode !== 'SUPERNOVA') {
       supernovaBoomPlayed = false;
     }
 
-    // Smooth OST track routing (crossfades 1.2s when external music assets exist)
-    if (state.mode === 'SPACE' || state.mode === 'PLANET') {
-      const targetTrack: MusicTrackId =
-        state.mode === 'SPACE'
-          ? 'space'
-          : planet.getDepthLayer(astronaut.y) >= 3
-            ? 'abyss'
-            : 'surface';
-      if (targetTrack !== activeMusicTrack) {
-        activeMusicTrack = targetTrack;
-        sound.setMusicTrack(targetTrack);
+    // Smooth 4-OST track routing with surface/depth hysteresis (1.2s crossfade)
+    if (state.mode === 'SPACE') {
+      musicHysteresisTimer = 0;
+      if (activeMusicTrack !== 'space') {
+        activeMusicTrack = 'space';
+        sound.setMusicTrack('space', 1.2);
+      }
+    } else if (state.mode === 'PLANET') {
+      const dl = planet.getDepthLayer(astronaut.y);
+      const wantDepth = dl >= 3 || (dl === 2 && planet.activeSliceZ >= 3);
+      const wantSurface = dl === 1 && planet.activeSliceZ <= 2;
+      if (activeMusicTrack !== 'surface' && activeMusicTrack !== 'abyss') {
+        musicHysteresisTimer = 0;
+        activeMusicTrack = wantDepth ? 'abyss' : 'surface';
+        sound.setMusicTrack(activeMusicTrack, 1.2);
+      } else if (activeMusicTrack === 'surface' && wantDepth) {
+        musicHysteresisTimer += dt;
+        if (musicHysteresisTimer >= 0.8) {
+          musicHysteresisTimer = 0;
+          activeMusicTrack = 'abyss';
+          sound.setMusicTrack('abyss', 1.2);
+        }
+      } else if (activeMusicTrack === 'abyss' && wantSurface) {
+        musicHysteresisTimer += dt;
+        if (musicHysteresisTimer >= 1.2) {
+          musicHysteresisTimer = 0;
+          activeMusicTrack = 'surface';
+          sound.setMusicTrack('surface', 1.2);
+        }
+      } else {
+        musicHysteresisTimer = 0;
       }
     }
 
@@ -927,7 +1124,7 @@ function startGame(): void {
       sound.setCometThermalAmbient(thermalIntensity);
     }
 
-    // Final 30s Supernova countdown prelude pulse
+    // Final 30s Supernova countdown prelude pulse & 28s radio warning voice
     if (
       !modalOpen &&
       state.loop.phase === 'ACTIVE' &&
@@ -935,6 +1132,10 @@ function startGame(): void {
       state.loop.remaining <= 30 &&
       state.loop.remaining > 0
     ) {
+      if (state.loop.remaining <= 28 && !supernovaWarnVoicePlayed) {
+        supernovaWarnVoicePlayed = true;
+        sound.playVoice('radio_supernova', { loopOnce: true });
+      }
       const sec = Math.ceil(state.loop.remaining);
       const shouldPulse = sec <= 12 || sec % 2 === 0;
       if (shouldPulse && sec !== lastCountdownPulseSec) {
@@ -1073,10 +1274,20 @@ function startGame(): void {
       }
     );
 
-    if (astronaut.zStepAudioEvent === 'step') {
-      sound.playSliceStep(false);
+    if (astronaut.footstepAudioEvent) {
+      sound.playFootstep(astronaut.footstepAudioEvent);
+    }
+    if (astronaut.jetpackIgniteEvent) {
+      sound.playJetpackIgnite();
+    }
+    if (astronaut.zStepAudioEvent === 'in' || astronaut.zStepAudioEvent === 'out') {
+      sound.playSliceStep(astronaut.zStepAudioEvent);
+      if (!settings.ftueZDone) {
+        settings.ftueZDone = true;
+        saveSettings(settings);
+      }
     } else if (astronaut.zStepAudioEvent === 'blocked') {
-      sound.playSliceStep(true);
+      sound.playSliceStep('blocked');
       if (zBlockHintCooldown <= 0) {
         zBlockHintCooldown = 2.6;
         hud.showToast(
@@ -1085,6 +1296,38 @@ function startGame(): void {
             : '前方切面为实心岩壁，无法切出'
         );
       }
+    }
+
+    // Lightweight FTUE progress tracking & contextual voice guidance (zero per-frame allocations)
+    if (!settings.ftueMoveDone && Math.abs(snap.moveX) > 0.25) {
+      settings.ftueMoveDone = true;
+      saveSettings(settings);
+    }
+    if (!settings.ftueJumpDone && (snap.jumpPressed || astronaut.jetpacking)) {
+      settings.ftueJumpDone = true;
+      saveSettings(settings);
+    }
+    if (
+      def.id === 'homeworld' &&
+      !settings.ftueZDone &&
+      !depthGuideAutoPlayed &&
+      astronaut.x >= 376 &&
+      astronaut.x <= 416 &&
+      astronaut.y >= 124 &&
+      astronaut.y <= 158
+    ) {
+      depthGuideAutoPlayed = true;
+      sound.playVoice('ella_guide_depth', { loopOnce: true });
+    }
+    if (
+      !beacon.active &&
+      !beaconGuideAutoPlayed &&
+      ((def.id === 'hourglass' && astronaut.x >= 478 && astronaut.x <= 512 && astronaut.y >= 132 && astronaut.y <= 165) ||
+        (def.id === 'comet' && astronaut.x >= 160 && astronaut.x <= 195 && astronaut.y >= 140 && astronaut.y <= 175) ||
+        (def.id === 'hollow' && astronaut.x >= 538 && astronaut.x <= 570 && astronaut.y >= 80 && astronaut.y <= 112))
+    ) {
+      beaconGuideAutoPlayed = true;
+      sound.playVoice('ella_guide_beacon', { loopOnce: true });
     }
 
     const activeGrid = planet.grid;
@@ -1566,6 +1809,7 @@ function startGame(): void {
           say('飞船雷达 · 外环空域', '雷达扫到一阵细弱的白洞引力波，但眼前只有零星尘埃，暂时什么也没吐出来。');
         } else {
           const isNew = log.discover('hollow_debris');
+          sound.playVoice('echo_hollow', { loopOnce: true });
           if (!isNew) sound.playFrequencyChord('●-61', false);
           say('漂流残骸 · 索伦终卷', '摔裂的石匣里静静躺着 碎空 ●-61 与索伦最后的字迹：“三段频率只能把爆炸摁住一瞬；若有人在寒核调谐台展开第四个圆环槽、借碎空奇点接住太阳的余焰，这一次，太阳系或许不必再重来。”');
         }
@@ -1682,6 +1926,10 @@ function startGame(): void {
   function openElaGuideDialogue(): void {
     resetInputAndTouches();
     sound.playUiClick(true);
+    if (!settings.ftueEllaDone) {
+      settings.ftueEllaDone = true;
+      saveSettings(settings);
+    }
 
     const hasHomeFreq = log.has('homeworld_freq');
     const hasHgFreq = log.has('hourglass_freq');
@@ -1761,24 +2009,31 @@ function startGame(): void {
         '“你是说每隔三分半太阳就炸一次，只有你记着一切？听着像胡话……可你连旧飞船的启动码都背得出来，我信你。先民留下雕像和共鸣频率，八成就是为了拦住这一刻。”';
     }
 
-    const ask = (label: string, reply: string, voiceId: string): DialogueChoice => ({
+    const ask = (label: string, reply: string, voiceId: string, emotion: EllaEmotion): DialogueChoice => ({
       label,
+      emotion,
       action: () => {
         sound.playUiClick(true);
-        sound.playVoice(voiceId);
-        hud.updateDialogueText(reply);
+        sound.playVoice(voiceId, { interactive: true, showSubtitle: false });
+        hud.updateDialogueText(reply, emotion);
       },
     });
     const choices: DialogueChoice[] = [
-      ask('下一步去哪逛逛？', nextStepReply, readyForTrueRite ? 'ella_guide_true' : hasHomeFreq ? 'ella_guide_planets' : 'ella_guide_depth'),
-      ask('采样枪和信标怎么顺手？', toolsReply, 'ella_guide_beacon'),
-      ask('太阳和循环是怎么回事？', loreReply, 'echo_hollow'),
+      ask(
+        '下一步去哪逛逛？',
+        nextStepReply,
+        readyForTrueRite ? 'ella_guide_true' : hasHomeFreq ? 'ella_guide_planets' : 'ella_guide_depth',
+        hasAllRelics ? 'happy' : readyForTrueRite ? 'ponder' : hasHomeFreq ? 'happy' : 'ponder'
+      ),
+      ask('采样枪和信标怎么顺手？', toolsReply, 'ella_guide_beacon', 'ponder'),
+      ask('太阳和循环是怎么回事？', loreReply, 'echo_hollow', 'worried'),
     ];
 
     if (state.loop.phase === 'ACTIVE') {
       choices.push({
         label: '烤会儿火打个盹（+30s）',
         tone: 'doze',
+        emotion: 'happy',
         action: () => {
           hud.hideDialogue(true);
           resetInputAndTouches();
@@ -1797,9 +2052,11 @@ function startGame(): void {
       },
     });
 
-    sound.playVoice('ella_welcome');
+    const initialEmotion: EllaEmotion =
+      hasAllRelics || log.hasAllCoreSeals ? 'happy' : hasThreeBaseFreqs && !hasAllFourFreqs ? 'worried' : 'neutral';
+    sound.playVoice('ella_welcome', { interactive: true, showSubtitle: false });
     hud.showDialogue(
-      { speaker: '领航员 艾拉', text: greeting, choices },
+      { speaker: '领航员 艾拉', text: greeting, emotion: initialEmotion, choices },
       0,
       () => resetInputAndTouches()
     );
@@ -1917,6 +2174,9 @@ function startGame(): void {
         const stele = STELE_DIALOGUES[item.kind];
         if (stele) {
           if (stele[0]) log.discover(stele[0]);
+          if (item.kind === 'hollow_freq_stele') {
+            sound.playVoice('echo_hollow', { loopOnce: true });
+          }
           say(stele[1], stele[2]);
         }
         break;
@@ -1929,7 +2189,9 @@ function startGame(): void {
     log.discover('true_ending_rite');
     planet.meta.extras[extraFlag] = true;
     cameraShakeTimer = 0.45;
+    sound.playItemPickup();
     sound.playClueChime(true);
+    sound.playVoice('ella_guide_true', { loopOnce: true });
     if (id === 'sand_prism') sound.playSandSpray();
     else sound.playFrequencyChord('●-61', false);
     hud.showToast(`${prefix}（${state.inventory.count}/3）· ${effect}`);
@@ -2371,6 +2633,12 @@ function startGame(): void {
   }
 
   function syncUI(): void {
+    const isTitle = state.mode === 'TITLE';
+    if (isTitle !== lastTitleClass) {
+      lastTitleClass = isTitle;
+      document.body.classList.toggle('title-active', isTitle);
+    }
+
     const isEnding = state.mode === 'ENDING';
     if (isEnding !== lastEndingClass) {
       lastEndingClass = isEnding;
@@ -2422,13 +2690,21 @@ function startGame(): void {
       }
     }
 
+    if (!inSpace && state.mode === 'PLANET') {
+      astronaut.checkAdjacentSliceClearance(planet.slices, sliceClearanceOut);
+    } else {
+      sliceClearanceOut.inClear = false;
+      sliceClearanceOut.outClear = false;
+    }
+
     const hd = hudDataOut;
     Object.assign(hd, {
-      mode: state.mode, planetName: planet.def.shortName, planetSubStatus,
+      mode: state.mode, planetId: planet.planetId, planetName: planet.def.shortName, planetSubStatus,
       oxygen: inSpace ? ship.oxygen : astronaut.oxygen, oxygenStatus,
       inSteamUpdraft: !inSpace && astronaut.inSteamUpdraft, inAntigravity: !inSpace && astronaut.inAntigravity,
       inCoreBoost: !inSpace && astronaut.inCoreBoost, gravityG: inSpace ? null : planet.getEffectiveGravity(astronaut.y),
       depthLayer: inSpace ? 0 : planet.getDepthLayer(astronaut.y), sliceZ: inSpace ? DEFAULT_SLICE_Z : planet.activeSliceZ,
+      sliceInClear: sliceClearanceOut.inClear, sliceOutClear: sliceClearanceOut.outClear,
       fuel: inSpace ? ship.fuel : astronaut.fuel, sand: gun.sandStored, maxSand: gun.maxSand,
       gunMode: input.gunMode, audioMuted: sound.isMuted, loopPhase: state.loop.phase, loopProgress: state.loop.progress,
       loopRemainingText: state.loop.formatRemaining(), loopCritical: state.loop.isCritical, loopCount: log.loopCount,
@@ -2449,6 +2725,7 @@ function startGame(): void {
         (!inSpace && (astronaut.inThermalCharge || (astronaut.grounded && astronaut.fuel < 99 && !astronaut.jetpacking)) ? UPGRADE_BIT_THERMAL : 0) |
         (!inSpace && gun.isFiring ? UPGRADE_BIT_NOZZLE : 0) |
         (inSpace && ship.overclockTimer > 0 ? CORE_SEAL_BIT_HOLLOW : 0),
+      ftueHint: computeFtueHint(),
     });
     hud.update(hd);
     hud.updateMicroTelemetry(state.mode === 'PLANET' && !modalOpen ? microTelemetryState : null);
@@ -2472,7 +2749,8 @@ function startGame(): void {
         ch,
         solar,
         state.ending.elapsed,
-        state.ending.kind
+        state.ending.kind,
+        settings.shakeIntensity === 0
       );
       return;
     }
@@ -2483,6 +2761,15 @@ function startGame(): void {
       renderSpaceView(ctx, cw, ch, alpha);
     } else {
       renderPlanetView(ctx, cw, ch, alpha);
+    }
+
+    // 1.2s Campfire Reveal Fade-In from Title Screen
+    if (campfireFadeTimer > 0) {
+      const fadeDur = settings.shakeIntensity === 0 ? 0.35 : 1.2;
+      const fa = Math.min(1, campfireFadeTimer / fadeDur);
+      const eased = fa * fa;
+      ctx.fillStyle = `rgba(6, 9, 19, ${eased.toFixed(3)})`;
+      ctx.fillRect(0, 0, cw, ch);
     }
 
     const overlayCenterY = layout.isPortrait
@@ -2528,7 +2815,26 @@ function startGame(): void {
     if (state.mode === 'SUPERNOVA' && state.supernova) {
       const sn = state.supernova, p = Math.max(0, Math.min(1, sn.progress));
       if (!sn.resetDone) {
-        const sp = Math.min(1, p / 0.68), maxR = Math.hypot(cw, ch) * 0.85, r = Math.max(1, Math.min(maxR, (0.04 + sp * 1.45) * maxR));
+        const sp = Math.min(1, p / 0.68);
+        const snCg = assets.getCgArt('supernova');
+        if (snCg && snCg.complete && snCg.naturalWidth > 0) {
+          const cgIn = Math.min(1, sp / 0.25);
+          const cgOut = sp > 0.72 ? Math.max(0, 1 - (sp - 0.72) / 0.28) : 1;
+          const kb = settings.shakeIntensity === 0 ? 1.0 : 1.0 + sp * 0.08;
+          const bScale = Math.max(cw / snCg.naturalWidth, ch / snCg.naturalHeight) * kb;
+          const dw = snCg.naturalWidth * bScale, dh = snCg.naturalHeight * bScale;
+          ctx.save();
+          ctx.globalAlpha = cgIn * cgOut * 0.72;
+          ctx.imageSmoothingEnabled = true;
+          ctx.drawImage(snCg, (cw - dw) * 0.5, (ch - dh) * 0.44, dw, dh);
+          ctx.restore();
+          const vig = ctx.createRadialGradient(cw * 0.5, overlayCenterY, Math.min(cw, ch) * 0.16, cw * 0.5, overlayCenterY, Math.max(cw, ch) * 0.75);
+          vig.addColorStop(0, 'rgba(6,10,22,0)');
+          vig.addColorStop(1, `rgba(6,10,22,${(0.65 * cgIn * cgOut).toFixed(3)})`);
+          ctx.fillStyle = vig;
+          ctx.fillRect(0, 0, cw, ch);
+        }
+        const maxR = Math.hypot(cw, ch) * 0.85, r = Math.max(1, Math.min(maxR, (0.04 + sp * 1.45) * maxR));
         const gr = ctx.createRadialGradient(cw * 0.5, overlayCenterY, r * 0.1, cw * 0.5, overlayCenterY, r);
         gr.addColorStop(0, `rgba(235,252,255,${Math.min(1, sp * 1.6)})`);
         gr.addColorStop(0.55, `rgba(110,200,255,${Math.min(0.95, sp * 1.4)})`);
@@ -2537,7 +2843,10 @@ function startGame(): void {
       }
       const va = p <= 0.68 ? (p > 0.32 ? Math.min(1, (p - 0.32) / 0.36) : 0) : p <= 0.8 ? 1 : (() => { const t = (p - 0.8) / 0.2; return 1 - t * t * (3 - 2 * t); })();
       if (va > 0.001) {
-        ctx.fillStyle = `rgba(240,250,255,${va.toFixed(3)})`; ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = settings.shakeIntensity === 0
+          ? `rgba(248,226,184,${(va * 0.82).toFixed(3)})`
+          : `rgba(240,250,255,${va.toFixed(3)})`;
+        ctx.fillRect(0, 0, cw, ch);
         drawOverlayText(ctx, sn.reason, `rgba(14,24,48,${va.toFixed(3)})`, cw, overlayCenterY, overlayFontBase, 0.024, 14);
       }
     }
@@ -2598,7 +2907,7 @@ function startGame(): void {
     ctx.fillRect(0, 0, cw, ch);
 
     const { offsetX: baseOffX, offsetY: baseOffY, drawW, drawH, scale } = vp;
-    const shakeMag = cameraShakeTimer > 0 ? cameraShakeTimer * 4.5 * scale : 0;
+    const shakeMag = cameraShakeTimer > 0 && settings.shakeIntensity > 0 ? cameraShakeTimer * 4.5 * scale * settings.shakeIntensity : 0;
     const offsetX =
       shakeMag > 0 ? baseOffX + Math.round(Math.sin(cameraShakeTimer * 85) * shakeMag) : baseOffX;
     const offsetY =

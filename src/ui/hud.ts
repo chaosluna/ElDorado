@@ -1,8 +1,10 @@
-import { assets } from '../assets/assetManager';
+import { assets, PropIconId } from '../assets/assetManager';
+import type { VoiceSubtitlePayload } from '../audio/soundEngine';
 import { CORE_SEAL_BIT_HOLLOW } from '../core/shipLog';
 import {
   DialogueChoice,
   DialoguePayload,
+  EllaEmotion,
   GameMode,
   GunMode,
   OxygenStatus,
@@ -11,6 +13,7 @@ import {
   UPGRADE_LIST,
 } from '../core/types';
 import { BEACON_VIEW_H, BEACON_VIEW_W, ScoutBeaconState } from '../entities/scoutBeacon';
+import type { PlanetId } from '../planet/planetTypes';
 import { TelemetryTone } from '../planet/planetWorld';
 
 export interface MicroTelemetryUIState {
@@ -22,9 +25,9 @@ export interface HudBeaconState {
 export type ToastCategory = 'default' | 'oxygen-warning';
 
 export interface HudUpdateData {
-  mode: GameMode; planetName: string; planetSubStatus: string | null;
+  mode: GameMode; planetId?: PlanetId; planetName: string; planetSubStatus: string | null;
   oxygen: number; oxygenStatus: OxygenStatus; inSteamUpdraft: boolean; inAntigravity: boolean; inCoreBoost: boolean;
-  gravityG: number | null; depthLayer: number; sliceZ?: number;
+  gravityG: number | null; depthLayer: number; sliceZ?: number; sliceInClear?: boolean; sliceOutClear?: boolean;
   fuel: number; sand: number; maxSand: number; gunMode: GunMode; audioMuted: boolean;
   loopPhase: 'PRELUDE' | 'ACTIVE'; loopProgress: number; loopRemainingText: string; loopCritical: boolean; loopCount: number;
   timelineHourglass: boolean; timelineComet: boolean; timelineHollow: boolean; timelineDebris: boolean;
@@ -34,12 +37,32 @@ export interface HudUpdateData {
   relicMask: number; showRelics: boolean; anchorDetached: boolean;
   coreOverchargeSec: number; spaceOverclockSec: number; thermalBoostSec: number;
   goldenResonance: boolean; upgradeMask: number; coreSealMask: number; upgradeActiveMask: number;
+  ftueHint?: string | null;
 }
 
 const SEAL_HUD_SLOTS = [
-  ...UPGRADE_LIST,
-  { bit: CORE_SEAL_BIT_HOLLOW, icon: '◎', name: '奇点弹射井', origin: '碎空星背面秘库', effect: '直出外环 +20s 超频', cls: 'u-hollow' },
+  { ...UPGRADE_LIST[0], propIcon: 'seal_hearth' as PropIconId },
+  { ...UPGRADE_LIST[1], propIcon: 'seal_hourglass' as PropIconId },
+  { ...UPGRADE_LIST[2], propIcon: 'seal_comet' as PropIconId },
+  {
+    bit: CORE_SEAL_BIT_HOLLOW,
+    icon: '◎',
+    name: '奇点弹射井',
+    origin: '碎空星背面秘库',
+    effect: '直出外环 +20s 超频',
+    cls: 'u-hollow',
+    propIcon: 'seal_hollow' as PropIconId,
+  },
 ] as const;
+
+const RELIC_PROP_ICONS: readonly PropIconId[] = ['item_echo_key', 'item_fuel_cell', 'item_thruster'];
+
+const PLANET_PROP_ICONS: Record<PlanetId, PropIconId> = {
+  homeworld: 'planet_homeworld',
+  hourglass: 'planet_hourglass',
+  comet: 'planet_comet',
+  hollow: 'planet_hollow',
+};
 
 const DEPTH_TITLES = ['', 'L1 地表', 'L2 浅层遗迹', 'L3 深地断层', 'L4 高压深窟', 'L5 地核穿通腔'];
 const ATMO_SPECS: Record<OxygenStatus, readonly [string, string, string?]> = {
@@ -58,6 +81,18 @@ export function mkEl<K extends 'div' | 'span' | 'button'>(tag: K, cls: string, t
   if (text !== undefined) el.textContent = text;
   if (title) el.title = title;
   return el;
+}
+
+export function attachPropIcon(host: HTMLElement, propId: PropIconId, fallbackGlyph: string, altText: string): void {
+  const fallback = mkEl('span', 'prop-glyph-fallback', fallbackGlyph);
+  const img = document.createElement('img');
+  img.className = 'prop-icon-img';
+  img.src = assets.getPropIconUrl(propId);
+  img.alt = altText;
+  img.decoding = 'async';
+  img.onload = () => { fallback.style.display = 'none'; img.classList.add('loaded'); };
+  img.onerror = () => { img.style.display = 'none'; fallback.style.display = 'inline'; };
+  host.append(img, fallback);
 }
 
 let activeMouseScrub: ((x: number) => void) | null = null;
@@ -131,8 +166,11 @@ export function appendTimelineMarks(track: HTMLElement): void {
 export function createHudUI(
   container: HTMLElement,
   cb: {
-    onToggleGunMode: () => void; onToggleMute: () => void; onOpenLog: () => void; onResetLoop: () => void;
-    onInteractClick: () => void; onSecondaryClick: () => void; onRecallBeacon: () => void; onScrubTimeline: (sec: number | null) => void;
+    onToggleGunMode: () => void; onToggleMute: () => void; onOpenSettings: () => void;
+    onOpenLog: () => void; onResetLoop: () => void;
+    onInteractClick: () => void; onSecondaryClick: () => void; onRecallBeacon: () => void;
+    onScrubTimeline: (sec: number | null) => void;
+    onDismissFtue?: () => void;
   }
 ) {
   const mk = mkEl;
@@ -140,18 +178,20 @@ export function createHudUI(
   const relicSlots: HTMLButtonElement[] = [];
 
   let toastTimer: number | null = null, activeToastCat: ToastCategory | null = null;
+  let subtitleTimer: number | null = null, subtitlesEnabled = true;
   let dialogueTimer: number | null = null, dialogueVisible = false, modalVisible = false;
   let activeChoices: DialogueChoice[] = [], choiceButtons: HTMLButtonElement[] = [];
   let onManualDismiss: (() => void) | null = null;
+  let activeSpeaker = '';
 
   // Dirty-check caches
-  let lastO2 = -1, lastO2Low: boolean | null = null, lastAtmoKey = '', lastGrav = -2, lastDepth = -1, lastSliceZ = -1;
+  let lastO2 = -1, lastO2Low: boolean | null = null, lastAtmoKey = '', lastGrav = -2, lastDepth = -1, lastSliceKey = '';
   let lastFuel = -1, lastFuelLow: boolean | null = null, lastFuelBoost: boolean | null = null, lastInSpace: boolean | null = null;
   let lastSand = -1, lastMaxSand = -1, lastGunMode: GunMode | null = null, lastMuted: boolean | null = null;
-  let lastTimerCls = '', lastTimerMain = '', lastTimerSub = '', lastTlMask = -1, lastTlStep = -1, lastScrub = -2, scrubEnabled = false;
+  let lastTimerCls = '', lastTimerMain = '', lastTimerSub = '', lastPlanetIconId = '', lastTlMask = -1, lastTlStep = -1, lastScrub = -2, scrubEnabled = false;
   let lastUnread: boolean | null = null, lastPrompt: string | null | undefined, lastSecPrompt: string | null | undefined;
   let lastPromptSup: boolean | null = null, lastFooter = '', lastSpaceTel: string | null | undefined, lastSpaceMatch: boolean | null = null;
-  let lastBeaconKey = '', lastMicroKey = '', lastMicroPos = '';
+  let lastBeaconKey = '', lastMicroKey = '', lastMicroPos = '', lastFtueHint: string | null = null;
   let lastRelicMask = -1, lastRelicVis: boolean | null = null, lastUpMask = -1, lastUpAct = -1, lastUpVis: boolean | null = null;
   let lastGolden: boolean | null = null, lastStripVis: boolean | null = null, lastOcKey = '', lastDetached: boolean | null = null;
   let isPortrait = false, lastPortrait: boolean | null = null, vpTopCss = 0, vpBottomCss = 0;
@@ -171,10 +211,11 @@ export function createHudUI(
   const atmoBadge = mk('div', 'atmo-badge surface', '地表大气 · 自动供氧');
   const gravityBadge = mk('span', 'gravity-badge norm', '1.00G', '当前有效重力（随深入地心衰减）');
   const depthBadge = mk('span', 'depth-badge'); depthBadge.style.display = 'none';
-  const sliceIndicator = mk('span', 'slice-indicator', undefined, '当前 2.5D 纵深切面（W 深入 / S 走出）');
-  const sliceDots = Array.from({ length: 5 }, () => mk('span', 'slice-dot'));
+  const sliceIndicator = mk('span', 'slice-indicator', undefined, '2.5D 纵深标尺 Z0..Z4（亮青点表示可切入/切出，暗红表示实心岩壁）');
+  const sliceDots = Array.from({ length: 5 }, (_, i) => mk('span', 'slice-dot', undefined, `Z${i}`));
   const sliceTag = mk('span', 'slice-tag', 'Z2');
-  sliceIndicator.append(...sliceDots, sliceTag);
+  const sliceArrows = mk('span', 'slice-arrows', '');
+  sliceIndicator.append(...sliceDots, sliceTag, sliceArrows);
   atmoRow.append(atmoBadge, gravityBadge, depthBadge, sliceIndicator);
 
   const overchargeBadge = mk('div', 'overcharge-badge', '', '星核过载 / 太空超频充能倒计时');
@@ -184,16 +225,18 @@ export function createHudUI(
 
   const badgeStrip = mk('div', 'hud-badge-strip'), upgradeBar = mk('div', 'upgrade-bar'), relicBar = mk('div', 'relic-bar');
   for (const u of SEAL_HUD_SLOTS) {
-    const slot = mk('button', `upgrade-slot ${u.cls}`, u.icon, `${u.icon} ${u.name}（${u.origin} · 未解锁）`);
+    const slot = mk('button', `upgrade-slot ${u.cls}`, undefined, `${u.icon} ${u.name}（${u.origin} · 未解锁）`);
+    attachPropIcon(slot, u.propIcon, u.icon, u.name);
     slot.onanimationend = () => slot.classList.remove('pop');
     onStopClick(slot, () => showToast((lastUpMask & u.bit) ? `${u.icon} ${u.name}（永久解锁）：${u.effect}` : `${u.icon} ${u.name}（未解锁 · ${u.origin}）`));
     upgradeSlots.push(slot); upgradeBar.append(slot);
   }
-  for (const r of RELIC_LIST) {
-    const slot = mk('button', `relic-slot ${r.cls}`, r.icon, `${r.icon} ${r.name}（${r.origin} · 未获取）`);
+  RELIC_LIST.forEach((r, idx) => {
+    const slot = mk('button', `relic-slot ${r.cls}`, undefined, `${r.icon} ${r.name}（${r.origin} · 未获取）`);
+    attachPropIcon(slot, RELIC_PROP_ICONS[idx], r.icon, r.name);
     onStopClick(slot, () => showToast(`${r.icon} ${r.name}（${r.origin} · ${(lastRelicMask & r.bit) ? '本轮已持有' : '本轮未获取'}）`));
     relicSlots.push(slot); relicBar.append(slot);
-  }
+  });
   badgeStrip.append(upgradeBar, relicBar);
   gaugesEl.append(o2.row, atmoRow, overchargeBadge, fuel.row, sand.row, gunPill, badgeStrip);
 
@@ -212,17 +255,27 @@ export function createHudUI(
   scrubPill.addEventListener('pointerdown', (e) => e.stopPropagation());
   bindScrubControl(timelineEl, timelineTrack, () => scrubEnabled, (cx, r) => cb.onScrubTimeline(Math.round(Math.max(0, Math.min(1, (cx - r.left) / r.width)) * TIMELINE_WINDOWS.durationSec)));
 
-  const timerSub = mk('div', 'timer-sub'), spaceTelemetryEl = mk('div', 'space-telemetry');
-  timerEl.append(timerMain, timelineEl, scrubPill, timerSub);
+  const timerSubRow = mk('div', 'timer-sub-row');
+  const planetMiniIcon = document.createElement('img');
+  planetMiniIcon.className = 'timer-planet-icon';
+  planetMiniIcon.alt = '';
+  planetMiniIcon.decoding = 'async';
+  planetMiniIcon.onerror = () => { planetMiniIcon.style.display = 'none'; };
+  const timerSub = mk('div', 'timer-sub');
+  timerSubRow.append(planetMiniIcon, timerSub);
+  const spaceTelemetryEl = mk('div', 'space-telemetry');
+  timerEl.append(timerMain, timelineEl, scrubPill, timerSubRow);
   centerColEl.append(timerEl, spaceTelemetryEl);
 
   const actions = mk('div', 'hud-actions');
-  const muteBtn = mk('button', 'hud-btn icon-btn', '🔊', '切换音效静音 / 开启'); muteBtn.setAttribute('aria-label', '切换音效静音');
+  const muteBtn = mk('button', 'hud-btn icon-btn', '🔊', '切换静音 [M]'); muteBtn.setAttribute('aria-label', '切换音效静音');
   onStopClick(muteBtn, cb.onToggleMute);
+  const settingsBtn = mk('button', 'hud-btn icon-btn', '⚙', '音画设置'); settingsBtn.setAttribute('aria-label', '音画设置');
+  onStopClick(settingsBtn, cb.onOpenSettings);
   const logBtn = mk('button', 'hud-btn'), unreadDot = mk('span', 'unread-dot');
   logBtn.append(mk('span', '', '日志'), unreadDot); onStopClick(logBtn, cb.onOpenLog);
   const resetBtn = mk('button', 'hud-btn', '重置', '立即结束当前循环并回到篝火'); onStopClick(resetBtn, cb.onResetLoop);
-  actions.append(muteBtn, logBtn, resetBtn);
+  actions.append(muteBtn, settingsBtn, logBtn, resetBtn);
 
   const rightCol = mk('div', 'hud-right-col'), periBox = mk('div', 'beacon-periscope');
   periBox.innerHTML = `<div class="beacon-peri-head"><span class="beacon-peri-title"><span class="beacon-led"></span><span class="beacon-tag">LIVE</span></span><button type="button" class="beacon-recall-btn">[B] 收回</button></div><canvas class="beacon-canvas" width="${BEACON_VIEW_W}" height="${BEACON_VIEW_H}"></canvas><div class="beacon-status"></div>`;
@@ -238,8 +291,21 @@ export function createHudUI(
   top.append(gaugesEl, centerColEl, rightCol);
 
   const microPill = mk('div', 'micro-telemetry-pill'), toastEl = mk('div', 'toast-banner');
+
+  const ftuePill = mk('div', 'ftue-pill');
+  const ftueText = mk('span', 'ftue-text');
+  const ftueClose = mk('button', 'ftue-close', '✕', '关闭新手轻引导');
+  onStopClick(ftueClose, () => { ftuePill.classList.remove('visible'); cb.onDismissFtue?.(); });
+  ftuePill.append(ftueText, ftueClose);
+
+  const subtitleBar = mk('div', 'subtitle-bar');
+  const subtitleSpeaker = mk('span', 'subtitle-speaker');
+  const subtitleText = mk('span', 'subtitle-text');
+  subtitleBar.append(subtitleSpeaker, subtitleText);
+
   const dialogueBox = mk('div', 'dialogue-box'), dialogueBody = mk('div', 'dialogue-body');
   const dialoguePortrait = document.createElement('img'); dialoguePortrait.className = 'dialogue-portrait'; dialoguePortrait.alt = '';
+  dialoguePortrait.onerror = () => { dialogueBox.classList.remove('has-portrait'); };
   const dialogueContent = mk('div', 'dialogue-content'), speakerBar = mk('div', 'dialogue-speaker');
   const dialogueSpeaker = mk('span', ''), dialogueHint = mk('span', 'dialogue-hint', '点击关闭');
   speakerBar.append(dialogueSpeaker, dialogueHint);
@@ -253,7 +319,7 @@ export function createHudUI(
   const secondaryPromptEl = mk('button', 'interact-prompt secondary'); onStopClick(secondaryPromptEl, cb.onSecondaryClick);
   promptStack.append(interactPromptEl, secondaryPromptEl);
   const controlsFooter = mk('div', 'controls-footer');
-  container.append(top, microPill, toastEl, dialogueBox, promptStack, controlsFooter);
+  container.append(top, microPill, toastEl, ftuePill, subtitleBar, dialogueBox, promptStack, controlsFooter);
 
   function setPortraitLayout(portrait: boolean, topCss: number, botCss: number): void {
     isPortrait = portrait; vpTopCss = topCss; vpBottomCss = botCss; lastMicroPos = '';
@@ -263,15 +329,52 @@ export function createHudUI(
       portraitBarsRow.replaceChildren(o2.row, fuel.row, sand.row);
       portraitMetaRow.replaceChildren(atmoBadge, gravityBadge, depthBadge, sliceIndicator, overchargeBadge, timelineEl, upgradeBar, relicBar);
       gaugesEl.replaceChildren(portraitBarsRow, portraitMetaRow, gunPill);
-      timerEl.replaceChildren(timerMain, timerSub);
+      timerEl.replaceChildren(timerMain, timerSubRow);
       centerColEl.replaceChildren(timerEl, spaceTelemetryEl, scrubPill);
     } else {
       atmoRow.replaceChildren(atmoBadge, gravityBadge, depthBadge, sliceIndicator);
       badgeStrip.replaceChildren(upgradeBar, relicBar);
       gaugesEl.replaceChildren(o2.row, atmoRow, overchargeBadge, fuel.row, sand.row, gunPill, badgeStrip);
-      timerEl.replaceChildren(timerMain, timelineEl, scrubPill, timerSub);
+      timerEl.replaceChildren(timerMain, timelineEl, scrubPill, timerSubRow);
       centerColEl.replaceChildren(timerEl, spaceTelemetryEl);
     }
+  }
+
+  function applyPortraitEmotion(speaker: string, emotion: EllaEmotion = 'neutral'): void {
+    if (!speaker.includes('艾拉')) {
+      dialogueBox.classList.remove('has-portrait');
+      return;
+    }
+    const pImg = assets.getPortrait(emotion);
+    const url = pImg && pImg.complete && pImg.naturalWidth > 0 ? pImg.src : assets.getPortraitUrl(emotion);
+    if (url) {
+      if (dialoguePortrait.src !== url) dialoguePortrait.src = url;
+      dialoguePortrait.alt = speaker;
+      dialoguePortrait.dataset.emotion = emotion;
+      dialogueBox.classList.add('has-portrait');
+    } else {
+      dialogueBox.classList.remove('has-portrait');
+    }
+  }
+
+  function showSubtitle(sub: VoiceSubtitlePayload | null): void {
+    if (subtitleTimer !== null) { window.clearTimeout(subtitleTimer); subtitleTimer = null; }
+    if (!sub || !subtitlesEnabled || dialogueVisible) {
+      subtitleBar.classList.remove('visible');
+      return;
+    }
+    subtitleBar.className = `subtitle-bar visible sp-${sub.speaker}`;
+    subtitleSpeaker.textContent = sub.speakerName;
+    subtitleText.textContent = sub.text;
+    subtitleTimer = window.setTimeout(() => {
+      subtitleTimer = null;
+      subtitleBar.classList.remove('visible');
+    }, Math.max(2000, Math.round(sub.durationSec * 1000)));
+  }
+
+  function setSubtitleEnabled(enabled: boolean): void {
+    subtitlesEnabled = enabled;
+    if (!enabled) subtitleBar.classList.remove('visible');
   }
 
   function updateMicroTelemetry(s: MicroTelemetryUIState | null): void {
@@ -321,11 +424,26 @@ export function createHudUI(
       depthBadge.style.display = dl < 2 ? 'none' : 'inline-flex';
       if (dl >= 2) { depthBadge.textContent = `L${dl}`; depthBadge.className = `depth-badge l${dl}`; depthBadge.title = DEPTH_TITLES[dl] ?? ''; }
     }
+
     const sz = inSpace ? -1 : Math.max(0, Math.min(4, Math.round(d.sliceZ ?? 2)));
-    if (sz !== lastSliceZ) {
-      lastSliceZ = sz;
+    const inOk = !inSpace && sz < 4 && Boolean(d.sliceInClear);
+    const outOk = !inSpace && sz > 0 && Boolean(d.sliceOutClear);
+    const sliceKey = `${sz}|${inOk ? 1 : 0}|${outOk ? 1 : 0}`;
+    if (sliceKey !== lastSliceKey) {
+      lastSliceKey = sliceKey;
       sliceIndicator.style.display = sz < 0 ? 'none' : 'inline-flex';
-      if (sz >= 0) { sliceTag.textContent = `Z${sz}`; sliceDots.forEach((dot, i) => dot.classList.toggle('active', i === sz)); }
+      if (sz >= 0) {
+        sliceTag.textContent = `Z${sz}`;
+        for (let i = 0; i < 5; i++) {
+          const dot = sliceDots[i];
+          const isAct = i === sz;
+          const isPass = (i === sz + 1 && inOk) || (i === sz - 1 && outOk);
+          const isAdjBlocked = (i === sz + 1 && !inOk) || (i === sz - 1 && !outOk);
+          dot.className = isAct ? 'slice-dot active' : isPass ? 'slice-dot passable' : isAdjBlocked ? 'slice-dot blocked' : 'slice-dot';
+        }
+        sliceArrows.textContent = inOk && outOk ? '▲▼' : inOk ? '▲' : outOk ? '▼' : '·';
+        sliceArrows.className = `slice-arrows${inOk || outOk ? ' open' : ''}`;
+      }
     }
 
     if (d.oxygen >= 35 || (!inSpace && (d.oxygenStatus === 'surface' || d.oxygenStatus === 'vent'))) {
@@ -352,7 +470,7 @@ export function createHudUI(
       lastMuted = d.audioMuted;
       muteBtn.textContent = d.audioMuted ? '🔇' : '🔊';
       muteBtn.classList.toggle('muted', d.audioMuted);
-      muteBtn.title = d.audioMuted ? '音效已静音（点击开启）' : '音效已开启（点击静音）';
+      muteBtn.title = d.audioMuted ? '音效已静音（[M] 开启）' : '音效已开启（[M] 静音）';
     }
 
     const tbSec = !inSpace && d.thermalBoostSec > 0 ? Math.ceil(d.thermalBoostSec) : 0;
@@ -406,6 +524,17 @@ export function createHudUI(
 
     const detached = d.loopPhase === 'ACTIVE' && d.anchorDetached;
     if (detached !== lastDetached) { lastDetached = detached; timerEl.classList.toggle('anchor-detached', detached); }
+    const pIconKey = !inSpace && d.planetId ? PLANET_PROP_ICONS[d.planetId] : '';
+    if (pIconKey !== lastPlanetIconId) {
+      lastPlanetIconId = pIconKey;
+      if (pIconKey) {
+        planetMiniIcon.src = assets.getPropIconUrl(pIconKey as PropIconId);
+        planetMiniIcon.style.display = 'inline-block';
+      } else {
+        planetMiniIcon.style.display = 'none';
+      }
+    }
+
     const loc = inSpace ? '太阳系太空层' : d.planetSubStatus ? `${d.planetName} · ${d.planetSubStatus}` : d.oxygenStatus === 'underground' || d.oxygenStatus === 'vent' ? `${d.planetName}地下` : `${d.planetName}地表`;
     const tCls = d.loopPhase === 'PRELUDE' ? 'timer-main prelude' : `timer-main${d.loopCritical ? ' critical' : detached ? ' detached' : ''}`;
     const tMain = d.loopPhase === 'PRELUDE' ? '✦ 时间静止 · 新手引导' : `⏳ ${d.loopRemainingText}`;
@@ -465,9 +594,16 @@ export function createHudUI(
       if (d.secondaryPrompt) { secondaryPromptEl.textContent = `[C] ${d.secondaryPrompt}`; secondaryPromptEl.classList.add('visible'); }
       else secondaryPromptEl.classList.remove('visible');
     }
+    const ftueNow = !modalVisible && !dialogueVisible && !inSpace && d.ftueHint ? d.ftueHint : null;
+    if (ftueNow !== lastFtueHint) {
+      lastFtueHint = ftueNow;
+      if (ftueNow) { ftueText.textContent = ftueNow; ftuePill.classList.add('visible'); }
+      else ftuePill.classList.remove('visible');
+    }
+
     const footer = inSpace
-      ? 'WASD 惯性推进 · 左键点击天体/[T] 锁定目标 · Shift/Space/V 匹配相对速度 · E 着陆/扫描 · Tab 日志'
-      : 'A/D 移动 · W/S 切换纵深切面 · Space 跳跃/喷气 · 左键吸沙/融冰 · 右键喷沙 · Q 切换 · B 探测信标 · E 交互 · C 打盹 · Tab 日志';
+      ? 'WASD 惯性推进 · 左键点击天体/[T] 锁定 · Shift/Space/V 匹配速度 · E 着陆/扫描 · M 静音 · Tab 日志'
+      : 'A/D 横移 · W/S 纵深切面 · Space 跳跃/喷气 · 左键吸沙/融冰 · 右键喷沙 · Q 切换 · B 信标 · E 交互 · M 静音 · Tab 日志';
     if (footer !== lastFooter) { lastFooter = footer; controlsFooter.textContent = footer; }
 
     const b = d.beacon, bKey = `${b.mode}|${b.state ?? ''}|${b.statusText ?? ''}|${b.remoteLabel ?? ''}|${b.alert ? 1 : 0}`;
@@ -497,16 +633,16 @@ export function createHudUI(
   function selectDialogueChoice(i: number): boolean {
     if (!dialogueVisible || i < 0 || i >= activeChoices.length) return false;
     choiceButtons.forEach((b, k) => b.classList.toggle('active', k === i));
-    activeChoices[i].action();
+    const ch = activeChoices[i];
+    if (ch.emotion) applyPortraitEmotion(activeSpeaker, ch.emotion);
+    ch.action();
     return true;
   }
   function showDialogue(payload: DialoguePayload, autoHideMs = 8500, onManual?: () => void): void {
+    activeSpeaker = payload.speaker;
     dialogueSpeaker.textContent = payload.speaker; dialogueText.textContent = payload.text;
-    const pImg = payload.speaker.includes('艾拉') ? assets.getPortrait('ella') : null;
-    if (pImg && pImg.complete && pImg.naturalWidth > 0) {
-      if (dialoguePortrait.src !== pImg.src) dialoguePortrait.src = pImg.src;
-      dialoguePortrait.alt = payload.speaker; dialogueBox.classList.add('has-portrait');
-    } else dialogueBox.classList.remove('has-portrait');
+    applyPortraitEmotion(payload.speaker, payload.emotion ?? 'neutral');
+    subtitleBar.classList.remove('visible');
 
     activeChoices = payload.choices?.length ? payload.choices : []; choiceButtons = [];
     const hasCh = activeChoices.length > 0;
@@ -528,7 +664,7 @@ export function createHudUI(
     if (!hasCh && autoHideMs > 0) dialogueTimer = window.setTimeout(() => hideDialogue(false), autoHideMs);
   }
   function hideDialogue(manual = false): void {
-    const was = dialogueVisible; dialogueVisible = false; activeChoices = []; choiceButtons = [];
+    const was = dialogueVisible; dialogueVisible = false; activeChoices = []; choiceButtons = []; activeSpeaker = '';
     dialogueChoices.replaceChildren(); dialogueBox.classList.remove('visible', 'has-choices', 'has-portrait'); syncPromptVis();
     if (dialogueTimer !== null) { window.clearTimeout(dialogueTimer); dialogueTimer = null; }
     const fn = onManualDismiss; onManualDismiss = null;
@@ -548,8 +684,13 @@ export function createHudUI(
     showToast,
     clearToast,
     clearOxygenWarningToast: () => { if (activeToastCat === 'oxygen-warning') clearToast(); },
+    showSubtitle,
+    setSubtitleEnabled,
     selectDialogueChoice,
-    updateDialogueText: (t: string) => { dialogueText.textContent = t; },
+    updateDialogueText: (t: string, emotion?: EllaEmotion) => {
+      dialogueText.textContent = t;
+      if (emotion) applyPortraitEmotion(activeSpeaker, emotion);
+    },
     showDialogue,
     hideDialogue,
   };
