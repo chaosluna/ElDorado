@@ -1,7 +1,31 @@
+import type { EllaEmotion } from '../core/types';
 import type { PlanetId } from '../planet/planetTypes';
 
 export type SpriteEntityKey = 'astronaut' | 'ella' | 'ship' | 'statue';
 export type MusicTrackId = 'title' | 'surface' | 'abyss' | 'space';
+export type CgArtKey = 'supernova' | 'ending_true';
+export type FoleySfxId =
+  | 'sfx_slice_in'
+  | 'sfx_slice_out'
+  | 'sfx_slice_blocked'
+  | 'sfx_footstep_earth'
+  | 'sfx_footstep_crystal'
+  | 'sfx_seal_unlock'
+  | 'sfx_jetpack_ignite'
+  | 'sfx_item_pickup';
+
+export type PropIconId =
+  | 'planet_homeworld'
+  | 'planet_hourglass'
+  | 'planet_comet'
+  | 'planet_hollow'
+  | 'seal_hearth'
+  | 'seal_hourglass'
+  | 'seal_comet'
+  | 'seal_hollow'
+  | 'item_thruster'
+  | 'item_fuel_cell'
+  | 'item_echo_key';
 
 export interface SpriteFrameRect { x: number; y: number; w: number; h: number }
 export interface SpriteAnchor { x?: number; y?: number; nx?: number; ny?: number }
@@ -35,19 +59,54 @@ export interface AssetManifest {
   audio?: { music?: Record<string, ManifestRef>; voice?: Record<string, ManifestRef>; sfx?: Record<string, ManifestRef> };
 }
 
-const MUSIC_KEYS: Record<MusicTrackId, string> = { title: 'bgm_title', surface: 'bgm_surface', abyss: 'bgm_depth', space: 'bgm_space' };
+const MUSIC_KEYS: Record<MusicTrackId, string> = {
+  title: 'bgm_title',
+  surface: 'bgm_surface',
+  abyss: 'bgm_depth',
+  space: 'bgm_space',
+};
+const PORTRAIT_KEYS: Record<EllaEmotion, string> = {
+  neutral: 'ella_portrait',
+  happy: 'ella_portrait_happy',
+  worried: 'ella_portrait_worried',
+  ponder: 'ella_portrait_ponder',
+};
+const CG_KEYS: Record<CgArtKey, string> = {
+  supernova: 'cg_supernova',
+  ending_true: 'cg_ending_true',
+};
 const SPRITE_ALIASES: Record<SpriteEntityKey, readonly string[]> = {
   astronaut: ['astronaut'],
   ella: ['ella'],
   ship: ['ship', 'ship_explorer'],
   statue: ['statue', 'statue_memory'],
 };
+export const ALL_FOLEY_SFX_IDS: readonly FoleySfxId[] = [
+  'sfx_slice_in',
+  'sfx_slice_out',
+  'sfx_slice_blocked',
+  'sfx_footstep_earth',
+  'sfx_footstep_crystal',
+  'sfx_seal_unlock',
+  'sfx_jetpack_ignite',
+  'sfx_item_pickup',
+];
 
 const pickPath = (ref: unknown): string | undefined =>
-  typeof ref === 'string' ? ref : ref && typeof ref === 'object' && typeof (ref as { path?: unknown }).path === 'string' ? (ref as { path: string }).path : undefined;
+  typeof ref === 'string'
+    ? ref
+    : ref && typeof ref === 'object' && typeof (ref as { path?: unknown }).path === 'string'
+      ? (ref as { path: string }).path
+      : undefined;
 
 const norm = (p: string) =>
-  p.startsWith('./') || p.startsWith('../') ? p : p.startsWith('/assets/') ? `.${p}` : p.startsWith('assets/') ? `./${p}` : `./assets/${p.replace(/^\/+/, '')}`;
+  p.startsWith('./') || p.startsWith('../')
+    ? p
+    : p.startsWith('/assets/')
+      ? `.${p}`
+      : p.startsWith('assets/')
+        ? `./${p}`
+        : `./assets/${p.replace(/^\/+/, '')}`;
 
 const loadImg = (url: string): Promise<HTMLImageElement | null> =>
   typeof Image === 'undefined'
@@ -122,10 +181,12 @@ export function createAssetManager() {
         if (explicitImg && !explicitAtlas) {
           const image = await loadImg(norm(explicitImg));
           if (!image) { sprites.set(key, null); return; }
+          const ny = key === 'ship' ? 0.93 : key === 'statue' ? 0.95 : 0.96;
           const atlas: SpriteAtlasData = {
             image: explicitImg,
+            anchor: { nx: 0.5, ny },
             animations: {
-              idle: { fps: 1, loop: true, mirrorable: true, frames: [{ x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight }] },
+              idle: { fps: 1, loop: true, mirrorable: true, anchor: { nx: 0.5, ny }, frames: [{ x: 0, y: 0, w: image.naturalWidth, h: image.naturalHeight }] },
             },
           };
           sprites.set(key, { image, atlas });
@@ -169,13 +230,30 @@ export function createAssetManager() {
   const resolveArt = (m: AssetManifest | null, flatKey: string, nestedGroup: string, nestedKey: string, fallback: string) =>
     pickPath(m?.art?.[flatKey]) ?? pickPath((m?.art?.[nestedGroup] as Record<string, ManifestRef> | undefined)?.[nestedKey]) ?? fallback;
 
+  function getPortrait(emotion: EllaEmotion = 'neutral'): HTMLImageElement | null {
+    const artKey = PORTRAIT_KEYS[emotion] ?? 'ella_portrait';
+    const primary = getImg(`p:${emotion}`, (m) => resolveArt(m, artKey, 'portraits', emotion, `./assets/art/${artKey}.webp`));
+    if (primary && primary.complete && primary.naturalWidth > 0) return primary;
+    if (emotion !== 'neutral') {
+      const base = getImg('p:neutral', (m) => resolveArt(m, 'ella_portrait', 'portraits', 'ella', './assets/art/ella_portrait.webp'));
+      if (base && base.complete && base.naturalWidth > 0) return base;
+    }
+    return primary;
+  }
+
   return {
     primeAll() {
       if (typeof window === 'undefined') return;
       void ensureManifest().then(() => {
         (['astronaut', 'ella', 'ship', 'statue'] as const).forEach(reqSprite);
-        reqImg('p:ella', (m) => resolveArt(m, 'ella_portrait', 'portraits', 'ella', './assets/art/ella_portrait.webp'));
+        (['neutral', 'happy', 'worried', 'ponder'] as const).forEach((em) => {
+          const artKey = PORTRAIT_KEYS[em];
+          reqImg(`p:${em}`, (m) => resolveArt(m, artKey, 'portraits', em, `./assets/art/${artKey}.webp`));
+        });
         reqImg('title', (m) => resolveArt(m, 'title_bg', 'title', 'title', './assets/art/title_bg.webp'));
+        reqImg('bg:homeworld', (m) => resolveArt(m, 'bg_homeworld', 'parallax', 'homeworld', './assets/art/bg_homeworld.webp'));
+        reqImg('cg:supernova', (m) => resolveArt(m, 'cg_supernova', 'cg', 'supernova', './assets/art/cg_supernova.webp'));
+        reqImg('cg:ending_true', (m) => resolveArt(m, 'cg_ending_true', 'cg', 'ending_true', './assets/art/cg_ending_true.webp'));
       });
     },
     ensureManifest,
@@ -185,10 +263,19 @@ export function createAssetManager() {
     },
     getParallaxBg: (id: PlanetId) =>
       getImg(`bg:${id}`, (m) => resolveArt(m, `bg_${id}`, 'parallax', id, `./assets/art/bg_${id}.webp`)),
-    getPortrait: (k: 'ella') =>
-      getImg(`p:${k}`, (m) => resolveArt(m, 'ella_portrait', 'portraits', k, './assets/art/ella_portrait.webp')),
+    getPortrait,
+    getPortraitUrl: (emotion: EllaEmotion = 'neutral') => {
+      const artKey = PORTRAIT_KEYS[emotion] ?? 'ella_portrait';
+      return norm(resolveArt(manifest, artKey, 'portraits', emotion, `./assets/art/${artKey}.webp`));
+    },
     getTitleArt: () =>
       getImg('title', (m) => resolveArt(m, 'title_bg', 'title', 'title', './assets/art/title_bg.webp')),
+    getTitleArtUrl: () => norm(resolveArt(manifest, 'title_bg', 'title', 'title', './assets/art/title_bg.webp')),
+    getCgArt: (key: CgArtKey) => {
+      const artKey = CG_KEYS[key];
+      return getImg(`cg:${key}`, (m) => resolveArt(m, artKey, 'cg', key, `./assets/art/${artKey}.webp`));
+    },
+    getPropIconUrl: (id: PropIconId) => `./assets/props/${id}.webp`,
     loadMusicBuffer: (t: MusicTrackId, ctx: AudioContext) =>
       loadAudio(
         `m:${t}`,
@@ -203,14 +290,12 @@ export function createAssetManager() {
             ctx
           )
         : Promise.resolve(null),
-    loadSfxBuffer: (id: string, ctx: AudioContext) =>
-      id
-        ? loadAudio(
-            `s:${id}`,
-            (m) => pickPath(m?.sfx?.[id]) ?? pickPath(m?.audio?.sfx?.[id]) ?? `./assets/audio/sfx/${id}.mp3`,
-            ctx
-          )
-        : Promise.resolve(null),
+    loadSfxBuffer: (id: FoleySfxId, ctx: AudioContext) =>
+      loadAudio(
+        `s:${id}`,
+        (m) => pickPath(m?.sfx?.[id]) ?? pickPath(m?.audio?.sfx?.[id]) ?? `./assets/audio/sfx/${id}.mp3`,
+        ctx
+      ),
   };
 }
 

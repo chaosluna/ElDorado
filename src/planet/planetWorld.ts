@@ -1,6 +1,6 @@
 import { assets } from '../assets/assetManager';
 import { drawEntitySpriteIfReady } from '../assets/spriteAnimator';
-import { LoopPhase, UPGRADE_BIT_NOZZLE, UPGRADE_BIT_THERMAL, UPGRADE_BIT_THRUSTER } from '../core/types';
+import { LoopPhase, QualityTier, UPGRADE_BIT_NOZZLE, UPGRADE_BIT_THERMAL, UPGRADE_BIT_THRUSTER } from '../core/types';
 import { ScoutBeaconState } from '../entities/scoutBeacon';
 import { CellularGrid, GridStepViewport, StarDot } from './cellularGrid';
 import { CrossSlicePortal, DEFAULT_SLICE_Z, DEPTH_SLICE_COUNT, DepthSliceStack } from './depthSlices';
@@ -111,6 +111,7 @@ export class PlanetWorld {
   public camX = 0; public camY = 16; public prevCamX = 0; public prevCamY = 16; public renderCamX = 0; public renderCamY = 16;
   public cameraZ: number = DEFAULT_SLICE_Z; public prevCameraZ: number = DEFAULT_SLICE_Z; public renderCamZ: number = DEFAULT_SLICE_Z;
   public animTick = 0;
+  public qualityTier: QualityTier = 'high';
 
   private readonly stars: StarDot[];
   private readonly mainSurf: SliceSurface;
@@ -371,19 +372,32 @@ export class PlanetWorld {
     let drewBg = false;
     const pImg = assets.getParallaxBg(def.id);
     if (pImg && pImg.complete && pImg.naturalWidth > 0) {
-      const skyBot = def.theme.horizonY - by + 12;
+      const skyBot = def.theme.horizonY - by + 16;
       if (skyBot > 0) {
-        const th = Math.max(96, def.theme.horizonY + 18), tw = Math.max(160, Math.round(th * (pImg.naturalWidth / Math.max(1, pImg.naturalHeight))));
-        const sx0 = -(((this.renderCamX * 0.22) % tw) + tw) % tw, sy0 = -Math.max(0, by * 0.12);
-        offCtx.save(); offCtx.beginPath(); offCtx.rect(0, 0, this.offW, Math.min(this.offH, skyBot)); offCtx.clip();
-        offCtx.globalAlpha = Math.max(0.24, 0.56 - atmo.ambientDarkness * 0.42); offCtx.imageSmoothingEnabled = true;
+        const clipH = Math.min(this.offH, skyBot);
+        const th = Math.max(108, def.theme.horizonY + 24), tw = Math.max(180, Math.round(th * (pImg.naturalWidth / Math.max(1, pImg.naturalHeight))));
+        const sx0 = -(((this.renderCamX * 0.22) % tw) + tw) % tw, sy0 = -Math.max(0, by * 0.1);
+        offCtx.save(); offCtx.beginPath(); offCtx.rect(0, 0, this.offW, clipH); offCtx.clip();
+        offCtx.globalAlpha = Math.max(0.28, 0.64 - atmo.ambientDarkness * 0.36); offCtx.imageSmoothingEnabled = true;
         for (let tx = sx0; tx < this.offW; tx += tw) offCtx.drawImage(pImg, tx, sy0, tw, th);
+        // Blend parallax horizon seamlessly with perihelion heat, day/night & red-giant temperature
+        if (def.id === 'comet' && ambientHeat > 0.3) {
+          offCtx.fillStyle = `rgba(255,158,72,${Math.min(0.32, (ambientHeat - 0.3) * 0.42).toFixed(3)})`;
+          offCtx.fillRect(0, 0, this.offW, clipH);
+        }
+        const rgStart = 180 / 210;
+        if (loopPhase === 'ACTIVE' && loopProgress > rgStart) {
+          const rg = Math.min(1, (loopProgress - rgStart) / (1 - rgStart));
+          offCtx.fillStyle = `rgba(218,62,48,${(rg * 0.28).toFixed(3)})`;
+          offCtx.fillRect(0, 0, this.offW, clipH);
+        }
         offCtx.restore(); offCtx.imageSmoothingEnabled = false; drewBg = true;
       }
     }
 
     const activeZ = slices.activeZ, rCamZ = this.renderCamZ;
-    for (let step = 2; step >= 1; step--) {
+    const farStep = this.qualityTier === 'eco' ? 1 : 2;
+    for (let step = farStep; step >= 1; step--) {
       const bz = activeZ + step; if (bz >= DEPTH_SLICE_COUNT) continue;
       const dz = Math.max(0.2, bz - rCamZ), sc = 1 / (1 + dz * 0.085);
       slices.getSlice(bz).renderSliceOverlay(

@@ -1,6 +1,9 @@
+import { PropIconId } from '../assets/assetManager';
 import { ShipLog } from '../core/shipLog';
 import { ClueId, EndingKind, RELIC_LIST, ResonanceCode } from '../core/types';
-import { mkEl as mk } from './hud';
+import { attachPropIcon, mkEl as mk } from './hud';
+
+const CONSOLE_RELIC_ICONS: readonly PropIconId[] = ['item_echo_key', 'item_fuel_cell', 'item_thruster'];
 
 type ResonanceSymbol = '▲' | '◆' | '✦' | '●';
 const SYMBOLS: ResonanceSymbol[] = ['▲', '◆', '✦', '●'];
@@ -45,10 +48,13 @@ export function createEndgameConsoleModal(
   const relicWrap = mk('div', 'console-relics');
   const relicCountEl = mk('span', 'console-relic-tag');
   const relicList = mk('div', 'console-relic-list');
-  for (const r of RELIC_LIST) {
-    const s = mk('div', `console-relic-slot ${r.cls}`, `${r.icon} ${r.name}`);
+  RELIC_LIST.forEach((r, idx) => {
+    const s = mk('div', `console-relic-slot ${r.cls}`);
+    const ico = mk('span', 'console-relic-icon');
+    attachPropIcon(ico, CONSOLE_RELIC_ICONS[idx], r.icon, r.name);
+    s.append(ico, mk('span', '', r.name));
     relicSlotEls.push(s); relicList.append(s);
-  }
+  });
   relicWrap.append(relicCountEl, relicList);
 
   const slotsGrid = mk('div', 'console-slots-grid');

@@ -1,3 +1,4 @@
+import { assets } from '../assets/assetManager';
 import { EndingKind } from '../core/types';
 import { SolarSystem } from './solarSystem';
 
@@ -38,7 +39,29 @@ export function createEndingScene() {
     });
   }
 
-  function render(ctx: CanvasRenderingContext2D, cw: number, ch: number, solar: SolarSystem, elapsed: number, kind: EndingKind = 'triad'): void {
+  function drawCoverCg(
+    ctx: CanvasRenderingContext2D,
+    img: HTMLImageElement,
+    cw: number,
+    ch: number,
+    scale: number,
+    alpha: number,
+    focusY = 0.5
+  ): void {
+    if (alpha <= 0.005 || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
+    const baseScale = Math.max(cw / img.naturalWidth, ch / img.naturalHeight) * scale;
+    const dw = img.naturalWidth * baseScale;
+    const dh = img.naturalHeight * baseScale;
+    const dx = (cw - dw) * 0.5;
+    const dy = (ch - dh) * focusY;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(img, dx, dy, dw, dh);
+    ctx.restore();
+  }
+
+  function render(ctx: CanvasRenderingContext2D, cw: number, ch: number, solar: SolarSystem, elapsed: number, kind: EndingKind = 'triad', reducedMotion = false): void {
     const isTrue = kind === 'true', isTetrad = kind === 'tetrad', isFour = kind !== 'triad';
     const cx = cw * 0.5, cy = ch * 0.44, minDim = Math.min(cw, ch);
     const orbitScale = minDim / (isFour ? 620 : 560);
@@ -55,6 +78,17 @@ export function createEndingScene() {
     if (isTrue && bloom > 0.05) {
       ctx.fillStyle = addStops(ctx.createLinearGradient(0, ch * 0.62, 0, ch), [[0, 'rgba(255,148,58,0)'], [1, rgba('255,148,58', 0.24 * bloom)]]);
       ctx.fillRect(0, ch * 0.62, cw, ch * 0.38);
+    }
+
+    // Act 1 Supernova CG atmospheric blend for True Ending (gentle Ken Burns + vignette)
+    if (isTrue && elapsed < 2.2) {
+      const snImg = assets.getCgArt('supernova');
+      if (snImg) {
+        const fadeIn = Math.min(1, elapsed / 0.45);
+        const fadeOut = elapsed > 1.5 ? Math.max(0, 1 - (elapsed - 1.5) / 0.55) : 1;
+        const kb = reducedMotion ? 1.0 : 1.0 + Math.min(1, elapsed / 2.0) * 0.07;
+        drawCoverCg(ctx, snImg, cw, ch, kb, fadeIn * fadeOut * 0.52, 0.44);
+      }
     }
 
     if (bloom > 0) {
@@ -229,6 +263,29 @@ export function createEndingScene() {
     ctx.fillStyle = isTrue && bloom >= 0.05 ? '#f4fcff' : bloom > 0.35 ? (isTetrad ? '#fffdf2' : '#fff8d6') : '#ff8c52';
     drawArc(ctx, cx, cy, coreR * 0.62, true);
 
+    // Act 3 True Ending Dawn CG crossfade + Ken Burns pull + vignette fusion
+    if (isTrue && elapsed >= 4.2) {
+      const dawnImg = assets.getCgArt('ending_true');
+      if (dawnImg) {
+        const tIn = Math.min(1, (elapsed - 4.2) / 1.35);
+        const eased = tIn * tIn * (3 - 2 * tIn);
+        const pullT = Math.min(1, (elapsed - 4.2) / 6.2);
+        const kb = reducedMotion ? 1.0 : 1.06 - pullT * 0.06;
+        drawCoverCg(ctx, dawnImg, cw, ch, kb, eased * 0.88, 0.52);
+        ctx.fillStyle = addStops(ctx.createRadialGradient(cx, cy, minDim * 0.18, cx, cy, Math.max(cw, ch) * 0.78), [
+          [0, 'rgba(6,10,22,0)'],
+          [0.7, rgba('6,10,22', 0.24 * eased)],
+          [1, rgba('4,6,16', 0.72 * eased)],
+        ]);
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = addStops(ctx.createLinearGradient(0, ch * 0.55, 0, ch), [
+          [0, 'rgba(6,10,22,0)'],
+          [1, rgba('6,10,22', 0.78 * eased)],
+        ]);
+        ctx.fillRect(0, ch * 0.55, cw, ch * 0.45);
+      }
+    }
+
     for (let i = 0; i < particles.length; i++) {
       const pt = particles[i];
       if (isTrue && bloom > 0.05 && i >= 130) {
@@ -256,7 +313,10 @@ export function createEndingScene() {
       if (elapsed >= 1.5 && elapsed < 1.65) wf = (elapsed - 1.5) / 0.15;
       else if (elapsed >= 1.65 && elapsed <= 2.05) wf = 1;
       else if (elapsed > 2.05 && elapsed <= 2.65) { const out = (elapsed - 2.05) / 0.6; wf = 1 - out * out * (3 - 2 * out); }
-      if (wf > 0.002) { ctx.fillStyle = rgba('255,255,255', wf); ctx.fillRect(0, 0, cw, ch); }
+      if (wf > 0.002) {
+        ctx.fillStyle = reducedMotion ? rgba('255,228,168', Math.min(0.55, wf * 0.55)) : rgba('255,255,255', wf);
+        ctx.fillRect(0, 0, cw, ch);
+      }
     } else if (elapsed >= 1.45 && elapsed <= 2.65) {
       const f = Math.sin(((elapsed - 1.45) / 1.2) * Math.PI);
       ctx.fillStyle = isTetrad ? rgba('250,238,255', f * 0.66) : rgba('255,250,225', f * 0.58);
